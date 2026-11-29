@@ -480,19 +480,32 @@ class Pool:
     async def opened(self) -> Any:
         """The asyncpg pool, created on first use and sized from the connection budget. Callers
         that arrive before it exists get the same one. Raises `OverBudget` when the draws do not
-        fit."""
+        fit, and `ConnectionRefused` when a connection does not open within `Timeouts.connect` or
+        the server refuses it."""
         if self._pool is None:
             async with self._opening:
                 if self._pool is None:
                     self._budget = await self._budgeted()
-                    self._pool = await _driver().create_pool(
-                        dsn=self._dsn,
-                        min_size=min(self._min_size, self._budget.pool),
-                        max_size=self._budget.pool,
-                        command_timeout=self._timeouts.answer,
-                        server_settings=self._server_settings(),
-                    )
+                    self._pool = await self._created(self._budget)
         return self._pool
+
+    async def _created(self, budget: ConnectionBudget) -> Any:
+        """The asyncpg pool with its first connections open. Raises `ConnectionRefused` when they
+        do not open within `Timeouts.connect`, or the server refuses one. Then the connections
+        that opened end."""
+        pool = _driver().create_pool(
+            dsn=self._dsn,
+            min_size=min(self._min_size, budget.pool),
+            max_size=budget.pool,
+            command_timeout=self._timeouts.answer,
+            server_settings=self._server_settings(),
+        )
+        try:
+            async with asyncio.timeout(self._timeouts.connect):
+                return await pool
+        except _refused_by_the_server() as refused:
+            pool.terminate()
+            raise self.refused(refused) from refused
 
     async def taken(self, holder: Holder) -> Any:
         """A connection from the pool, which `holder` holds until `given_back`. Raises
@@ -583,7 +596,7 @@ class Pool:
         try:
             return await _driver().connect(
                 dsn=self._dsn,
-                timeout=self._timeouts.acquire,
+                timeout=self._timeouts.connect,
                 command_timeout=self._timeouts.answer,
                 server_settings=self._server_settings(),
             )

@@ -53,7 +53,8 @@ Sized = Callable[[int, Timeouts], PostgresDatabase]
 @pytest.fixture
 async def sized(provisioned: Provisioned) -> AsyncIterator[Sized]:
     """Builds a pool of the connections and under the bounds a test passes, and closes every
-    pool it built. A test passes a short bound only for the wait it tests."""
+    pool it built. Every connection opens with the pool, so a short `acquire` bounds only the
+    wait for one in use. A test passes a short bound only for the wait it tests."""
     opened: list[PostgresDatabase] = []
 
     def bounded(size: int, timeouts: Timeouts) -> PostgresDatabase:
@@ -63,6 +64,7 @@ async def sized(provisioned: Provisioned) -> AsyncIterator[Sized]:
             draws=Draws(instances=1, in_process={}, outside={}, pool=size),
             kinds=kinds,
             timeouts=timeouts,
+            min_size=size,
         )
         opened.append(database)
         return database

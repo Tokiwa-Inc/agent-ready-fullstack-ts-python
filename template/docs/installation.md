@@ -1038,6 +1038,17 @@ What to expect, because it is not all free:
     set `MEMORY_BUDGET_BASE_MIB` and `MEMORY_BUDGET_PER_CPU_MIB` from your own runs, as
     development.md says.
 
+- **From 0.107.0 the opening of the pool has a bound of its own, `DATABASE_CONNECT_TIMEOUT`.**
+  It bounds the connection that reads the server's limits, the pool's first connections, and
+  each dedicated connection, such as the worker's `LISTEN` connection. It ships with 5 seconds.
+  Before, `DATABASE_ACQUIRE_TIMEOUT` bounded the dedicated connections, and only asyncpg's own
+  60 seconds bounded each of the pool's first connections. `DATABASE_ACQUIRE_TIMEOUT` still
+  bounds a request's whole wait for a connection. That wait includes the opening of a connection
+  that the pool adds. After the update:
+  - If your database takes more than 5 seconds to open a connection, as with a cold proxy, set
+    `DATABASE_CONNECT_TIMEOUT` higher. A process that does not open within it fails to start.
+  - `Timeouts(...)` takes each bound by name only.
+
 **If you deleted an entry from `ddl.py`, read this before updating.** Deleting one used to be
 silent. It is not any more: every database that applied that entry reports a key your build no
 longer carries, so `check` refuses to serve it and `make schema` refuses to forget it. Both name

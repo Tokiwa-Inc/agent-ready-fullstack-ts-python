@@ -12,6 +12,7 @@ from app.deployment import (
     ADMISSION_MODE_ENV,
     ADMISSION_PER_SECOND_ENV,
     ADMISSION_STREAMS_ENV,
+    CONNECT_TIMEOUT_ENV,
     DATABASE_URL_ENV,
     ENVIRONMENT_ENV,
     HEADERS_ENV,
@@ -191,10 +192,11 @@ def test_each_timeout_a_deployment_sets_is_read_in_seconds(
     monkeypatch.setenv(STATEMENT_TIMEOUT_ENV, "8")
     monkeypatch.setenv(IDLE_IN_TRANSACTION_TIMEOUT_ENV, " 600.5 ")
     monkeypatch.setenv(ACQUIRE_TIMEOUT_ENV, "0.25")
+    monkeypatch.setenv(CONNECT_TIMEOUT_ENV, "3")
     monkeypatch.setenv(HELD_REPORTED_AFTER_ENV, "30")
 
     assert build_timeouts() == Timeouts(
-        statement=8.0, idle_in_transaction=600.5, acquire=0.25, held=30.0
+        statement=8.0, idle_in_transaction=600.5, acquire=0.25, connect=3.0, held=30.0
     )
 
 

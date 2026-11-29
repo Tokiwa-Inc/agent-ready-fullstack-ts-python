@@ -32,6 +32,7 @@ from app.deployment import (
     ADMISSION_PER_SECOND_ENV,
     ADMISSION_STREAMS_ENV,
     BUNDLE_ENV,
+    CONNECT_TIMEOUT_ENV,
     DATABASE_URL_ENV,
     HELD_REPORTED_AFTER_ENV,
     IDLE_IN_TRANSACTION_TIMEOUT_ENV,
@@ -261,6 +262,7 @@ def build_timeouts(*, serves_requests: bool = True) -> Timeouts:
         statement=_seconds(STATEMENT_TIMEOUT_ENV, TIMEOUTS.statement),
         idle_in_transaction=_seconds(IDLE_IN_TRANSACTION_TIMEOUT_ENV, TIMEOUTS.idle_in_transaction),
         acquire=_seconds(ACQUIRE_TIMEOUT_ENV, TIMEOUTS.acquire),
+        connect=_seconds(CONNECT_TIMEOUT_ENV, TIMEOUTS.connect),
         held=_seconds(HELD_REPORTED_AFTER_ENV, TIMEOUTS.held),
     )
     if not serves_requests:

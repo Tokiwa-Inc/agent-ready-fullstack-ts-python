@@ -345,6 +345,7 @@ requests, and an unset one keeps the value `Timeouts` ships with:
 | `DATABASE_STATEMENT_TIMEOUT` | one statement | 5 |
 | `DATABASE_IDLE_IN_TRANSACTION_TIMEOUT` | a transaction left open with nothing sent | 10 |
 | `DATABASE_ACQUIRE_TIMEOUT` | the wait for a connection | 5 |
+| `DATABASE_CONNECT_TIMEOUT` | the opening of the pool, and of each dedicated connection | 5 |
 | `DATABASE_HELD_REPORTED_AFTER` | a hold of a connection before `connection held` names it | 2 |
 
 Each wait in a request has a bound under the request budget, `REQUEST_BUDGET_SECONDS` in
