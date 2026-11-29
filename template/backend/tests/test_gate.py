@@ -26,6 +26,8 @@ MAKEFILE = ROOT / "Makefile"
 HOOK = ROOT / ".githooks" / "pre-commit"
 RUNNER = ROOT / "devtools" / "gate.sh"
 HOLD = ROOT / "devtools" / "hold-the-gate.pl"
+CPUS = ROOT / "devtools" / "cpus.sh"
+WATCH_MEMORY = ROOT / "devtools" / "watch-memory.pl"
 WORKTREE_TREE = ROOT / "devtools" / "worktree-tree.sh"
 INSTALL = ROOT / "devtools" / "install.sh"
 PYPROJECT = ROOT / "backend" / "pyproject.toml"
@@ -357,21 +359,45 @@ def test_the_gate_offers_no_way_to_switch_itself_off():
 
 THE_LOCK = re.compile(r'^lock="/tmp/[a-z0-9-]+-pre-commit-\$\(id -u\)\.lock"$', re.MULTILINE)
 THE_BUDGET = re.compile(r"^BUDGET=[0-9]+$", re.MULTILINE)
+THE_MEMORY_BUDGET = re.compile(
+    r"^MEMORY_BUDGET_BASE_MIB=[0-9]+\nMEMORY_BUDGET_PER_CPU_MIB=[0-9]+\nMEMORY_HEADROOM_MIB=[0-9]+\nMACHINE_MEMORY=/proc/meminfo$",
+    re.MULTILINE,
+)
 
 
-def a_clone_with_a_gate(tmp_path: Path, recipe: str, budget: int = 600) -> Path:
+def a_clone_with_a_gate(
+    tmp_path: Path,
+    recipe: str,
+    budget: int = 600,
+    memory_budget_mib: int = 1000,
+    memory_per_cpu_mib: int = 1,
+    headroom_mib: int = 0,
+    machine_memory: str = "/proc/meminfo",
+) -> Path:
     """A git checkout with both halves "installed", the runner and its helpers copied in, and a
     `gate-commit` target that runs `recipe`. The lock is moved into `tmp_path`, so a gate already
-    holding this project's lock -- the one running this test -- does not hold this one."""
+    holding this project's lock -- the one running this test -- does not hold this one. The
+    memory budget is `memory_budget_mib`, and `memory_per_cpu_mib` more for each CPU. The gate
+    reads the memory of the machine from `machine_memory`."""
     clone = tmp_path / "clone"
     (clone / "devtools").mkdir(parents=True)
     runner = RUNNER.read_text(encoding="utf-8")
     assert THE_LOCK.search(runner), "the runner no longer takes the lock this test moves"
     assert THE_BUDGET.search(runner), "the runner no longer sets the budget this test moves"
+    assert THE_MEMORY_BUDGET.search(runner), (
+        "the runner no longer sets the memory budget this test moves"
+    )
     runner = THE_LOCK.sub(f'lock="{tmp_path}/gate.lock"', runner)
     runner = THE_BUDGET.sub(f"BUDGET={budget}", runner)
+    runner = THE_MEMORY_BUDGET.sub(
+        f"MEMORY_BUDGET_BASE_MIB={memory_budget_mib}\n"
+        f"MEMORY_BUDGET_PER_CPU_MIB={memory_per_cpu_mib}\n"
+        f"MEMORY_HEADROOM_MIB={headroom_mib}\n"
+        f"MACHINE_MEMORY={machine_memory}",
+        runner,
+    )
     (clone / "devtools" / "gate.sh").write_text(runner, encoding="utf-8")
-    for helper in (WORKTREE_TREE, HOLD):
+    for helper in (WORKTREE_TREE, HOLD, CPUS, WATCH_MEMORY):
         (clone / "devtools" / helper.name).write_text(helper.read_text(encoding="utf-8"))
     (clone / "frontend" / "node_modules").mkdir(parents=True)
     (clone / "backend" / ".venv").mkdir(parents=True)

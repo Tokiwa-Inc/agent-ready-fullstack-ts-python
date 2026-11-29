@@ -56,6 +56,11 @@ jobs:
 
       - run: make suite
 
+      # make suite fails unless both halves are installed, so the commit gate runs whole here.
+      # It holds the gate's time and memory to their budgets on Linux, for a commit that skipped
+      # the hook.
+      - run: sh devtools/gate.sh
+
   db:
     runs-on: ubuntu-latest
     # A container that never comes up leaves the recipe waiting. This is where it stops.

@@ -2,6 +2,10 @@
 set -eu
 
 BUDGET=72
+MEMORY_BUDGET_BASE_MIB=1300
+MEMORY_BUDGET_PER_CPU_MIB=420
+MEMORY_HEADROOM_MIB=1024
+MACHINE_MEMORY=/proc/meminfo
 
 cd "$(git rev-parse --show-toplevel)"
 
@@ -38,6 +42,21 @@ if [ "$has_frontend" = 1 ] && [ "$has_backend" = 1 ]; then
     reuse_pass
 fi
 
+GATE_CPUS="$(sh devtools/cpus.sh)"
+if [ -e "$MACHINE_MEMORY" ]; then
+    available="$(awk '/^MemAvailable:/ { print int($2 / 1024) }' "$MACHINE_MEMORY")"
+    [ -n "$available" ] || { echo "pre-commit: $MACHINE_MEMORY has no MemAvailable" >&2; exit 1; }
+    fits=$(( (available - MEMORY_HEADROOM_MIB - MEMORY_BUDGET_BASE_MIB) / MEMORY_BUDGET_PER_CPU_MIB ))
+    [ "$fits" -ge 1 ] || fits=1
+    if [ "$fits" -lt "$GATE_CPUS" ]; then
+        echo "pre-commit: on $fits of $GATE_CPUS CPUs: this machine has $available MiB available, and each CPU takes $MEMORY_BUDGET_PER_CPU_MIB MiB more" >&2
+        GATE_CPUS="$fits"
+    fi
+fi
+export GATE_CPUS
+memory_budget=$(( MEMORY_BUDGET_BASE_MIB + MEMORY_BUDGET_PER_CPU_MIB * GATE_CPUS ))
+peak="$(git rev-parse --git-path gate-commit-peak)"
+
 started=$(date +%s)
 
 report_the_time() {
@@ -54,13 +73,28 @@ report_the_time() {
     return 0
 }
 
+report_the_memory() {
+    peak_mib="$(cat "$peak")"
+    echo "pre-commit: ${peak_mib} MiB at the peak of a ${memory_budget} MiB budget on ${GATE_CPUS} CPUs" >&2
+    if [ "$peak_mib" -gt "$memory_budget" ]; then
+        echo "  Over the memory budget. Something holds more memory. Find it before a sandbox runs out." >&2
+        echo "  The peak is the resident memory of every process the gate started, sampled together." >&2
+        echo "  The budget is MEMORY_BUDGET_BASE_MIB plus MEMORY_BUDGET_PER_CPU_MIB for each CPU, in devtools/gate.sh." >&2
+        echo "  Raise it only in a commit that says what holds more memory and why." >&2
+        return 1
+    fi
+    return 0
+}
+
 if [ "$has_frontend" = 1 ] && [ "$has_backend" = 1 ]; then
-    make -s gate-commit 9>&- || exit 1
+    perl devtools/watch-memory.pl "$peak" make -s gate-commit 9>&- || exit 1
     if [ "$(sh devtools/worktree-tree.sh)" = "$before" ]; then
         echo "$before" >"$passed"
     fi
-    report_the_time || exit 1
-    exit 0
+    over=0
+    report_the_time || over=1
+    report_the_memory || over=1
+    exit "$over"
 fi
 
 failed=0
@@ -73,7 +107,7 @@ if [ "$has_frontend" = 1 ]; then
 fi
 
 if [ "$has_backend" = 1 ]; then
-    (cd backend && uv run --no-sync python devtools/lint.py --check) 9>&- || failed=1
+    (cd backend && uv run --no-sync python devtools/lint.py --check --cpus "$GATE_CPUS") 9>&- || failed=1
     make -s test-commit-backend 9>&- || failed=1
 fi
 
@@ -84,6 +118,7 @@ echo "pre-commit: PARTIAL RUN -- this commit was not checked by the whole gate."
 echo "  openapi-check   SKIPPED (needs both halves)" >&2
 echo "  test-contract   SKIPPED (needs both halves)" >&2
 echo "  full suite      NOT RUN (CI or the release caller runs make suite)" >&2
+echo "  memory          NOT MEASURED (the budget is for the whole gate)" >&2
 echo "Run 'make install', then 'make pre-commit', to check it properly." >&2
 
 report_the_time || failed=1
