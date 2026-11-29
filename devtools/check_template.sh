@@ -636,6 +636,8 @@ need_no_grep '^gate:.*test-contract-db' Makefile
 need_exec devtools/gate.sh
 need_exec devtools/worktree-tree.sh
 need_exec devtools/hold-the-gate.pl
+need_exec devtools/cpus.sh
+need_exec devtools/watch-memory.pl
 need_grep 'DATABASE_URL=postgres://app_app' Makefile "The contract suite on Postgres serves as the application role. A superuser bypasses every policy, so the suite would pass against a database with no isolation."
 need backend/tests/test_gate.py
 need_grep '^norecursedirs = \["integration", "observe"\]' backend/pyproject.toml "A test that needs a server lives in a tier. A test that skips itself exits 0 like a test that passed."
@@ -675,6 +677,8 @@ need_grep '^SHELL := /bin/bash' Makefile "The observe-test and test-contract-db 
 need .github/workflows/ci.yml "test_workflow.py walks the workflows it finds, so it passes over a directory that is gone"
 need backend/tests/test_workflow.py
 need_grep 'make suite' .github/workflows/ci.yml "The workflow runs the full suite target, including checks omitted by the hook."
+sed 's/#.*//' .github/workflows/ci.yml | awk '/make suite$/ { suite = NR } /sh devtools\/gate.sh$/ { gate = NR } END { exit !(suite && gate > suite) }' \
+    || fail "ci.yml does not run 'sh devtools/gate.sh' after 'make suite'. Before make suite proves both halves installed, the gate can run in part and pass without measuring its memory."
 need_no_grep 'make pre-commit' .github/workflows/ci.yml "make pre-commit skips a half that is not installed, and the workflow must run both."
 need_no_grep '\.jinja' .github/workflows/ci.yml
 sed 's/#.*//' .github/workflows/ci.yml | grep -q 'sh devtools/install.sh$' \
@@ -1354,7 +1358,7 @@ if (cd "$LOCKLESS/backend" && behind_dead_proxy env $CI_LOCKS uv sync --all-grou
 fi
 
 echo "==> backend: lint, test"
-run "backend lint" sh -c 'cd backend && uv run python devtools/lint.py --check'
+run "backend lint" sh -c 'cd backend && uv run python devtools/lint.py --check --cpus 2'
 run "pytest" sh -c 'cd backend && uv run pytest -q'
 echo "==> assert the list debt refuses an entry it does not hold"
 FILLED=backend/tests/integration/filled.py
@@ -2490,7 +2494,7 @@ recorded = json.load(open(path))
 json.dump({**recorded, 'mean': 2.9, 'sum': recorded['sum'] * 2}, open(path, 'w'), indent=2)
 "
 
-if out="$(cd backend && uv run --no-sync python devtools/lint.py --check 2>&1)"; then
+if out="$(cd backend && uv run --no-sync python devtools/lint.py --check --cpus 2 2>&1)"; then
     fail "backend lint --check accepted a baseline recorded far above the tree"
 fi
 printf '%s\n' "$out" | grep -q 'FAIL: baseline is .* above the tree' || {
@@ -2499,7 +2503,7 @@ printf '%s\n' "$out" | grep -q 'FAIL: baseline is .* above the tree' || {
     exit 1
 }
 
-if ! out="$(cd backend && uv run --no-sync python devtools/lint.py 2>&1)"; then
+if ! out="$(cd backend && uv run --no-sync python devtools/lint.py --cpus 2 2>&1)"; then
     echo "backend lint failed instead of tightening the stale baseline:" >&2
     printf '%s\n' "$out" >&2
     exit 1

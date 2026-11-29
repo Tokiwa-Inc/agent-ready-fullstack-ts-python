@@ -1018,6 +1018,26 @@ What to expect, because it is not all free:
   - A test that counts the connections of a unit other than a GET or HEAD request counts one for
     each block.
 
+- **From 0.106.0 the commit gate gives each tool its share of the CPUs, and it watches its
+  memory.** `devtools/cpus.sh` reads the CPUs once. `backend/devtools/lint.py` takes `--cpus`,
+  and fails without it. basedpyright now runs one thread for each CPU that it gets, to a
+  maximum of 6. 0.105.0 gave it half of the machine's CPUs. `devtools/gate.sh` reports the gate's peak memory beside its time, and fails over
+  the memory budget. On Linux it takes fewer CPUs when the machine has too little memory free.
+  [development.md](development.md) says how each one works. After the update:
+  - A Makefile recipe of yours that runs `lint.py` passes `--cpus $(GATE_CPUS)`. A script of
+    yours that runs it gets the count from its recipe, as an argument.
+  - If you changed the basedpyright line in `lint.py`, the update conflicts there. Take the
+    template's line.
+  - A recipe of yours that runs jobs beside each other divides `GATE_CPUS` between them.
+  - If you changed `BUDGET` in `gate.sh`, the update conflicts there. Keep your `BUDGET` and
+    take the template's memory lines.
+  - A project with the GitHub workflow runs `sh devtools/gate.sh` there after `make suite`. CI
+    then fails on the time budget and on the memory budget too. If you changed that part of the
+    workflow, the update conflicts there.
+  - Run `make pre-commit` on the smallest machine that commits. If the peak is over the budget,
+    set `MEMORY_BUDGET_BASE_MIB` and `MEMORY_BUDGET_PER_CPU_MIB` from your own runs, as
+    development.md says.
+
 **If you deleted an entry from `ddl.py`, read this before updating.** Deleting one used to be
 silent. It is not any more: every database that applied that entry reports a key your build no
 longer carries, so `check` refuses to serve it and `make schema` refuses to forget it. Both name

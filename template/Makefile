@@ -5,6 +5,8 @@ export UV_EXCLUDE_NEWER
 
 E2E_BROWSERS ?= chromium
 
+GATE_CPUS ?= $(or $(shell sh devtools/cpus.sh),$(error devtools/cpus.sh printed no CPU count. Run it to see why))
+
 .DEFAULT_GOAL := default
 
 .PHONY: default install hooks pre-commit gate gate-commit suite test-commit \
@@ -36,7 +38,7 @@ test-commit: test-commit-frontend test-commit-backend
 	@echo "Commit tests passed. Slow tests, started-app tests, broader DOM tests and build did not run. CI or the release caller runs them in make suite."
 
 test-commit-frontend:
-	pnpm -C frontend test:commit
+	pnpm -C frontend test:commit --maxWorkers=$(GATE_CPUS)
 
 test-commit-backend:
 	cd backend && uv run --no-sync pytest -q --ignore=tests/started --ignore-glob='*/slow'
@@ -46,16 +48,16 @@ secrets:
 
 lint:
 	pnpm -C frontend lint
-	cd backend && uv run python devtools/lint.py
+	cd backend && uv run python devtools/lint.py --cpus $(GATE_CPUS)
 
 lint-check:
 	pnpm -C frontend lint:check
-	cd backend && uv run python devtools/lint.py --check
+	cd backend && uv run python devtools/lint.py --check --cpus $(GATE_CPUS)
 
 test: test-fast test-contract
 
 test-fast:
-	pnpm -C frontend test
+	pnpm -C frontend test --maxWorkers=$(GATE_CPUS)
 	cd backend && uv run pytest -q
 
 test-contract:
