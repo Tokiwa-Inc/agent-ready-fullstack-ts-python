@@ -30,7 +30,7 @@ def typecheck_threads() -> int:
         raise RuntimeError(
             "os.cpu_count() returned None. Lint needs the CPU count to set basedpyright threads."
         )
-    return min(cpus, TYPECHECK_THREADS_MAX)
+    return max(1, min(cpus // 2, TYPECHECK_THREADS_MAX))
 
 
 def main() -> int:
