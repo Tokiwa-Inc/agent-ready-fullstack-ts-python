@@ -6,7 +6,7 @@ from typing import Final
 SMALLEST_BOUND: Final = 0.001
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class Timeouts:
     """How long each wait may last, in seconds, before it raises. Each is at least a
     millisecond, because Postgres reads a bound of zero as no bound at all."""
@@ -21,11 +21,17 @@ class Timeouts:
     acquire: float = 5.0
     """A request that finds every connection in use waits this long, then `AcquireTimedOut`."""
 
+    connect: float = 5.0
+    """Opening the pool's first connections, or a dedicated connection, takes at most this long,
+    then `ConnectionRefused`. A connection that the pool adds while a request waits opens within
+    that request's `acquire` instead."""
+
     held: float = 2.0
     """A connection still lent this long after it was taken is named in `connection held`."""
 
     def __post_init__(self) -> None:
-        if min(self.statement, self.idle_in_transaction, self.acquire, self.held) < SMALLEST_BOUND:
+        bounds = (self.statement, self.idle_in_transaction, self.acquire, self.connect, self.held)
+        if min(bounds) < SMALLEST_BOUND:
             raise ValueError(f"{self} holds a bound under a millisecond, which Postgres ignores")
 
     @property
