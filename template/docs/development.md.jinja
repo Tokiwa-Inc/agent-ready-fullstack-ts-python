@@ -102,31 +102,10 @@ deploy/               schema.sql and roles.sql -- generated from app/store/
   for the smallest machine that commits, such as a cloud sandbox with two vCPUs. Set it from
   three runs there, each on a new tree, with a third more as margin. A laptop usually finishes
   inside it.
-- **The gate reads the machine's CPUs once, and the largest tools take their share as an input.**
-  `devtools/cpus.sh` reads the CPUs. A cgroup v2 CPU limit lowers the count. On Linux,
-  `devtools/gate.sh` then takes fewer CPUs when the machine has too little memory available for
-  the memory budget on all of them, and says so. It keeps `MEMORY_HEADROOM_MIB` free for the
-  rest of the machine. The Makefile passes the count, `GATE_CPUS`, to
-  `devtools/lint.py --cpus` for basedpyright and to vitest's `--maxWorkers`. These two tools use
-  the most memory for each CPU. A recipe that runs jobs beside each other divides `GATE_CPUS`
-  between them, so the sum of their workers is not more than `GATE_CPUS`. A project with such a
-  recipe adds `MEMORY_BUDGET_BASE_MIB` once more for each further job that runs at once. It adds
-  it in the memory budget and in the calculation of the CPUs, both in `devtools/gate.sh`.
-- **The memory budget in `devtools/gate.sh` limits the commit gate's peak memory.**
-  `devtools/watch-memory.pl` samples the resident memory of every process the gate started,
-  twice a second, and records the largest sum. The budget is `MEMORY_BUDGET_BASE_MIB` plus
-  `MEMORY_BUDGET_PER_CPU_MIB` for each CPU, because each tool uses more workers on more CPUs.
-  Set both from runs on one, two and four CPUs, with a third more as margin. To measure with
-  `GATE_CPUS` at 2, run this. It unsets what `devtools/gate.sh` unsets, so the live contracts do
-  not reach your own database:
-
-  ```sh
-  env -u DATABASE_URL -u CONTRACT_BASE_URL -u BACKEND_PORT -u FRONTEND_PORT GATE_CPUS=2 \
-      perl devtools/watch-memory.pl peak.txt make -s gate-commit
-  ```
-
-  `peak.txt` then holds the peak in MiB. Raise the budget only in a commit that says what holds
-  more memory and why.
+- **Tools never size themselves to the machine.** The gate reads the CPUs once and gives each
+  tool its share.
+- **The gate's peak memory has a budget, as its time does.** Raise it only in a commit that says
+  what grew and why.
 - **A release caller must bind the result to its source revision.** Install from lockfiles,
   provide a Git checkout for repository checks, and stop promotion on a failed or missing result.
   Select additional tiers for the deployment's requirements. Assign an owner for failures.

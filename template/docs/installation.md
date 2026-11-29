@@ -1021,9 +1021,9 @@ What to expect, because it is not all free:
 - **From 0.106.0 the commit gate gives each tool its share of the CPUs, and it watches its
   memory.** `devtools/cpus.sh` reads the CPUs once. `backend/devtools/lint.py` takes `--cpus`,
   and fails without it. basedpyright now runs one thread for each CPU that it gets, to a
-  maximum of 6. 0.105.0 gave it half of the machine's CPUs. `devtools/gate.sh` reports the gate's peak memory beside its time, and fails over
-  the memory budget. On Linux it takes fewer CPUs when the machine has too little memory free.
-  [development.md](development.md) says how each one works. After the update:
+  maximum of 6. 0.105.0 gave it half of the machine's CPUs. `devtools/gate.sh` reports the
+  gate's peak memory beside its time, and fails over the memory budget. On Linux it takes fewer
+  CPUs when the machine has too little memory free. After the update:
   - A Makefile recipe of yours that runs `lint.py` passes `--cpus $(GATE_CPUS)`. A script of
     yours that runs it gets the count from its recipe, as an argument.
   - If you changed the basedpyright line in `lint.py`, the update conflicts there. Take the
@@ -1034,9 +1034,9 @@ What to expect, because it is not all free:
   - A project with the GitHub workflow runs `sh devtools/gate.sh` there after `make suite`. CI
     then fails on the time budget and on the memory budget too. If you changed that part of the
     workflow, the update conflicts there.
-  - Run `make pre-commit` on the smallest machine that commits. If the peak is over the budget,
-    set `MEMORY_BUDGET_BASE_MIB` and `MEMORY_BUDGET_PER_CPU_MIB` from your own runs, as
-    development.md says.
+  - Run `make pre-commit` on the smallest machine that commits. It prints the peak. If the peak
+    is over the budget, set `MEMORY_BUDGET_BASE_MIB` and `MEMORY_BUDGET_PER_CPU_MIB` in
+    `devtools/gate.sh` a third above your largest run.
 
 - **From 0.107.0 the opening of the pool has a bound of its own, `DATABASE_CONNECT_TIMEOUT`.**
   It bounds the connection that reads the server's limits, the pool's first connections, and
