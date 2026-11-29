@@ -104,7 +104,10 @@ The rules are in [AGENTS.md](../AGENTS.md). This is how the project meets them t
   Handle its rejection at the stream boundary. The query cache also reports query failures.
 - **Event reads share a budget.** Pass each query function's `signal` to every API read it starts.
   `tasksApi.list(after, signal)` shows the contract. The transport keeps signaled reads in groups.
-  Each event read request, retry, page, and fallback uses the client's budget.
+  Each event read request, retry, page, and fallback uses one read of the client's budget.
+  The budget holds a burst of reads, 2 by default, and refills two each 500 ms. A larger burst
+  sends more reads of one event at once. Size it to your admission `in_flight` and your tabs, as
+  ADR 0030 says.
   Duplicate paths may consume extra budget before the transport merges them.
   The default policy lives in `src/api/read-budget.ts`. Pass a policy as the second argument to
   `createQueryClient` when deployment measurements require different limits.

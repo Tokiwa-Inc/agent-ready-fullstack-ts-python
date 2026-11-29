@@ -1,10 +1,16 @@
-export type EventReadPolicy = { intervalMs: number; readsPerInterval: number };
+export type EventReadPolicy = { intervalMs: number; readsPerInterval: number; burst: number };
 
-export const EVENT_READ_POLICY: EventReadPolicy = { intervalMs: 500, readsPerInterval: 2 };
+export const EVENT_READ_POLICY: EventReadPolicy = {
+  intervalMs: 500,
+  readsPerInterval: 2,
+  burst: 2,
+};
 
 export function checkedEventReadPolicy(policy: EventReadPolicy): EventReadPolicy {
   if (!validPolicy(policy)) {
-    throw new Error("Event reads need a positive interval and a positive integer read limit");
+    throw new Error(
+      "Event reads need a positive interval, and a read limit and a burst that are positive integers",
+    );
   }
   return { ...policy };
 }
@@ -14,7 +20,9 @@ function validPolicy(policy: EventReadPolicy): boolean {
     Number.isFinite(policy.intervalMs) &&
     policy.intervalMs > 0 &&
     Number.isSafeInteger(policy.readsPerInterval) &&
-    policy.readsPerInterval > 0
+    policy.readsPerInterval > 0 &&
+    Number.isSafeInteger(policy.burst) &&
+    policy.burst > 0
   );
 }
 
@@ -52,17 +60,20 @@ type WaitingRead = {
 export class ReadBudget {
   readonly lifetime = new AbortController();
   readonly policy: EventReadPolicy;
-  private starts: number[] = [];
+  private tokens: number;
+  private refilledAt = performance.now();
   private readonly waiting = new Set<WaitingRead>();
   private timer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(policy: EventReadPolicy) {
     this.policy = checkedEventReadPolicy(policy);
+    this.tokens = this.policy.burst;
   }
 
   wait(signal: AbortSignal, outsideCause: () => void = () => undefined): Promise<void> {
     const lifetime = AbortSignal.any([signal, this.lifetime.signal]);
     lifetime.throwIfAborted();
+    this.refill();
     return new Promise((resolve, reject) => {
       const waiting: WaitingRead = {
         signal: lifetime,
@@ -96,24 +107,33 @@ export class ReadBudget {
     }
   }
 
+  private get perMs(): number {
+    return this.policy.readsPerInterval / this.policy.intervalMs;
+  }
+
+  private refill(): void {
+    const now = performance.now();
+    if (now < this.refilledAt) {
+      throw new Error("The clock went back, so the event read budget cannot refill");
+    }
+    this.tokens = Math.min(this.policy.burst, this.tokens + (now - this.refilledAt) * this.perMs);
+    this.refilledAt = now;
+  }
+
   private schedule(): void {
     if (this.timer !== undefined) return;
-    const earliest = this.starts.at(-this.policy.readsPerInterval);
-    const wait =
-      earliest === undefined
-        ? 0
-        : Math.max(0, earliest + this.policy.intervalMs - performance.now());
+    this.refill();
+    const wait = this.tokens >= 1 ? 0 : (1 - this.tokens) / this.perMs;
     this.timer = setTimeout(() => this.release(), Math.ceil(wait));
   }
 
   private release(): void {
     this.timer = undefined;
-    const now = performance.now();
-    this.starts = this.starts.filter((at) => now - at < this.policy.intervalMs);
+    this.refill();
     for (const waiting of this.waiting) {
-      if (this.starts.length === this.policy.readsPerInterval) break;
+      if (this.tokens < 1) break;
       this.remove(waiting);
-      this.starts.push(now);
+      this.tokens -= 1;
       waiting.start();
     }
     if (this.waiting.size > 0) this.schedule();

@@ -2,6 +2,7 @@ import { QueryObserver } from "@tanstack/react-query";
 import { createMemoryHistory, createRootRoute, createRouter } from "@tanstack/react-router";
 import { afterEach, beforeEach, vi } from "vitest";
 import { request } from "@/api/client";
+import type { EventReadPolicy } from "@/api/read-budget";
 import { createQueryClient, followNavigations } from "@/query-client";
 
 function fresh() {
@@ -20,8 +21,11 @@ export const server = fresh();
 export const stops: Array<() => void> = [];
 const clients: ReturnType<typeof createQueryClient>[] = [];
 
-export function client(record = vi.fn()) {
-  const value = createQueryClient(record);
+export const TWO_AT_ONCE: EventReadPolicy = { intervalMs: 500, readsPerInterval: 2, burst: 2 };
+export const EIGHT_AT_ONCE: EventReadPolicy = { intervalMs: 500, readsPerInterval: 2, burst: 8 };
+
+export function client(record = vi.fn(), policy?: EventReadPolicy) {
+  const value = createQueryClient(record, policy);
   clients.push(value);
   stops.push(
     followNavigations(
