@@ -1049,6 +1049,16 @@ What to expect, because it is not all free:
     `DATABASE_CONNECT_TIMEOUT` higher. A process that does not open within it fails to start.
   - `Timeouts(...)` takes each bound by name only.
 
+- **From 0.108.0 the event read budget holds a burst of reads.** It refills two reads each
+  500 ms, as before. Unused reads accumulate up to the burst, 2 by default. So a third read now
+  starts 250 ms after the second, not 500 ms.
+  [adr/template/0030](adr/template/0030-server-events-merge-and-share-a-read-budget.md) says
+  why. After the update:
+  - An `EventReadPolicy` of yours names `burst`.
+  - To send more reads of one event at once, raise `burst` in the policy you give
+    `createQueryClient`. First check it against the admission `in_flight` in
+    `app/admission_limits.py` and the tabs an actor keeps open, as ADR 0030 shows.
+
 **If you deleted an entry from `ddl.py`, read this before updating.** Deleting one used to be
 silent. It is not any more: every database that applied that entry reports a key your build no
 longer carries, so `check` refuses to serve it and `make schema` refuses to forget it. Both name

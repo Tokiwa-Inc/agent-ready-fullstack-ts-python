@@ -134,7 +134,7 @@ it("charges a grouped fallback to the same event read budget", async () => {
         : '{"id":"1"}',
     );
   });
-  const budget = new ReadBudget({ intervalMs: 500, readsPerInterval: 2 });
+  const budget = new ReadBudget({ intervalMs: 500, readsPerInterval: 2, burst: 2 });
   const controller = new AbortController();
   budgetEventRead(controller.signal, budget);
   const answers = Promise.all([
@@ -145,7 +145,7 @@ it("charges a grouped fallback to the same event read budget", async () => {
   expect(starts).toHaveLength(1);
   await vi.advanceTimersByTimeAsync(500);
   await expect(answers).resolves.toEqual([{ tasks: [] }, { id: "1" }]);
-  expect(starts[1]).toBeGreaterThanOrEqual(500);
+  expect(starts[1]).toBeGreaterThanOrEqual(250);
 });
 
 it("cancels a waiting fallback after another group consumer has its answer", async () => {
@@ -156,7 +156,7 @@ it("cancels a waiting fallback after another group consumer has its answer", asy
       }),
     ),
   );
-  const budget = new ReadBudget({ intervalMs: 500, readsPerInterval: 2 });
+  const budget = new ReadBudget({ intervalMs: 500, readsPerInterval: 2, burst: 2 });
   const controller = new AbortController();
   budgetEventRead(controller.signal, budget);
   const tasks = request("/tasks", { signal: controller.signal });
@@ -181,8 +181,8 @@ it("keeps different clients in separate event transport groups", async () => {
       signal.addEventListener("abort", () => reject(signal.reason), { once: true });
     });
   });
-  const oldBudget = new ReadBudget({ intervalMs: 500, readsPerInterval: 2 });
-  const nextBudget = new ReadBudget({ intervalMs: 500, readsPerInterval: 2 });
+  const oldBudget = new ReadBudget({ intervalMs: 500, readsPerInterval: 2, burst: 2 });
+  const nextBudget = new ReadBudget({ intervalMs: 500, readsPerInterval: 2, burst: 2 });
   const oldSignal = new AbortController().signal;
   const nextSignal = new AbortController().signal;
   budgetEventRead(oldSignal, oldBudget);
@@ -204,7 +204,7 @@ it("keeps different clients in separate event transport groups", async () => {
 
 it("does not delay reads without an event cause when the event budget is full", async () => {
   const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response("1"));
-  const budget = new ReadBudget({ intervalMs: 500, readsPerInterval: 1 });
+  const budget = new ReadBudget({ intervalMs: 500, readsPerInterval: 1, burst: 1 });
   const signal = new AbortController().signal;
   budgetEventRead(signal, budget);
   const first = request("/event-first", { signal });

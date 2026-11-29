@@ -2,7 +2,15 @@ import { InfiniteQueryObserver, QueryObserver } from "@tanstack/react-query";
 import { expect, it, vi } from "vitest";
 import { request } from "@/api/client";
 import { invalidateForServerEvent } from "@/query-client";
-import { client, serveEventReads, server, stops, watch } from "./event-reads.ts";
+import {
+  client,
+  EIGHT_AT_ONCE,
+  serveEventReads,
+  server,
+  stops,
+  TWO_AT_ONCE,
+  watch,
+} from "./event-reads.ts";
 
 serveEventReads();
 
@@ -91,9 +99,9 @@ it("keeps a newer event after an older refresh fails", async () => {
   expect(server.starts).toHaveLength(3);
 });
 
-it("bounds aggregate fast event reads across keys", async () => {
+it("reads every query that one event makes stale at once, within the burst", async () => {
   server.latency = 0;
-  const value = client();
+  const value = client(vi.fn(), EIGHT_AT_ONCE);
   const keys = Array.from({ length: 8 }, (_, index) => `document-${index}`);
   const screens = keys.map((key) => watch(value, key));
   await vi.advanceTimersByTimeAsync(10);
@@ -103,13 +111,30 @@ it("bounds aggregate fast event reads across keys", async () => {
     value,
     keys.map((key) => [key]),
   );
-  await vi.advanceTimersByTimeAsync(2100);
-  await changed;
+  await vi.advanceTimersByTimeAsync(5);
   expect(server.starts).toHaveLength(8);
-  for (let index = 2; index < server.starts.length; index += 1) {
+  await changed;
+  expect(screens.every(({ observer }) => observer.getCurrentResult().data === 1)).toBe(true);
+});
+
+it("holds a storm of event reads to the refill rate once the burst is spent", async () => {
+  server.latency = 0;
+  const value = client(vi.fn(), EIGHT_AT_ONCE);
+  const keys = Array.from({ length: 12 }, (_, index) => `document-${index}`);
+  const screens = keys.map((key) => watch(value, key));
+  await vi.advanceTimersByTimeAsync(10);
+  server.starts.length = 0;
+  server.version = 1;
+  const changed = Promise.all(keys.map((key) => invalidateForServerEvent(value, [[key]])));
+  await vi.advanceTimersByTimeAsync(5);
+  expect(server.starts).toHaveLength(8);
+  await vi.advanceTimersByTimeAsync(1100);
+  await changed;
+  expect(server.starts).toHaveLength(12);
+  for (let index = 9; index < server.starts.length; index += 1) {
     expect(
-      (server.starts[index] as number) - (server.starts[index - 2] as number),
-    ).toBeGreaterThanOrEqual(500);
+      (server.starts[index] as number) - (server.starts[index - 1] as number),
+    ).toBeGreaterThanOrEqual(250);
   }
   expect(screens.every(({ observer }) => observer.getCurrentResult().data === 1)).toBe(true);
 });
@@ -260,7 +285,7 @@ it.each([false, true])(
 );
 
 it("keeps an event cause when remounts cancel reads before budget admission", async () => {
-  const value = client();
+  const value = client(vi.fn(), TWO_AT_ONCE);
   let task = watch(value);
   watch(value, "first");
   watch(value, "second");
@@ -292,7 +317,7 @@ it("keeps an event cause when remounts cancel reads before budget admission", as
 });
 
 it("spends the input cause on released event reads and grants no read from their answers", async () => {
-  const value = client();
+  const value = client(vi.fn(), TWO_AT_ONCE);
   const observed = [watch(value), watch(value, "first"), watch(value, "second")];
   await vi.advanceTimersByTimeAsync(160);
   server.version = 1;

@@ -39,8 +39,19 @@ A newer event can cause another read after a failure. The query cache reports th
 The existing bounded retry policy still applies to a request that never reached the server.
 
 `src/api/read-budget.ts` holds a separate budget for each query client.
-Its policy limits event read grants over a sliding interval and spaces refreshes of each query.
-Unused capacity does not accumulate at interval boundaries.
+Its policy is a bucket of reads. It refills `readsPerInterval` reads each `intervalMs`, up to
+`burst` reads. An event read starts when the bucket holds a read, and waits for a refill when it
+does not. Unused capacity accumulates up to the burst, and no further.
+The default burst is 2 reads. Every tab of an actor gets one event at the same moment.
+Server admission counts each part of those reads against the actor.
+One tab's event group has the smaller of `burst` and `part_concurrency` parts in flight at once.
+`part_concurrency` is 4, in `app/read_limits.py`. The tabs together must stay within `in_flight`,
+which is 8. With a burst of 2, four tabs fit. With a burst of 4 or more, two tabs fit.
+`in_flight` stays under the database pool, as ADR 0023 says, so a project cannot raise it freely.
+A project that knows its tabs and its `in_flight` raises `burst` to fit them.
+When the budget is full, one event that makes up to `burst` queries stale sends their reads at
+once. The transport groups the reads of part paths. A storm of events averages the refill rate.
+The interval also spaces the event refreshes of each query.
 An independent outside cause releases reads already waiting for event admission. Navigation,
 focus, reconnect and input must not wait behind old event traffic. Those queued reads now have
 that outside cause. This does not add budget for later events, or start a read by itself.
@@ -75,6 +86,7 @@ Streams handle the returned promise's rejection.
 `tests/event-refresh.test.ts` checks final state, concurrency, failures, and aggregate event reads.
 `tests/event-refresh-replaced.test.ts` checks an event read that a read of another cause replaces.
 `tests/api/read-cancellation.test.ts` checks shared cancellation and fallback accounting.
+`tests/api/read-budget.test.ts` checks the burst, the refill and the outside cause.
 
 ## Considered options
 
@@ -82,11 +94,19 @@ Streams handle the returned promise's rejection.
 - A timer without a pending change can lose final completion or create reads without a cause.
 - One active read per query does not limit fast reads or changes across many keys.
 - Counting outer HTTP requests hides the admission cost of grouped parts.
+- A sliding window with no burst sends the reads of one event two at a time. One event that makes
+  12 queries stale then kept a screen waiting 2.5 s.
+- One grant for each server event, whatever its reads, lets a storm of events send reads at the
+  rate of the events times their queries. 16 queries and an event every 50 ms sent 32 reads a
+  second, above the default server admission.
+- A default burst of 8 or 16 lets one event send many reads at once from each tab. Three tabs
+  of one actor then have 12 parts in flight, over the `in_flight` of 8. The server answers some
+  parts `429`, the client does not retry them, and every request of the tab waits.
 - A client budget cannot enforce a shared actor limit across tabs and processes.
 
 ## Consequences
 
 Event refresh can wait behind other event reads.
-Large lists and screens with many affected keys take longer to refresh.
+An event that makes more queries stale than the burst sends the rest at the refill rate.
 Projects must forward query signals and measure all admitted traffic under their server limits.
 Local tests prove the mechanism. Platform integration tests must prove event mapping and deployment capacity.
