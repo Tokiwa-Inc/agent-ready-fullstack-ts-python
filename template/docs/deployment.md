@@ -1,7 +1,41 @@
 # Deployment
 
-Not configured, deliberately — the shape is yours. Nothing in this repository runs a deploy, so
-none of what follows is checked by anything.
+Deployment is configured by each project. The template supplies a tested upgrade runner.
+The project supplies its fixtures and connects the runner to its release pipeline.
+
+## Check an upgrade before migration
+
+`devtools/upgrade-check.sh BEFORE AFTER FIXTURE PROOF` runs two immutable application images
+against one disposable Postgres. Set `UPGRADE_POSTGRES` to a pinned Postgres image. Each image
+must expose `python` and use the backend directory as its working directory. The runner uses
+the dependencies in each image. It installs nothing and connects only to its private database.
+
+The project supplies `FIXTURE/probe.py`. The runner invokes these phases in new processes:
+
+- `seed`: the previous application creates its schema and representative historical records.
+- `check`: the application checks readiness, reads records and writes through its normal store
+  with its application role. Check tenant isolation and the fields that must survive an upgrade.
+- `interrupt`: the candidate applies a real migration prefix, then deliberately fails. This
+  phase succeeds only after it proves the planned failure. Unexpected failures must raise.
+  If there are no new entries, apply the migration and report that no failure was injected.
+- `migrate`: the candidate completes its normal migration. The runner applies it again to
+  check that repetition preserves data.
+- `proof BEFORE AFTER SECONDS`: emit JSON identifying the exact images, fixture and result.
+
+`UPGRADE_DATABASE_URL` names the disposable database. The previous version is checked before
+migration, after interruption, after completion and after repetition. The candidate is checked
+after completion and repetition. Any failed phase stops the runner without producing a proof.
+The runner removes its database and network on exit.
+
+Run this beside the release suite, outside the commit gate. Reuse built images and deduplicate
+identical source images. An unchanged migration and write contract can bypass the image check
+only when that contract includes every input that can change compatibility. Before production
+migration, require a passing proof for the versions that can still serve. A proof against a
+different version does not authorize the upgrade. Projects own discovery, proof storage and
+promotion rules; the template does not choose a cloud provider.
+
+Fixtures prove the cases they contain. Add historical values when narrowing a constraint,
+and exercise writes that an old worker can still make. The runner does not infer these cases.
 
 ## The pieces
 
