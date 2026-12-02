@@ -11,6 +11,7 @@ def test_the_commit_gate_keeps_static_checks_and_selects_commit_tests() -> None:
         "secrets",
         "lint-check",
         "openapi-check",
+        "shapes-check",
         "test-commit",
         "test-contract",
     ]

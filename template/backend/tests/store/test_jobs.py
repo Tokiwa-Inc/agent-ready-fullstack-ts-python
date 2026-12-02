@@ -14,6 +14,7 @@ from app.store.jobs import (
     Asked,
     Deferred,
     Failed,
+    Handler,
     Leases,
     UnstorableJson,
     attempted,
@@ -69,7 +70,7 @@ async def test_an_attempt_the_database_did_not_serve_is_deferred_by_the_refusal(
         raise DatabaseUnavailable("the connection ended", retry_after=7)
 
     assert await attempted(
-        unavailable, "a-tenant", ASKED, job="1", kind="unavailable", attempt=1
+        Handler(JsonObject, unavailable), "a-tenant", ASKED, job="1", kind="unavailable", attempt=1
     ) == Deferred(7)
 
 
@@ -78,7 +79,7 @@ async def test_an_attempt_that_answers_what_cannot_be_stored_fails() -> None:
         return {"ratio": math.nan}
 
     assert await attempted(
-        answers_nan, "a-tenant", ASKED, job="1", kind="nan", attempt=1
+        Handler(JsonObject, answers_nan), "a-tenant", ASKED, job="1", kind="nan", attempt=1
     ) == Failed(cause="internal", error="UnstorableJson")
 
 
@@ -86,9 +87,9 @@ async def test_an_attempt_that_raises_a_declared_failure_fails_with_its_cause() 
     async def spent(_tenant_id: str, _input: JsonObject) -> JsonObject:
         raise AttemptsSpent
 
-    assert await attempted(spent, "a-tenant", ASKED, job="1", kind="spent", attempt=1) == Failed(
-        cause="attempts_spent", error="AttemptsSpent"
-    )
+    assert await attempted(
+        Handler(JsonObject, spent), "a-tenant", ASKED, job="1", kind="spent", attempt=1
+    ) == Failed(cause="attempts_spent", error="AttemptsSpent")
 
 
 @pytest.mark.parametrize(

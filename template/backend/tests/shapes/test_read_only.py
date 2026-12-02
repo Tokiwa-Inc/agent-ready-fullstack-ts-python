@@ -1,0 +1,97 @@
+"""A value that `ReadOnly` names is read from storage and refused anywhere else, and the schema
+that a model publishes leaves it out. `docs/adr/template/0035`."""
+
+from enum import Enum
+from typing import Annotated, Literal
+
+import pytest
+from pydantic import BaseModel, ValidationError
+from pydantic.json_schema import JsonSchemaMode
+
+from app.shapes import READ_ONLY, ReadOnly, UnheldValue, read_first, stored, written
+
+
+class Shade(Enum):
+    LIGHT = "light"
+    DARK = "dark"
+
+
+class Painted(BaseModel):
+    state: Annotated[Literal["open", "closed", "paused"], ReadOnly("paused")]
+    shade: Annotated[Shade, ReadOnly(Shade.DARK)] = Shade.LIGHT
+
+
+class Framed(BaseModel):
+    painted: Painted
+
+
+class Tagged(BaseModel):
+    kind: Annotated[Literal["later"], ReadOnly("later")]
+
+
+@pytest.mark.parametrize(
+    "value", [{"state": "paused"}, {"state": "open", "shade": "dark"}], ids=["literal", "enum"]
+)
+def test_a_value_that_read_only_names_is_refused_outside_storage(value: dict[str, str]) -> None:
+    with pytest.raises(ValidationError, match="is read only"):
+        _ = Painted.model_validate(value)
+
+
+def test_storage_reads_each_value_that_read_only_names() -> None:
+    read = stored(Framed, {"painted": {"state": "paused", "shade": "dark"}})
+
+    assert (read.painted.state, read.painted.shade) == ("paused", Shade.DARK)
+
+
+def test_a_value_that_read_only_does_not_name_is_written() -> None:
+    assert Painted(state="open").model_dump(mode="json") == {"state": "open", "shade": "light"}
+
+
+def test_the_validation_schema_leaves_each_read_only_value_out_and_names_it() -> None:
+    properties = Painted.model_json_schema(mode="validation")["properties"]
+
+    assert properties["state"]["enum"] == ["open", "closed"]
+    assert properties["state"][READ_ONLY] == ["paused"]
+    assert properties["shade"]["enum"] == ["light"]
+
+
+def test_the_serialization_schema_keeps_each_read_only_value_and_names_it() -> None:
+    properties = Painted.model_json_schema(mode="serialization")["properties"]
+
+    assert properties["state"]["enum"] == ["open", "closed", "paused"]
+    assert properties["state"][READ_ONLY] == ["paused"]
+    assert properties["shade"]["enum"] == ["light", "dark"]
+
+
+@pytest.mark.parametrize("mode", ["validation", "serialization"])
+def test_either_published_schema_gives_what_this_build_reads_and_writes(
+    mode: JsonSchemaMode,
+) -> None:
+    published = Painted.model_json_schema(mode=mode)
+
+    assert read_first(published)["properties"]["state"]["enum"] == ["open", "closed", "paused"]
+    assert written(published)["properties"]["state"]["enum"] == ["open", "closed"]
+
+
+def test_a_variant_whose_tag_is_read_only_is_never_written() -> None:
+    tag = written(Tagged.model_json_schema(mode="serialization"))["properties"]["kind"]
+
+    assert tag["not"] == {}
+    assert "enum" not in tag
+
+
+def test_the_schema_this_build_reads_holds_each_read_only_value() -> None:
+    read = read_first(Painted.model_json_schema())["properties"]
+    tag = read_first(Tagged.model_json_schema())["properties"]["kind"]
+
+    assert read["state"]["enum"] == ["open", "closed", "paused"]
+    assert READ_ONLY not in read["state"]
+    assert (tag["enum"], "not" in tag) == (["later"], False)
+
+
+def test_a_read_only_value_that_the_type_does_not_hold_is_refused() -> None:
+    class Misspelt(BaseModel):
+        state: Annotated[Literal["open", "closed"], ReadOnly("pasued")]
+
+    with pytest.raises(UnheldValue, match="pasued"):
+        _ = Misspelt.model_json_schema()

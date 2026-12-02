@@ -14,7 +14,7 @@ GATE_CPUS ?= $(or $(shell sh devtools/cpus.sh),$(error devtools/cpus.sh printed 
         test-e2e test-e2e-live db-test test-contract-db db db-demo migrate roles schema \
         dev dev-frontend observe observe-test \
         dev-backend openapi \
-        openapi-check conformance-debt build upgrade clean
+        openapi-check shapes-check conformance-debt build upgrade clean
 
 default: install lint pre-commit
 
@@ -28,9 +28,9 @@ hooks:
 pre-commit:
 	@sh devtools/gate.sh
 
-gate: secrets lint-check openapi-check test
+gate: secrets lint-check openapi-check shapes-check test
 
-gate-commit: secrets lint-check openapi-check test-commit test-contract
+gate-commit: secrets lint-check openapi-check shapes-check test-commit test-contract
 
 suite: gate build
 
@@ -164,6 +164,7 @@ dev-backend:
 
 openapi:
 	cd backend && uv run python devtools/export_openapi.py ../openapi.json
+	cd backend && uv run python devtools/shapes.py export ../shapes.json
 	pnpm -C frontend openapi:types
 
 openapi-check: openapi
@@ -173,6 +174,9 @@ openapi-check: openapi
 	  || { echo "" >&2; \
 	       echo "The contract artifacts do not match the backend code." >&2; \
 	       echo "Run 'make openapi' and commit the result." >&2; exit 1; }
+
+shapes-check: openapi-check
+	cd backend && uv run --no-sync python devtools/shapes.py check
 
 conformance-debt:
 	pnpm -C frontend conformance --tighten

@@ -28,6 +28,7 @@ from app.store.jobs import (
     MAX_ATTEMPTS,
     AskedAgainWithAnotherInput,
     AskedByNobody,
+    Handler,
     Kinds,
     UnknownKind,
     UnstorableJson,
@@ -78,11 +79,14 @@ async def fails_once(_tenant_id: str, input: JsonObject) -> JsonObject:
 
 def contract_kinds(database: Database) -> Kinds:
     return {
-        "answers who asked": answers_who_asked,
-        "creates a task": lambda tenant_id, input: creates_a_task(database.store(tenant_id), input),
-        "always fails": always_fails,
-        "fails once": fails_once,
-        "answers what cannot be stored": answers_what_cannot_be_stored,
+        "answers who asked": Handler(JsonObject, answers_who_asked),
+        "creates a task": Handler(
+            JsonObject,
+            lambda tenant_id, input: creates_a_task(database.store(tenant_id), input),
+        ),
+        "always fails": Handler(JsonObject, always_fails),
+        "fails once": Handler(JsonObject, fails_once),
+        "answers what cannot be stored": Handler(JsonObject, answers_what_cannot_be_stored),
     }
 
 
