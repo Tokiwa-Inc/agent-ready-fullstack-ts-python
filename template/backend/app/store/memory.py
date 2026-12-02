@@ -263,14 +263,20 @@ class MemoryDatabase:
         self._no_longer_waiting(once, job.id)
         with acting_as(asked.actor):
             attempt, result = await self._attempts(tenant_id, job, handler, asked)
-        if isinstance(result, Failed):
-            job.state, job.failure = "dead", Failure(cause=result.cause)
-            log.job_dead(
-                kind=job.kind, job=job.id, attempts=attempt, cause=result.cause, error=result.error
-            )
-        else:
-            job.state, job.outcome = "done", result
-            log.job_done(kind=job.kind, job=job.id, attempt=attempt)
+            if isinstance(result, Failed):
+                failure = Failure(cause=result.cause)
+                await handler.dead(tenant_id, asked.input, failure)
+                job.state, job.failure = "dead", failure
+                log.job_dead(
+                    kind=job.kind,
+                    job=job.id,
+                    attempts=attempt,
+                    cause=result.cause,
+                    error=result.error,
+                )
+            else:
+                job.state, job.outcome = "done", result
+                log.job_done(kind=job.kind, job=job.id, attempt=attempt)
 
     async def _attempts(
         self, tenant_id: str, job: Job, handler: Handler, asked: Asked

@@ -10,7 +10,7 @@ new token. Every transaction of the job then holds that claim with `FOR KEY SHAR
 import asyncio
 import json
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -119,11 +119,13 @@ class JobClaims:
             await conn.execute(_DONE, UUID(claim.id), encoded(outcome))
             await conn.execute(_ENDED, UUID(claim.id))
 
-    async def dead(self, claim: Claim, cause: str) -> None:
-        """End the job of `claim` as dead, for `cause`."""
+    async def dead(self, claim: Claim, cause: str, report: Callable[[], Awaitable[None]]) -> None:
+        """End the job of `claim` as dead, for `cause`, and await `report` in the same transaction.
+        When `report` raises, the transaction rolls back and the job is not dead."""
         async with self.database.scoped(claim.tenant_id) as conn:
             await conn.execute(_DEAD, UUID(claim.id), cause)
             await conn.execute(_ENDED, UUID(claim.id))
+            await report()
 
     async def again(self, claim: Claim) -> None:
         """Make the job of `claim` ready again, after `Leases.retry_in` its attempts."""

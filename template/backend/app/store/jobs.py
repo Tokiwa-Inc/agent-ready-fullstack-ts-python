@@ -48,6 +48,11 @@ class Handler:
     storage and accepts each such value. An input that is not a JSON object raises
     `ValidationError` at the ask.
 
+    `failed` gets the job's tenant, its input and its `Failure` when the job is dead, so the work
+    can record the failure on what the job was moving. It runs in the transaction that marks the
+    job dead, so it writes through the store of the job's tenant. It runs at least once, so a
+    second run does what the first did.
+
     With `read_only`, this build runs a job of this kind and does not ask for one: an ask raises
     `AskedReadOnly`. A release before the one that asks for the kind declares it so.
     """
@@ -57,9 +62,17 @@ class Handler:
         input: type[I],
         run: Callable[[str, I], Awaitable[JsonObject]],
         *,
+        failed: Callable[[str, I, Failure], Awaitable[None]] | None = None,
         read_only: bool = False,
     ) -> None:
         adapter = TypeAdapter(input)
+        self._failed: Callable[[str, JsonObject, Failure], Awaitable[None]] = (
+            _no_report
+            if failed is None
+            else lambda tenant_id, value, failure: failed(
+                tenant_id, adapter.validate_python(value, context=FROM_STORAGE), failure
+            )
+        )
         self.input: object = input
         self.read_only: bool = read_only
         self._written: Callable[[JsonObject], JsonObject] = lambda value: _OBJECT.validate_python(
@@ -79,6 +92,21 @@ class Handler:
     async def __call__(self, tenant_id: str, input: JsonObject) -> JsonObject:
         return await self._run(tenant_id, input)
 
+    async def dead(self, tenant_id: str, input: JsonObject, failure: Failure) -> None:
+        """Run `failed` for a job of this kind that is dead for `failure`. Raises `DeathRolledBack`
+        when `failed` raises, so the transaction that marks the job dead rolls back. `LeaseLost` and
+        `DatabaseUnavailable` raise as they are."""
+        try:
+            await self._failed(tenant_id, input, failure)
+        except (LeaseLost, DatabaseUnavailable):
+            raise
+        except Exception as error:
+            raise DeathRolledBack(f"failed of this kind raised {type(error).__name__}") from error
+
+
+async def _no_report(_tenant_id: str, _input: JsonObject, _failure: Failure) -> None:
+    return None
+
 
 Kinds = Mapping[str, Handler]
 """Each kind of job, and its handler."""
@@ -91,6 +119,11 @@ class UnknownKind(LookupError):
 class AskedReadOnly(ValueError):
     """A job was asked for of a kind that is read only: this build runs it and does not ask for
     it."""
+
+
+class DeathRolledBack(RuntimeError):
+    """The `failed` of a handler raised, so the job is not dead: the transaction that marked it
+    dead rolled back. The error that `failed` raised is the cause of this one."""
 
 
 class AskedByNobody(RuntimeError):

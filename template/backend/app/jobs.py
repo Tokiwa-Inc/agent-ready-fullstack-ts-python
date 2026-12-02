@@ -7,7 +7,8 @@ the process that asked. `app/store/jobs.py` is the mechanism, and `docs/adr/temp
 why.
 
 A `Handler` names the type of a job's input, and the work: it gets the job's tenant and the
-job's input as that type, and returns the outcome. `kinds` is the one place a job's tenant
+job's input as that type, and returns the outcome. Its `failed` hears of a job that is dead, and
+records the failure on what the job was moving. `kinds` is the one place a job's tenant
 becomes a store, as `deps.get_store` is for a request. A handler runs at least once, so a second
 run on the same input does what the first did. A handler that raises is tried again, up to
 `MAX_ATTEMPTS` attempts.
