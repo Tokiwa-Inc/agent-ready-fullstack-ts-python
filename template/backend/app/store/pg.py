@@ -61,6 +61,7 @@ from app.models import (
 )
 from app.store import (
     AuditEvents,
+    Checked,
     Connections,
     DatabaseUnavailable,
     Jobs,
@@ -823,7 +824,7 @@ class PostgresDatabase:
                 )
             yield conn
 
-    async def check(self) -> str:
+    async def check(self) -> Checked:
         async with self.lent() as conn:
             return await check(conn, self.schema)
 

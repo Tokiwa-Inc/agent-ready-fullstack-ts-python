@@ -42,6 +42,16 @@ BIGINT_MAX: Final = 2**63 - 1
 """The largest `bigint`."""
 
 
+@dataclass(frozen=True)
+class Checked:
+    """What `check` found. `version` is the last key this build carries. `newer` holds each key
+    the ledger holds and this build does not carry, and none of them changes a table this build
+    creates."""
+
+    version: str
+    newer: tuple[str, ...]
+
+
 class TenantUnset(ValueError):
     """A store was asked for without a tenant to scope it to.
 
@@ -200,8 +210,9 @@ class Database(Protocol):
         """One tenant's jobs. Raises `TenantUnset` on an empty tenant, on every substrate."""
         ...
 
-    async def check(self) -> str:
-        """Verify the schema is the one this build expects. Returns the last entry key.
+    async def check(self) -> Checked:
+        """Verify that the schema holds every entry this build carries, and that no newer entry
+        changes a table this build creates. Returns the last entry key and the newer keys.
 
         Never applies anything. This process holds no rights to, by design: DDL is a release
         step (`make migrate`), and the refusal here is what makes a release that skipped it

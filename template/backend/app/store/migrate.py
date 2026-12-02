@@ -16,6 +16,12 @@ holds every entry this build carries. `apply` runs every entry, every time, unde
 leans on each one being idempotent. Nothing compares a single scalar and returns early, so an
 entry added below an existing key runs on the next release step like any other.
 
+**An older build serves a newer schema when no newer entry changes a table it creates.** The
+ledger records, beside each key, the tables its entry changes, read by `app/store/changes.py`
+from the entry itself. An older build does not carry the newer entries, so it reads what they
+change from the ledger. `check` and `apply` refuse a newer entry that changes a table this build
+creates, or that may change every table, and accept the rest.
+
 `known_version` and `schema_version` still answer `max(key)`. That string is what `make migrate`
 prints and what `Database.schema_version()` reports. No decision reads it.
 
@@ -26,19 +32,37 @@ the migration lock. `docs/deployment.md` says why an attempt is short.
 """
 
 import hashlib
+import json
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, Final
 
 from app.pacing import backoff
+from app.store import Checked
 from app.store.acting import MIGRATION_ACTING_SQL
+from app.store.changes import Changes, created_tables, entry_changes
 from app.store.conn import Conn, migration_lock, quote_ident, resolve_schema, search_path_sql
-from app.store.ddl import APPLIED_ONCE_DDL, SCHEMA_ENTRY_KEY, statements
+from app.store.ddl import (
+    APPLIED_ONCE_DDL,
+    DECLARED_CHANGES,
+    LEDGER_CHANGES_DDL,
+    SCHEMA_ENTRY_KEY,
+    statements,
+)
 from app.store.roles import owner_role, writes_withheld_sql
 from app.store.timeouts import SMALLEST_BOUND, milliseconds
 
-_RECORD = "INSERT INTO applied_once(key) VALUES($1) ON CONFLICT DO NOTHING"
+_MERGED = (
+    "ON CONFLICT (key) DO UPDATE SET changes = CASE "
+    "WHEN applied_once.changes IS NULL OR EXCLUDED.changes IS NULL THEN NULL "
+    "ELSE ARRAY(SELECT DISTINCT t FROM unnest(applied_once.changes || EXCLUDED.changes) AS t "
+    "ORDER BY t) END"
+)
+"""A key recorded again keeps every table that any release step read for it, and `NULL` once any
+release step read `NULL`. So an older release step does not undo a stricter reading."""
+
+_RECORD = f"INSERT INTO applied_once(key, changes) VALUES($1, $2::text[]) {_MERGED}"
 
 _MAY_SET_ROLE = (
     "SELECT CASE WHEN EXISTS (SELECT 1 FROM pg_roles WHERE rolname = $1) "
@@ -106,11 +130,10 @@ class SchemaBehindError(MigrationError):
 
 
 class SchemaTooNewError(MigrationError):
-    """The database carries a later schema than this build knows about.
+    """The database holds a newer entry that changes a table this build creates, or that may
+    change every table.
 
-    Raised by both `check` and `apply`. A newer schema means a newer release has already
-    migrated this database, and neither serving queries written against the older shape nor
-    re-applying the older entries over it is something to guess at.
+    Raised by both `check` and `apply`. The message names each such entry and what it changes.
     """
 
 
@@ -142,6 +165,12 @@ def entry_hashes(schema: str | None = None) -> dict[str, str]:
     return {key: hashlib.sha256(sql.encode()).hexdigest() for key, sql in statements(schema)}
 
 
+def changes(schema: str | None = None) -> dict[str, Changes]:
+    """The tables each entry changes, by key: `entry_changes` over this build's entries and
+    `DECLARED_CHANGES`."""
+    return entry_changes(statements(schema), DECLARED_CHANGES)
+
+
 def _ledger(schema: str | None) -> str:
     return f"{quote_ident(resolve_schema(schema))}.applied_once"
 
@@ -168,30 +197,18 @@ async def schema_version(conn: Conn, schema: str | None = None) -> str | None:
     return max(await applied_keys(conn, schema), default=None)
 
 
-async def check(conn: Conn, schema: str | None = None) -> str:
+async def check(conn: Conn, schema: str | None = None) -> Checked:
     """Verify that someone has applied this code's schema. Reads the ledger and nothing else.
 
-    **Every entry key must be present, and no other.** A missing key refuses because the
-    columns this build names may not be there. An unknown key refuses because a newer release
-    has already migrated this database, and this one would be writing rows to a shape it does
-    not understand.
-
-    Unknown keys could be tolerated — every migration here is additive, so an older build can
-    still write what it knows about — and this deliberately does not. "Probably compatible" is
-    a judgement call made at startup by a process with no way to check it, and the failure it
-    would let through is silent. The cost is stated in
-    `docs/adr/template/0003-the-application-never-applies-ddl.md`: a rolling deploy has a window in
-    which a restarting instance of the previous release will not come back up.
+    Raises `SchemaBehindError` when the ledger lacks an entry key this build carries. Raises
+    `SchemaTooNewError` when a newer entry changes a table this build creates, or may change every
+    table. `Checked.newer` names each other newer key.
     """
     applied = await applied_keys(conn, schema)
     known = known_keys(schema)
-    unknown = _unknown_keys(applied, known)
-    if unknown:
-        raise SchemaTooNewError(
-            f"the database has applied {unknown!r}, which this build does not carry. "
-            f"A newer release has migrated it, so this build would be writing rows to a "
-            f"shape it does not know. Deploy the newer build, or roll the schema back."
-        )
+    newer = await _newer_accepted(
+        conn, schema, applied, known, "Deploy the newer build, or roll the schema back."
+    )
     missing = [key for key in known if key not in applied]
     if missing:
         raise SchemaBehindError(
@@ -199,7 +216,7 @@ async def check(conn: Conn, schema: str | None = None) -> str:
             f"it -- run `make migrate` as part of the release, before the new version serves "
             f"traffic."
         )
-    return known_version(schema)
+    return Checked(known_version(schema), tuple(newer))
 
 
 async def apply(
@@ -213,23 +230,46 @@ async def apply(
     makes an entry sorting below an existing key run at all.
 
     Every statement it runs, the first included, has the bounds in `bounds`. Raises
-    `LockNotGrantedError` when a lock it needs stays held past `bounds.lock_wait`.
+    `LockNotGrantedError` when a lock it needs stays held past `bounds.lock_wait`. Raises
+    `SchemaTooNewError` as `check` does. Where the ledger holds a newer entry, the writes withheld
+    from the application role stay as the newer release step left them.
     """
+    changed = changes(schema)
     await conn.execute(f"SET lock_timeout = {milliseconds(bounds.attempt)}")
     await conn.execute(f"SET statement_timeout = {milliseconds(bounds.statement)}")
-    unknown = _unknown_keys(await applied_keys(conn, schema), known_keys(schema))
-    if unknown:
-        raise SchemaTooNewError(
-            f"the database has applied {unknown!r}, which this migrator does not carry; "
-            f"a newer release has already migrated it. Running an older release's migration "
-            f"step against it is a deploy-order mistake, not something to reconcile here."
+    return await _apply_all(conn, schema, bounds, changed)
+
+
+async def _newer_accepted(
+    conn: Conn, schema: str | None, applied: set[str], known: list[str], remedy: str
+) -> list[str]:
+    """Each key in `applied` and not in `known`, sorted. Raises `SchemaTooNewError` when such an
+    entry changes a table this build creates, or may change every table. The message names each
+    such entry, what it changes, and `remedy`."""
+    newer = sorted(applied - set(known))
+    if not newer:
+        return newer
+    recorded: dict[str, list[str] | None] = json.loads(
+        await conn.fetchval(
+            f"SELECT json_object_agg(key, changes) FROM {_ledger(schema)} "
+            "WHERE key = ANY($1::text[])",
+            newer,
         )
-    return await _apply_all(conn, schema, bounds)
-
-
-def _unknown_keys(applied: set[str], known: list[str]) -> list[str]:
-    """Keys the ledger holds that this build does not carry, sorted for the message."""
-    return sorted(applied - set(known))
+    )
+    created = created_tables(statements(schema))
+    refusals: list[str] = []
+    for key in newer:
+        tables = recorded[key]
+        if tables is None:
+            refusals.append(f"{key} may change every table")
+        elif created.intersection(tables):
+            refusals.append(f"{key} changes {sorted(created.intersection(tables))}")
+    if refusals:
+        raise SchemaTooNewError(
+            f"the database holds newer entries that this build does not carry: "
+            f"{'; '.join(refusals)}. A newer release has migrated it. {remedy}"
+        )
+    return newer
 
 
 def _lock_not_available() -> type[Exception]:
@@ -315,9 +355,11 @@ async def _withhold_writes(locks: _Locks) -> None:
         await locks.run("the writes withheld from the application role", statement)
 
 
-async def _apply_all(conn: Conn, schema: str | None, bounds: MigrationBounds) -> str:
-    """Every entry in order under an advisory lock, recording each in the ledger, acting as
-    `MIGRATION_ACTOR`.
+async def _apply_all(
+    conn: Conn, schema: str | None, bounds: MigrationBounds, changed: dict[str, Changes]
+) -> str:
+    """Every entry in order under an advisory lock, recording each in the ledger with the tables
+    in `changed`, acting as `MIGRATION_ACTOR`.
 
     Every entry is re-executed rather than filtered against the ledger, because every entry is
     idempotent — that is the rule `ddl.py` enforces, and leaning on it here is what keeps this
@@ -330,6 +372,14 @@ async def _apply_all(conn: Conn, schema: str | None, bounds: MigrationBounds) ->
     lock = migration_lock(name)
     await locks.take(lock)
     try:
+        newer = await _newer_accepted(
+            conn,
+            name,
+            await applied_keys(conn, name),
+            [key for key, _ in entries],
+            "Running an older release's migration step against it is a deploy-order mistake, "
+            "not something to reconcile here.",
+        )
         first_key, first_sql = entries[0]
         if first_key != SCHEMA_ENTRY_KEY:
             raise MigrationError(f"{SCHEMA_ENTRY_KEY} must sort first, not {first_key!r}")
@@ -338,11 +388,13 @@ async def _apply_all(conn: Conn, schema: str | None, bounds: MigrationBounds) ->
         await conn.execute(search_path_sql(name))
         await conn.execute(MIGRATION_ACTING_SQL)
         await locks.run("the ledger", APPLIED_ONCE_DDL)
-        await locks.run("the ledger", _RECORD, first_key)
+        await locks.run("the ledger", LEDGER_CHANGES_DDL)
+        await locks.run("the ledger", _RECORD, first_key, _recorded(changed[first_key]))
         for key, sql in entries[1:]:
             await locks.run(key, sql)
-            await locks.run("the ledger", _RECORD, key)
-        await _withhold_writes(locks)
+            await locks.run("the ledger", _RECORD, key, _recorded(changed[key]))
+        if not newer:
+            await _withhold_writes(locks)
         return known_version(name)
     finally:
         await conn.execute("SELECT pg_advisory_unlock($1)", lock)
@@ -357,6 +409,7 @@ def emit_sql(schema: str | None = None) -> str:
     """
     name = resolve_schema(schema)
     entries = statements(name)
+    changed = changes(name)
     first_key, first_sql = entries[0]
     lines = [
         f"-- Schema for the {name!r} schema, emitted by `make schema`. Do not hand-edit.",
@@ -372,16 +425,22 @@ def emit_sql(schema: str | None = None) -> str:
         f"{MIGRATION_ACTING_SQL};",
         "",
         f"{APPLIED_ONCE_DDL};",
+        f"{LEDGER_CHANGES_DDL};",
         "",
-        _record_line(first_key),
+        _record_line(first_key, changed[first_key]),
         "",
     ]
     for key, sql in entries[1:]:
-        lines += [f"-- {key}", f"{sql};", _record_line(key), ""]
+        lines += [f"-- {key}", f"{sql};", _record_line(key, changed[key]), ""]
     lines += ["-- The writes the application role is never granted.", ""]
     lines += [f"{statement};" for statement in writes_withheld_sql(name)]
     return "\n".join([*lines, ""])
 
 
-def _record_line(key: str) -> str:
-    return f"INSERT INTO applied_once(key) VALUES('{key}') ON CONFLICT DO NOTHING;"
+def _recorded(changed: Changes) -> list[str] | None:
+    return None if changed is None else sorted(changed)
+
+
+def _record_line(key: str, changed: Changes) -> str:
+    tables = "NULL" if changed is None else "'{" + ",".join(sorted(changed)) + "}'"
+    return f"INSERT INTO applied_once(key, changes) VALUES('{key}', {tables}) {_MERGED};"

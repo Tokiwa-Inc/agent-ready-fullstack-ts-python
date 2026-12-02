@@ -18,10 +18,12 @@ SELECT set_config('app.actor_issuer', 'release', false), set_config('app.actor_s
 
 CREATE TABLE IF NOT EXISTS applied_once (
   key         text PRIMARY KEY,
-  applied_at  timestamptz NOT NULL DEFAULT now()
+  applied_at  timestamptz NOT NULL DEFAULT now(),
+  changes     text[]
 );
+ALTER TABLE applied_once ADD COLUMN IF NOT EXISTS changes text[];
 
-INSERT INTO applied_once(key) VALUES('0001_schema') ON CONFLICT DO NOTHING;
+INSERT INTO applied_once(key, changes) VALUES('0001_schema', NULL) ON CONFLICT (key) DO UPDATE SET changes = CASE WHEN applied_once.changes IS NULL OR EXCLUDED.changes IS NULL THEN NULL ELSE ARRAY(SELECT DISTINCT t FROM unnest(applied_once.changes || EXCLUDED.changes) AS t ORDER BY t) END;
 
 -- 0010_tasks
 CREATE TABLE IF NOT EXISTS tasks (
@@ -41,11 +43,11 @@ CREATE TABLE IF NOT EXISTS tasks (
   -- child row point at another tenant's parent.
   UNIQUE (id, tenant_id)
 );
-INSERT INTO applied_once(key) VALUES('0010_tasks') ON CONFLICT DO NOTHING;
+INSERT INTO applied_once(key, changes) VALUES('0010_tasks', NULL) ON CONFLICT (key) DO UPDATE SET changes = CASE WHEN applied_once.changes IS NULL OR EXCLUDED.changes IS NULL THEN NULL ELSE ARRAY(SELECT DISTINCT t FROM unnest(applied_once.changes || EXCLUDED.changes) AS t ORDER BY t) END;
 
 -- 0011_tasks_seq_idx
 CREATE UNIQUE INDEX IF NOT EXISTS tasks_seq_idx ON tasks (tenant_id, seq);
-INSERT INTO applied_once(key) VALUES('0011_tasks_seq_idx') ON CONFLICT DO NOTHING;
+INSERT INTO applied_once(key, changes) VALUES('0011_tasks_seq_idx', '{tasks}') ON CONFLICT (key) DO UPDATE SET changes = CASE WHEN applied_once.changes IS NULL OR EXCLUDED.changes IS NULL THEN NULL ELSE ARRAY(SELECT DISTINCT t FROM unnest(applied_once.changes || EXCLUDED.changes) AS t ORDER BY t) END;
 
 -- 0030_audit_events
 CREATE TABLE IF NOT EXISTS audit_events (
@@ -84,11 +86,11 @@ CREATE TABLE IF NOT EXISTS audit_events (
     AND (method IS NULL) = (action IS NOT NULL)
   )
 );
-INSERT INTO applied_once(key) VALUES('0030_audit_events') ON CONFLICT DO NOTHING;
+INSERT INTO applied_once(key, changes) VALUES('0030_audit_events', '{}') ON CONFLICT (key) DO UPDATE SET changes = CASE WHEN applied_once.changes IS NULL OR EXCLUDED.changes IS NULL THEN NULL ELSE ARRAY(SELECT DISTINCT t FROM unnest(applied_once.changes || EXCLUDED.changes) AS t ORDER BY t) END;
 
 -- 0031_audit_events_seq_idx
 CREATE UNIQUE INDEX IF NOT EXISTS audit_events_seq_idx ON audit_events (tenant_id, seq);
-INSERT INTO applied_once(key) VALUES('0031_audit_events_seq_idx') ON CONFLICT DO NOTHING;
+INSERT INTO applied_once(key, changes) VALUES('0031_audit_events_seq_idx', '{audit_events}') ON CONFLICT (key) DO UPDATE SET changes = CASE WHEN applied_once.changes IS NULL OR EXCLUDED.changes IS NULL THEN NULL ELSE ARRAY(SELECT DISTINCT t FROM unnest(applied_once.changes || EXCLUDED.changes) AS t ORDER BY t) END;
 
 -- 0032_audit_events_append_only
 DO $app$
@@ -98,7 +100,7 @@ BEGIN
   END IF;
 END
 $app$;
-INSERT INTO applied_once(key) VALUES('0032_audit_events_append_only') ON CONFLICT DO NOTHING;
+INSERT INTO applied_once(key, changes) VALUES('0032_audit_events_append_only', '{audit_events}') ON CONFLICT (key) DO UPDATE SET changes = CASE WHEN applied_once.changes IS NULL OR EXCLUDED.changes IS NULL THEN NULL ELSE ARRAY(SELECT DISTINCT t FROM unnest(applied_once.changes || EXCLUDED.changes) AS t ORDER BY t) END;
 
 -- 0033_audit_row_change
 CREATE OR REPLACE FUNCTION audit_row_change() RETURNS trigger
@@ -157,7 +159,7 @@ BEGIN
   RETURN NULL;
 END
 $audit$;
-INSERT INTO applied_once(key) VALUES('0033_audit_row_change') ON CONFLICT DO NOTHING;
+INSERT INTO applied_once(key, changes) VALUES('0033_audit_row_change', NULL) ON CONFLICT (key) DO UPDATE SET changes = CASE WHEN applied_once.changes IS NULL OR EXCLUDED.changes IS NULL THEN NULL ELSE ARRAY(SELECT DISTINCT t FROM unnest(applied_once.changes || EXCLUDED.changes) AS t ORDER BY t) END;
 
 -- 0040_job_claims
 CREATE TABLE IF NOT EXISTS job_claims (
@@ -178,15 +180,15 @@ CREATE TABLE IF NOT EXISTS job_claims (
   ),
   UNIQUE (id, tenant_id)
 );
-INSERT INTO applied_once(key) VALUES('0040_job_claims') ON CONFLICT DO NOTHING;
+INSERT INTO applied_once(key, changes) VALUES('0040_job_claims', '{}') ON CONFLICT (key) DO UPDATE SET changes = CASE WHEN applied_once.changes IS NULL OR EXCLUDED.changes IS NULL THEN NULL ELSE ARRAY(SELECT DISTINCT t FROM unnest(applied_once.changes || EXCLUDED.changes) AS t ORDER BY t) END;
 
 -- 0041_job_claims_ready_idx
 CREATE INDEX IF NOT EXISTS job_claims_ready_idx ON job_claims (ready_at) WHERE state = 'ready';
-INSERT INTO applied_once(key) VALUES('0041_job_claims_ready_idx') ON CONFLICT DO NOTHING;
+INSERT INTO applied_once(key, changes) VALUES('0041_job_claims_ready_idx', '{job_claims}') ON CONFLICT (key) DO UPDATE SET changes = CASE WHEN applied_once.changes IS NULL OR EXCLUDED.changes IS NULL THEN NULL ELSE ARRAY(SELECT DISTINCT t FROM unnest(applied_once.changes || EXCLUDED.changes) AS t ORDER BY t) END;
 
 -- 0042_job_claims_lease_idx
 CREATE INDEX IF NOT EXISTS job_claims_lease_idx ON job_claims (lease_ends) WHERE state = 'running';
-INSERT INTO applied_once(key) VALUES('0042_job_claims_lease_idx') ON CONFLICT DO NOTHING;
+INSERT INTO applied_once(key, changes) VALUES('0042_job_claims_lease_idx', '{job_claims}') ON CONFLICT (key) DO UPDATE SET changes = CASE WHEN applied_once.changes IS NULL OR EXCLUDED.changes IS NULL THEN NULL ELSE ARRAY(SELECT DISTINCT t FROM unnest(applied_once.changes || EXCLUDED.changes) AS t ORDER BY t) END;
 
 -- 0050_jobs
 CREATE TABLE IF NOT EXISTS jobs (
@@ -216,7 +218,7 @@ CREATE TABLE IF NOT EXISTS jobs (
     AND (on_behalf_of_subject IS NULL) = (on_behalf_of_name IS NULL)
   )
 );
-INSERT INTO applied_once(key) VALUES('0050_jobs') ON CONFLICT DO NOTHING;
+INSERT INTO applied_once(key, changes) VALUES('0050_jobs', '{job_claims}') ON CONFLICT (key) DO UPDATE SET changes = CASE WHEN applied_once.changes IS NULL OR EXCLUDED.changes IS NULL THEN NULL ELSE ARRAY(SELECT DISTINCT t FROM unnest(applied_once.changes || EXCLUDED.changes) AS t ORDER BY t) END;
 
 -- 0100_tasks_policy
 DO $app$
@@ -231,7 +233,7 @@ BEGIN
   END IF;
 END
 $app$;
-INSERT INTO applied_once(key) VALUES('0100_tasks_policy') ON CONFLICT DO NOTHING;
+INSERT INTO applied_once(key, changes) VALUES('0100_tasks_policy', '{tasks}') ON CONFLICT (key) DO UPDATE SET changes = CASE WHEN applied_once.changes IS NULL OR EXCLUDED.changes IS NULL THEN NULL ELSE ARRAY(SELECT DISTINCT t FROM unnest(applied_once.changes || EXCLUDED.changes) AS t ORDER BY t) END;
 
 -- 0101_audit_events_policy
 DO $app$
@@ -246,7 +248,7 @@ BEGIN
   END IF;
 END
 $app$;
-INSERT INTO applied_once(key) VALUES('0101_audit_events_policy') ON CONFLICT DO NOTHING;
+INSERT INTO applied_once(key, changes) VALUES('0101_audit_events_policy', '{audit_events}') ON CONFLICT (key) DO UPDATE SET changes = CASE WHEN applied_once.changes IS NULL OR EXCLUDED.changes IS NULL THEN NULL ELSE ARRAY(SELECT DISTINCT t FROM unnest(applied_once.changes || EXCLUDED.changes) AS t ORDER BY t) END;
 
 -- 0102_jobs_policy
 DO $app$
@@ -261,19 +263,19 @@ BEGIN
   END IF;
 END
 $app$;
-INSERT INTO applied_once(key) VALUES('0102_jobs_policy') ON CONFLICT DO NOTHING;
+INSERT INTO applied_once(key, changes) VALUES('0102_jobs_policy', '{jobs}') ON CONFLICT (key) DO UPDATE SET changes = CASE WHEN applied_once.changes IS NULL OR EXCLUDED.changes IS NULL THEN NULL ELSE ARRAY(SELECT DISTINCT t FROM unnest(applied_once.changes || EXCLUDED.changes) AS t ORDER BY t) END;
 
 -- 0120_tasks_force
 ALTER TABLE tasks ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
-INSERT INTO applied_once(key) VALUES('0120_tasks_force') ON CONFLICT DO NOTHING;
+INSERT INTO applied_once(key, changes) VALUES('0120_tasks_force', '{tasks}') ON CONFLICT (key) DO UPDATE SET changes = CASE WHEN applied_once.changes IS NULL OR EXCLUDED.changes IS NULL THEN NULL ELSE ARRAY(SELECT DISTINCT t FROM unnest(applied_once.changes || EXCLUDED.changes) AS t ORDER BY t) END;
 
 -- 0121_audit_events_force
 ALTER TABLE audit_events ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
-INSERT INTO applied_once(key) VALUES('0121_audit_events_force') ON CONFLICT DO NOTHING;
+INSERT INTO applied_once(key, changes) VALUES('0121_audit_events_force', '{audit_events}') ON CONFLICT (key) DO UPDATE SET changes = CASE WHEN applied_once.changes IS NULL OR EXCLUDED.changes IS NULL THEN NULL ELSE ARRAY(SELECT DISTINCT t FROM unnest(applied_once.changes || EXCLUDED.changes) AS t ORDER BY t) END;
 
 -- 0122_jobs_force
 ALTER TABLE jobs ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
-INSERT INTO applied_once(key) VALUES('0122_jobs_force') ON CONFLICT DO NOTHING;
+INSERT INTO applied_once(key, changes) VALUES('0122_jobs_force', '{jobs}') ON CONFLICT (key) DO UPDATE SET changes = CASE WHEN applied_once.changes IS NULL OR EXCLUDED.changes IS NULL THEN NULL ELSE ARRAY(SELECT DISTINCT t FROM unnest(applied_once.changes || EXCLUDED.changes) AS t ORDER BY t) END;
 
 -- 0140_tasks_audit
 DO $app$
@@ -298,7 +300,7 @@ BEGIN
   END IF;
 END
 $app$;
-INSERT INTO applied_once(key) VALUES('0140_tasks_audit') ON CONFLICT DO NOTHING;
+INSERT INTO applied_once(key, changes) VALUES('0140_tasks_audit', '{tasks}') ON CONFLICT (key) DO UPDATE SET changes = CASE WHEN applied_once.changes IS NULL OR EXCLUDED.changes IS NULL THEN NULL ELSE ARRAY(SELECT DISTINCT t FROM unnest(applied_once.changes || EXCLUDED.changes) AS t ORDER BY t) END;
 
 -- 0142_jobs_audit
 DO $app$
@@ -323,39 +325,39 @@ BEGIN
   END IF;
 END
 $app$;
-INSERT INTO applied_once(key) VALUES('0142_jobs_audit') ON CONFLICT DO NOTHING;
+INSERT INTO applied_once(key, changes) VALUES('0142_jobs_audit', '{jobs}') ON CONFLICT (key) DO UPDATE SET changes = CASE WHEN applied_once.changes IS NULL OR EXCLUDED.changes IS NULL THEN NULL ELSE ARRAY(SELECT DISTINCT t FROM unnest(applied_once.changes || EXCLUDED.changes) AS t ORDER BY t) END;
 
 -- 0200_audit_events_outcome
 ALTER TABLE audit_events ADD COLUMN IF NOT EXISTS outcome text NOT NULL DEFAULT 'done' CONSTRAINT audit_events_outcome_known CHECK (outcome IN ('done', 'absent'));
-INSERT INTO applied_once(key) VALUES('0200_audit_events_outcome') ON CONFLICT DO NOTHING;
+INSERT INTO applied_once(key, changes) VALUES('0200_audit_events_outcome', '{audit_events}') ON CONFLICT (key) DO UPDATE SET changes = CASE WHEN applied_once.changes IS NULL OR EXCLUDED.changes IS NULL THEN NULL ELSE ARRAY(SELECT DISTINCT t FROM unnest(applied_once.changes || EXCLUDED.changes) AS t ORDER BY t) END;
 
 -- 0201_audit_events_method
 ALTER TABLE audit_events ADD COLUMN IF NOT EXISTS method text;
-INSERT INTO applied_once(key) VALUES('0201_audit_events_method') ON CONFLICT DO NOTHING;
+INSERT INTO applied_once(key, changes) VALUES('0201_audit_events_method', '{}') ON CONFLICT (key) DO UPDATE SET changes = CASE WHEN applied_once.changes IS NULL OR EXCLUDED.changes IS NULL THEN NULL ELSE ARRAY(SELECT DISTINCT t FROM unnest(applied_once.changes || EXCLUDED.changes) AS t ORDER BY t) END;
 
 -- 0202_audit_events_route
 ALTER TABLE audit_events ADD COLUMN IF NOT EXISTS route text;
-INSERT INTO applied_once(key) VALUES('0202_audit_events_route') ON CONFLICT DO NOTHING;
+INSERT INTO applied_once(key, changes) VALUES('0202_audit_events_route', '{}') ON CONFLICT (key) DO UPDATE SET changes = CASE WHEN applied_once.changes IS NULL OR EXCLUDED.changes IS NULL THEN NULL ELSE ARRAY(SELECT DISTINCT t FROM unnest(applied_once.changes || EXCLUDED.changes) AS t ORDER BY t) END;
 
 -- 0203_audit_events_status
 ALTER TABLE audit_events ADD COLUMN IF NOT EXISTS status smallint;
-INSERT INTO applied_once(key) VALUES('0203_audit_events_status') ON CONFLICT DO NOTHING;
+INSERT INTO applied_once(key, changes) VALUES('0203_audit_events_status', '{}') ON CONFLICT (key) DO UPDATE SET changes = CASE WHEN applied_once.changes IS NULL OR EXCLUDED.changes IS NULL THEN NULL ELSE ARRAY(SELECT DISTINCT t FROM unnest(applied_once.changes || EXCLUDED.changes) AS t ORDER BY t) END;
 
 -- 0204_audit_events_action_optional
 ALTER TABLE audit_events ALTER COLUMN action DROP NOT NULL;
-INSERT INTO applied_once(key) VALUES('0204_audit_events_action_optional') ON CONFLICT DO NOTHING;
+INSERT INTO applied_once(key, changes) VALUES('0204_audit_events_action_optional', '{audit_events}') ON CONFLICT (key) DO UPDATE SET changes = CASE WHEN applied_once.changes IS NULL OR EXCLUDED.changes IS NULL THEN NULL ELSE ARRAY(SELECT DISTINCT t FROM unnest(applied_once.changes || EXCLUDED.changes) AS t ORDER BY t) END;
 
 -- 0205_audit_events_outcome_optional
 ALTER TABLE audit_events ALTER COLUMN outcome DROP NOT NULL;
-INSERT INTO applied_once(key) VALUES('0205_audit_events_outcome_optional') ON CONFLICT DO NOTHING;
+INSERT INTO applied_once(key, changes) VALUES('0205_audit_events_outcome_optional', '{audit_events}') ON CONFLICT (key) DO UPDATE SET changes = CASE WHEN applied_once.changes IS NULL OR EXCLUDED.changes IS NULL THEN NULL ELSE ARRAY(SELECT DISTINCT t FROM unnest(applied_once.changes || EXCLUDED.changes) AS t ORDER BY t) END;
 
 -- 0206_audit_events_outcome_no_default
 ALTER TABLE audit_events ALTER COLUMN outcome DROP DEFAULT;
-INSERT INTO applied_once(key) VALUES('0206_audit_events_outcome_no_default') ON CONFLICT DO NOTHING;
+INSERT INTO applied_once(key, changes) VALUES('0206_audit_events_outcome_no_default', '{audit_events}') ON CONFLICT (key) DO UPDATE SET changes = CASE WHEN applied_once.changes IS NULL OR EXCLUDED.changes IS NULL THEN NULL ELSE ARRAY(SELECT DISTINCT t FROM unnest(applied_once.changes || EXCLUDED.changes) AS t ORDER BY t) END;
 
 -- 0207_audit_events_resource_type_optional
 ALTER TABLE audit_events ALTER COLUMN resource_type DROP NOT NULL;
-INSERT INTO applied_once(key) VALUES('0207_audit_events_resource_type_optional') ON CONFLICT DO NOTHING;
+INSERT INTO applied_once(key, changes) VALUES('0207_audit_events_resource_type_optional', '{audit_events}') ON CONFLICT (key) DO UPDATE SET changes = CASE WHEN applied_once.changes IS NULL OR EXCLUDED.changes IS NULL THEN NULL ELSE ARRAY(SELECT DISTINCT t FROM unnest(applied_once.changes || EXCLUDED.changes) AS t ORDER BY t) END;
 
 -- 0208_audit_events_kind_whole
 DO $app$
@@ -373,15 +375,15 @@ BEGIN
   END IF;
 END
 $app$;
-INSERT INTO applied_once(key) VALUES('0208_audit_events_kind_whole') ON CONFLICT DO NOTHING;
+INSERT INTO applied_once(key, changes) VALUES('0208_audit_events_kind_whole', '{audit_events}') ON CONFLICT (key) DO UPDATE SET changes = CASE WHEN applied_once.changes IS NULL OR EXCLUDED.changes IS NULL THEN NULL ELSE ARRAY(SELECT DISTINCT t FROM unnest(applied_once.changes || EXCLUDED.changes) AS t ORDER BY t) END;
 
 -- 0209_job_claims_digest
 ALTER TABLE job_claims ADD COLUMN IF NOT EXISTS key_digest bytea;
-INSERT INTO applied_once(key) VALUES('0209_job_claims_digest') ON CONFLICT DO NOTHING;
+INSERT INTO applied_once(key, changes) VALUES('0209_job_claims_digest', '{}') ON CONFLICT (key) DO UPDATE SET changes = CASE WHEN applied_once.changes IS NULL OR EXCLUDED.changes IS NULL THEN NULL ELSE ARRAY(SELECT DISTINCT t FROM unnest(applied_once.changes || EXCLUDED.changes) AS t ORDER BY t) END;
 
 -- 0210_job_claims_once_per
 CREATE UNIQUE INDEX IF NOT EXISTS job_claims_once_per_key ON job_claims (tenant_id, kind, key_digest) WHERE state = 'ready' AND key_digest IS NOT NULL;
-INSERT INTO applied_once(key) VALUES('0210_job_claims_once_per') ON CONFLICT DO NOTHING;
+INSERT INTO applied_once(key, changes) VALUES('0210_job_claims_once_per', '{job_claims}') ON CONFLICT (key) DO UPDATE SET changes = CASE WHEN applied_once.changes IS NULL OR EXCLUDED.changes IS NULL THEN NULL ELSE ARRAY(SELECT DISTINCT t FROM unnest(applied_once.changes || EXCLUDED.changes) AS t ORDER BY t) END;
 
 -- The writes the application role is never granted.
 

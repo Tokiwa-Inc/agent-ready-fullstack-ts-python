@@ -16,8 +16,9 @@ from typing import Any
 import asyncpg
 import pytest
 
+from app.store import Checked
 from app.store.ddl import TENANT_GUC, TENANT_TABLES
-from app.store.migrate import SchemaBehindError, apply, check, emit_sql
+from app.store.migrate import SchemaBehindError, apply, check, emit_sql, known_version
 from app.store.roles import app_role, emit_roles_sql, owner_role
 from tests.integration.conftest import (
     Provisioned,
@@ -395,12 +396,12 @@ async def test_an_ordinary_role_can_migrate_a_fresh_database() -> None:
     dsn = postgres_dsn()
     schema = a_fresh_schema_name()
     try:
-        assert await apply_and_check(dsn, schema) is not None
+        assert await apply_and_check(dsn, schema) == Checked(known_version(), ())
     finally:
         await drop_schema(dsn, schema)
 
 
-async def apply_and_check(dsn: str, schema: str) -> str | None:
+async def apply_and_check(dsn: str, schema: str) -> Checked:
     conn: Any = await connect(dsn)
     try:
         await apply(conn, schema)

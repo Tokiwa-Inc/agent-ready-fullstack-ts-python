@@ -89,6 +89,16 @@ that is not the application. `make migrate` is it.
 _Avoid_: auto-migrate, startup migration, boot migration — the application does none of these,
 by design.
 
+**Newer entry**:
+An entry that the migration ledger holds and this build does not carry.
+_Avoid_: unknown key, future migration.
+
+**Changed table**:
+A table whose writes or rows an entry can change for a build that already creates it.
+`app/store/changes.py` decides it from the SQL. A build serves beside a newer entry that changes
+none of its tables. `docs/adr/template/0003`.
+_Avoid_: contract, breaking migration, expand and contract.
+
 ## Development and production
 
 **Development loop**:

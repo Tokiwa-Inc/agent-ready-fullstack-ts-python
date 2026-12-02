@@ -22,11 +22,12 @@ from fastapi.testclient import TestClient
 
 from app.jobs import kinds
 from app.main import create_app
-from app.store import Database, ddl
+from app.store import Checked, Database, ddl
 from app.store.conn import migration_lock
 from app.store.migrate import (
     LockNotGrantedError,
     MigrationBounds,
+    SchemaTooNewError,
     apply,
     emit_sql,
     known_version,
@@ -85,9 +86,83 @@ async def test_check_passes_once_the_release_step_has_applied_the_schema() -> No
     verifier = a_database(schema)
     try:
         await apply_schema(postgres_dsn(), schema)
-        assert await verifier.check() == known_version()
+        assert await verifier.check() == Checked(known_version(), ())
     finally:
         await verifier.close()
+        await drop_schema(postgres_dsn(), schema)
+
+
+A_NEWER_TABLE = (
+    f"{ddl.REPAIR_BAND + 98:04d}_notes",
+    "CREATE TABLE IF NOT EXISTS notes (id uuid PRIMARY KEY, tenant_id text NOT NULL)",
+)
+A_NEWER_UNIQUE_TITLE = (
+    f"{ddl.REPAIR_BAND + 99:04d}_tasks_title_once",
+    "CREATE UNIQUE INDEX IF NOT EXISTS tasks_title_once ON tasks (tenant_id, title)",
+)
+
+
+async def test_an_older_build_serves_a_database_that_a_newer_one_added_a_table_to(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The rolling deploy: the release step of the newer build has run, and the older build
+    still serves. It reads what the ledger records about the entry it does not carry."""
+    schema = a_fresh_schema_name()
+    older = a_database(schema)
+    try:
+        monkeypatch.setattr(ddl, "SCHEMA", [*ddl.SCHEMA, A_NEWER_TABLE])
+        await apply_schema(postgres_dsn(), schema)
+        monkeypatch.undo()
+
+        assert await older.check() == Checked(known_version(), (A_NEWER_TABLE[0],))
+        assert await apply_schema(postgres_dsn(), schema) == known_version()
+    finally:
+        await older.close()
+        await drop_schema(postgres_dsn(), schema)
+
+
+async def test_an_older_build_refuses_a_database_where_a_newer_one_changed_its_table(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The older build inserts two tasks with one title and reports success. The newer index
+    refuses the second, so the older build refuses to serve rather than fail on that write."""
+    schema = a_fresh_schema_name()
+    older = a_database(schema)
+    try:
+        monkeypatch.setattr(ddl, "SCHEMA", [*ddl.SCHEMA, A_NEWER_UNIQUE_TITLE])
+        await apply_schema(postgres_dsn(), schema)
+        monkeypatch.undo()
+
+        with pytest.raises(
+            SchemaTooNewError, match=rf"{A_NEWER_UNIQUE_TITLE[0]} changes \['tasks'\]"
+        ):
+            await older.check()
+    finally:
+        await older.close()
+        await drop_schema(postgres_dsn(), schema)
+
+
+async def test_a_release_step_keeps_the_strictest_reading_of_an_entry() -> None:
+    """A newer release step can read an entry as changing more than an older one did. An older
+    release step that runs after it, in a rollback, does not undo that reading."""
+    schema = a_fresh_schema_name()
+    conn: Any = await connect(postgres_dsn())
+    ledger = f'"{schema}".applied_once'
+    try:
+        await apply_schema(postgres_dsn(), schema)
+        await conn.execute(
+            f"UPDATE {ledger} SET changes = '{{tasks,jobs}}' WHERE key = '0011_tasks_seq_idx'"
+        )
+        await conn.execute(f"UPDATE {ledger} SET changes = NULL WHERE key = '0040_job_claims'")
+
+        await apply_schema(postgres_dsn(), schema)
+
+        recorded = dict(await conn.fetch(f"SELECT key, changes FROM {ledger}"))
+        assert recorded["0011_tasks_seq_idx"] == ["jobs", "tasks"]
+        assert recorded["0040_job_claims"] is None
+        assert recorded["0201_audit_events_method"] == []
+    finally:
+        await conn.close()
         await drop_schema(postgres_dsn(), schema)
 
 
@@ -139,7 +214,7 @@ async def test_the_emitted_script_applies_and_satisfies_check_mode() -> None:
     verifier = a_database(schema)
     try:
         await conn.execute(emit_sql(schema))
-        assert await verifier.check() == known_version()
+        assert await verifier.check() == Checked(known_version(), ())
     finally:
         await conn.close()
         await verifier.close()

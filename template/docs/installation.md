@@ -1119,10 +1119,22 @@ What to expect, because it is not all free:
   declare your own tables in place of `TASKS`. `shapes.json` is now keyed by location, so `make openapi` rewrites it whole,
   and the first commit after the update compares with nothing.
 
+- **From 0.115.0 an older build serves beside a newer entry that changes none of its tables.**
+  `applied_once` records the tables each entry changes, and `check` refuses only a newer entry
+  that changes a table the build creates.
+  [adr/template/0003](adr/template/0003-the-application-never-applies-ddl.md) says why. After the
+  update:
+  - `Database.check()` returns `Checked`. Read `.version` where you used the string.
+  - Run `make schema`, and commit `deploy/schema.sql`. The next `make migrate` adds the column.
+  - The first release after the update still has the window: the build that serves it refuses
+    any newer entry.
+  - An entry that `app/store/changes.py` cannot read refuses every older build. Where your own
+    code writes such an entry, give what it changes in `DECLARED_CHANGES` in `app/store/ddl.py`.
+
 **If you deleted an entry from `ddl.py`, read this before updating.** Deleting one used to be
 silent. It is not any more: every database that applied that entry reports a key your build no
-longer carries, so `check` refuses to serve it and `make schema` refuses to forget it. Both name
-the key. Either put the entry back, or, if you are certain no database ever ran it, delete its
+longer carries, so `check` refuses to serve it when it changes a table your build creates, and
+`make schema` refuses to forget it. Both name the key. Either put the entry back, or, if you are certain no database ever ran it, delete its
 row from `applied_once` and its line from `backend/.schema-baseline.json` in the same commit.
 Deleting the demo `tasks` entries after migrating a database with them is the usual way into
 this. [docs/schema.md](schema.md) says what the baseline is and why it refuses.

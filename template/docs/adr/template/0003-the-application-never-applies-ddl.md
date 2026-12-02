@@ -1,4 +1,4 @@
-# 0003. The application never applies DDL, and it refuses a schema that is not exactly its own
+# 0003. The application never applies DDL, and it refuses a schema that changes a table it creates
 
 Date: 2026-10-05
 
@@ -17,10 +17,17 @@ An application that can apply DDL can drop the tables when an attacker controls 
 most exposed to the internet must not hold that credential. A separation that depends on nobody
 making a mistake is not a separation.
 
-When a database carries an entry that this build does not know, a newer release migrated it. Every
-migration is additive, so an older build can usually still write. "Usually" is a compatibility
-judgement, made at startup, by a process that cannot check it. When the judgement is wrong, an old
-build writes rows to a shape it does not know, and the write reports success.
+When a database carries an entry that this build does not know, a newer release migrated it. A
+rolling deploy runs the release step first, so every deploy that adds an entry has a window in
+which the previous build serves that database. An exact match refuses every such window, and a
+project then asserts compatibility by hand to get past it. One project generated from this
+template did that with a digest of its schema and a list of digests that may serve. The digest
+changed far more often than the schema, and the list stopped its releases three times in two days.
+
+An older build does not read a table that it does not create. So an entry that only adds a table,
+a nullable column or an index does not affect it. An entry that changes a table the older build
+creates can refuse its writes, or change the rows it reads, and the write still reports success.
+The difference is in the entry itself, so a reader of the SQL can decide it, and a person does not.
 
 ## Decision
 
@@ -43,19 +50,41 @@ build writes rows to a shape it does not know, and the write reports success.
 - `check` and `apply` in `app/store/migrate.py` are two functions, not one function with a mode.
   The lifespan calls `Database.check()` before the first request. Only `app/migrate.py` calls
   `apply`.
-- The match is exact, in both directions. `check` raises `SchemaBehindError` when the ledger lacks
-  an entry this build carries: the columns this build names may not exist. It raises
-  `SchemaTooNewError` when the ledger holds an entry this build does not carry. `apply` raises
-  `SchemaTooNewError` too.
+- `check` raises `SchemaBehindError` when the ledger lacks an entry this build carries: the
+  columns this build names may not exist.
+- **A newer entry passes when it changes no table this build creates.** `changed_tables` in
+  `app/store/changes.py` reads each entry and gives the tables it changes. A statement that only
+  adds changes no table: a new table, an index on plain columns that is not unique, and a column
+  of a built-in type with no constraint. Any other statement changes the table it names, and a
+  foreign key also changes the table it references. An entry that `changed_tables` cannot read
+  may change every table. The decision comes from the SQL, so nobody asserts compatibility by
+  hand.
+- The ledger records what each entry changes, beside its key, in `changes`. An older build
+  does not carry the newer entries, so it reads what they change from there. `apply` records it on
+  every run, and keeps the strictest reading of each key, so an older release step does not undo
+  the reading of a newer one. A row written before the column existed holds `NULL`. Only a build
+  that carries its key reads the column, so nothing reads that row.
+- `check` and `apply` raise `SchemaTooNewError` on a newer entry that changes a table this build
+  creates, or that may change every table. The message names each entry and what it changes.
+  `check` returns `Checked`, whose `newer` names each newer key that it accepted, and the
+  `serving` log line reports them.
+- A table that a changed statement names must be one that the entries create. A table created
+  some other way can be one that an older build reads, so the statement then may change every
+  table.
+- `DECLARED_CHANGES` in `app/store/ddl.py` gives the tables for an entry that `changed_tables`
+  cannot read, such as an entry that a project's own generator writes. `entry_changes` refuses a
+  declaration for an entry that `changed_tables` reads, so the SQL decides wherever it can.
+- `apply` reads the newer entries under the migration lock. Where the ledger holds a newer entry,
+  `apply` leaves the writes withheld from the application role as the newer release step left
+  them. An older build withholds fewer writes than a newer one.
 - The comparison is the set of applied keys. `_apply_all` runs every entry on every call, under
   an advisory lock, and relies on each entry being idempotent. A key decides the order in which an
   entry runs, never whether it runs.
 - `known_version` and `schema_version` report the highest key, for `make migrate` to print. No
   decision reads them.
 - Migrations are additive. `tests/store/test_schema.py::test_every_entry_is_additive` refuses
-  `DROP TABLE`, `DROP COLUMN`, `ALTER COLUMN ... TYPE` and `RENAME`. Additive entries make an
-  expand-and-contract change possible across two releases. They also prevent a half-finished
-  deploy from leaving a schema that no build can read.
+  `DROP TABLE`, `DROP COLUMN`, `ALTER COLUMN ... TYPE` and `RENAME`. They prevent a
+  half-finished deploy from leaving a schema that no build can read.
 - A shipped entry is never edited or removed. `backend/.schema-baseline.json` records a hash of
   each entry body, and `test_no_shipped_entry_body_has_changed` refuses an edit or a removal in
   the gate. `merged_baseline` in `backend/devtools/schema.py` keeps the recorded hash and refuses
@@ -85,8 +114,15 @@ build writes rows to a shape it does not know, and the write reports success.
 - **One function with a mode flag, `auto` or `check`.** Each process can reach only one value, so
   the flag is dead configuration that looks like a choice.
 - **Warn when the database is ahead, and serve.** This prevents a crash loop during a rolling
-  deploy, and the additive rule makes it safe today. But it rests on a rule in another file that
-  nothing checks at the moment it matters.
+  deploy. But it serves an entry that changes a table this build writes, and nothing says so.
+- **Refuse every newer entry: an exact match.** Every deploy that adds an entry then has a window
+  in which the previous build does not restart. A project that cannot take the window asserts
+  compatibility by hand, and that assertion goes wrong where nothing checks it.
+- **Declare each entry as one that adds or one that changes, and lint the declaration.** The
+  lint decides the same question from the same SQL, so the declaration is a second source of
+  truth. A declaration stays only for an entry that `changed_tables` cannot read.
+- **Record a schema digest, and a list of digests that may serve.** The digest changes with
+  inputs that do not change the schema, and each schema change must declare the digest before it.
 - **Tolerate a bounded number of unknown entries.** The bound is a guess about how long a rollout
   takes. Nobody tunes it, and every deployment eventually exceeds it.
 - **Compare the highest applied key, `max(key)`.** It cannot see an entry keyed below an existing
@@ -103,14 +139,21 @@ build writes rows to a shape it does not know, and the write reports success.
   more than once is safe.
 - A skipped release step fails the deploy and corrupts nothing. The new version refuses to start
   and names the entries the database has not applied.
-- A rolling deploy has a window. After the release step, the database is ahead of every instance
-  of the previous version. `GET /ready` calls `check`, so a platform that probes it takes those
-  instances out of rotation. An instance of the previous version that restarts refuses to start.
-  The window lasts until the rollout replaces the last old instance.
-- To close the window, make the migration and the rollout one step: scale down, migrate, scale
-  up. Do not soften the check. Change this decision instead.
-- A rollback of the application needs a rollback of the schema. The previous version refuses to
-  start against a migrated database. Roll the schema back, or roll forward to a fixed build.
+- An entry that changes a table opens a window in a rolling deploy. After the release step, the
+  database is ahead of every instance of the previous version. `GET /ready` calls `check`, so a
+  platform that probes it takes those instances out of rotation. An instance of the previous
+  version that restarts refuses to start. The window lasts until the rollout replaces the last
+  old instance. Ship such an entry as a release of its own, or make the migration and the rollout
+  one step: scale down, migrate, scale up.
+- An entry that only adds opens no window, and a rollback of the application needs no rollback of
+  the schema. After an entry that changes a table, the previous version refuses to start. Roll
+  the schema back, or roll forward to a fixed build.
+- `changed_tables` sees the schema and not the code. An older build that writes a row without naming
+  its columns, or reads one with `SELECT *`, meets a column it does not know. A value that a newer
+  build writes into a column that an older build reads is a shape:
+  [0035](0035-every-build-that-serves-reads-what-a-merge-writes.md).
+- An index on a column that an older build writes can refuse a value too large for the index.
+  `changed_tables` reads a new index that is not unique as one that changes no table.
 - A new column lands twice: in its table's `CREATE`, and as a repair entry for a database that
   already has the table. The `CREATE`'s hash is then re-recorded by hand in
   `.schema-baseline.json`, in the same commit as the repair. `ddl.py` states the pattern.
