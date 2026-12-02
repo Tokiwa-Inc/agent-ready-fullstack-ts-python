@@ -10,7 +10,7 @@ response can carry one that the build read. Both name them under `x-read-only`. 
 """
 
 from enum import Enum
-from typing import Any, Final, final, overload
+from typing import Any, Final, Literal, final, overload
 
 from pydantic import GetCoreSchemaHandler, GetJsonSchemaHandler, TypeAdapter, ValidationInfo
 from pydantic.json_schema import JsonSchemaValue
@@ -66,19 +66,41 @@ class ReadOnly:
         return {**published, **kept, READ_ONLY: list(self.values)}
 
 
-@overload
-def stored[T](shape: type[T], value: object) -> T: ...
+Extra = Literal["ignore", "allow"]
+"""How a read from storage treats a field that a closed model does not name."""
 
 
 @overload
-def stored(shape: object, value: object) -> Any: ...
+def stored[T](shape: type[T], value: object, *, extra: Extra | None = None) -> T: ...
 
 
-def stored(shape: object, value: object) -> Any:
+@overload
+def stored(shape: object, value: object, *, extra: Extra | None = None) -> Any: ...
+
+
+def stored(shape: object, value: object, *, extra: Extra | None = None) -> Any:
     """`value`, which this build read from its own storage, as `shape`: a model, or any type that
     a `TypeAdapter` takes, such as `list[Model]` or an annotated union. It accepts the values that
-    `ReadOnly` names. Raises `ValidationError` on a value that `shape` does not read."""
-    return _adapter(shape).validate_python(value, context=FROM_STORAGE)
+    `ReadOnly` names. Raises `ValidationError` on a value that `shape` does not read.
+
+    With `extra`, each model in `shape` reads a field that it does not name, as `extra` says:
+    a field that a newer build added. A closed model then leaves that field out of its dump, so
+    a write of the value back loses it."""
+    return _adapter(shape).validate_python(value, context=FROM_STORAGE, extra=extra)
+
+
+@overload
+def stored_json[T](shape: type[T], text: str | bytes, *, extra: Extra | None = None) -> T: ...
+
+
+@overload
+def stored_json(shape: object, text: str | bytes, *, extra: Extra | None = None) -> Any: ...
+
+
+def stored_json(shape: object, text: str | bytes, *, extra: Extra | None = None) -> Any:
+    """`text`, JSON that this build read from its own storage, as `shape`, as `stored` reads a
+    value."""
+    return _adapter(shape).validate_json(text, context=FROM_STORAGE, extra=extra)
 
 
 _ADAPTERS: dict[int, tuple[object, TypeAdapter[Any]]] = {}

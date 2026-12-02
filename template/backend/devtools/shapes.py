@@ -28,7 +28,7 @@ from pydantic.json_schema import JsonSchemaMode
 
 from app.identity.shared import SENTINEL_TENANT
 from app.jobs import kinds
-from app.shapes import read_first, written
+from app.shapes import read_first, stored, stored_json, written
 from app.store.jobs import Handler
 from app.store.memory import MemoryDatabase
 from devtools.unreadable import unreadable_values
@@ -39,10 +39,12 @@ SHAPES: Final = "shapes.json"
 SERVING: Final = "refs/serving/"
 MAINS: Final = ("origin/main", "origin/master")
 JOBS: Final = "jobs"
+READERS: Final = (stored, stored_json)
 
 
 class UnnamedShape(TypeError):
-    """A call to `stored` names its shape by something other than a plain name."""
+    """A call to `stored` or `stored_json` names its shape, or gives its `extra`, by something other
+    than a plain name or a literal."""
 
 
 class TwoShapesOneName(TypeError):
@@ -61,32 +63,66 @@ def _dotted(path: Path) -> str:
     return path.relative_to(BACKEND).with_suffix("").as_posix().replace("/", ".")
 
 
-def _read_shapes() -> dict[str, object]:
-    found: dict[str, object] = {}
-    for path in sorted(APP.rglob("*.py")):
-        calls = [
-            node
-            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
-            if isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Name)
-            and node.func.id == "stored"
-        ]
-        if not calls:
+def readings(tree: ast.AST, namespace: dict[str, object]) -> list[tuple[str, int, str | None]]:
+    """Each call in `tree` to `stored` or `stored_json`, by whatever name `namespace` binds them:
+    the name of the shape it reads, its line, and its `extra`."""
+    found: list[tuple[str, int, str | None]] = []
+    for call in (node for node in ast.walk(tree) if isinstance(node, ast.Call)):
+        if not isinstance(call.func, ast.Name) or namespace.get(call.func.id) not in READERS:
             continue
-        namespace = vars(import_module(_dotted(path)))
-        for call in calls:
-            named = call.args[0]
-            if not isinstance(named, ast.Name):
-                raise UnnamedShape(f"{path}:{call.lineno} names its shape by an expression")
-            if found.setdefault(named.id, namespace[named.id]) is not namespace[named.id]:
-                raise TwoShapesOneName(f"two shapes read from storage are named {named.id}")
+        named = call.args[0]
+        if not isinstance(named, ast.Name):
+            raise UnnamedShape(f"line {call.lineno} names its shape by an expression")
+        extra = next((given.value for given in call.keywords if given.arg == "extra"), None)
+        if extra is not None and not (
+            isinstance(extra, ast.Constant) and extra.value in ("ignore", "allow")
+        ):
+            raise UnnamedShape(f"line {call.lineno} gives extra by an expression")
+        found.append((named.id, call.lineno, None if extra is None else str(extra.value)))
     return found
 
 
-def _shape(shape: object) -> dict[str, Any]:
-    adapter = TypeAdapter(shape)
+def _imports_the_readers(tree: ast.AST) -> bool:
+    return any(
+        isinstance(node, ast.ImportFrom) and node.module == "app.shapes" for node in ast.walk(tree)
+    )
+
+
+def _read_shapes() -> dict[str, tuple[object, str | None]]:
+    found: dict[str, tuple[object, str | None]] = {}
+    for path in sorted(APP.rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        if not _imports_the_readers(tree):
+            continue
+        namespace = vars(import_module(_dotted(path)))
+        for name, line, extra in readings(tree, namespace):
+            reading = (namespace[name], extra)
+            if found.setdefault(name, reading) != reading:
+                raise TwoShapesOneName(
+                    f"{path}:{line} reads {name}, which names another shape, or is read with "
+                    f"another extra, elsewhere"
+                )
+    return found
+
+
+def opened(schema: Any) -> Any:
+    """`schema` with no object that refuses a property it does not name."""
+    if isinstance(schema, list):
+        return [opened(item) for item in schema]
+    if not isinstance(schema, dict):
+        return schema
     return {
-        "reader": read_first(adapter.json_schema(mode="validation")),
+        key: opened(value)
+        for key, value in schema.items()
+        if not (key == "additionalProperties" and value is False)
+    }
+
+
+def _shape(shape: object, extra: str | None) -> dict[str, Any]:
+    adapter = TypeAdapter(shape)
+    reader = read_first(adapter.json_schema(mode="validation"))
+    return {
+        "reader": reader if extra is None else opened(reader),
         "writer": written(adapter.json_schema(mode="serialization")),
     }
 
@@ -127,7 +163,7 @@ def jobs_shape(handlers: dict[str, Handler]) -> dict[str, Any]:
 def shapes() -> dict[str, dict[str, Any]]:
     """Each shape of this build, by name: the schema it reads and the schema it writes."""
     handlers = dict(kinds(MemoryDatabase(SENTINEL_TENANT, kinds=lambda _: {})))
-    found = {name: _shape(shape) for name, shape in sorted(_read_shapes().items())}
+    found = {name: _shape(*reading) for name, reading in sorted(_read_shapes().items())}
     return {**found, JOBS: jobs_shape(handlers)}
 
 
