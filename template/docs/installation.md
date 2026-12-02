@@ -1099,6 +1099,13 @@ What to expect, because it is not all free:
   [adr/template/0027](adr/template/0027-work-that-outlives-its-request-is-a-job-that-a-worker-process-claims.md)
   says how.
 
+- **From 0.113.0 a read from storage can open a closed model.** `stored(shape, value,
+  extra="ignore")` reads a field that a model with `extra="forbid"` does not name, and
+  `shapes.json` then publishes that shape's reader as open. Give `extra` as a literal.
+  `stored_json(shape, text)` reads JSON text, in place of `stored(shape, json.loads(text))`. A
+  function of yours named `stored` is no longer taken for a read: only a name bound to
+  `app.shapes.stored` or `app.shapes.stored_json` is. Run `make openapi` after the update.
+
 **If you deleted an entry from `ddl.py`, read this before updating.** Deleting one used to be
 silent. It is not any more: every database that applied that entry reports a key your build no
 longer carries, so `check` refuses to serve it and `make schema` refuses to forget it. Both name

@@ -1,14 +1,23 @@
 """A value that `ReadOnly` names is read from storage and refused anywhere else, and the schema
 that a model publishes leaves it out. `docs/adr/template/0035`."""
 
+import json
 from enum import Enum
-from typing import Annotated, Literal
+from typing import Annotated, ClassVar, Literal
 
 import pytest
-from pydantic import BaseModel, Field, TypeAdapter, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 from pydantic.json_schema import JsonSchemaMode
 
-from app.shapes import READ_ONLY, ReadOnly, UnheldValue, read_first, stored, written
+from app.shapes import (
+    READ_ONLY,
+    ReadOnly,
+    UnheldValue,
+    read_first,
+    stored,
+    stored_json,
+    written,
+)
 
 
 class Shade(Enum):
@@ -123,3 +132,18 @@ def test_storage_reads_a_shape_that_is_not_a_model() -> None:
 def test_a_shape_that_is_not_a_model_refuses_a_read_only_value_outside_storage() -> None:
     with pytest.raises(ValidationError, match="is read only"):
         _ = TypeAdapter(Paints).validate_python(["violet"])
+
+
+class Sealed(BaseModel):
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
+
+    paint: str
+
+
+def test_storage_read_with_extra_reads_a_field_that_a_closed_model_does_not_name() -> None:
+    row = {"paint": "red", "added_later": 1}
+
+    assert stored(Sealed, row, extra="ignore") == Sealed(paint="red")
+    assert stored_json(Sealed, json.dumps(row), extra="ignore") == Sealed(paint="red")
+    with pytest.raises(ValidationError, match="added_later"):
+        _ = stored(Sealed, row)

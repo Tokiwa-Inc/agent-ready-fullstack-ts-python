@@ -55,6 +55,13 @@ written by the same release, and no release reads it first.
   an ask for a job, and code refuse it, whichever way it arrives. Raising a read-only failure
   raises `RaisedReadOnly`, and asking for a read-only kind raises `AskedReadOnly`.
   `tests/failures/test_failing.py` refuses a read-only failure that `app/` names.
+- **A read from storage can open a closed model.** `stored(shape, value, extra="ignore")`, and
+  `stored_json` the same way, read a field that a model with `extra="forbid"` does not name: a
+  field that a newer build added. A request still refuses it. The export reads the literal `extra`
+  at the call site, and the reader schema of that shape then refuses no unknown property. One name
+  has one reading: two calls that read one name with two `extra` fail the export. A call counts
+  as a read when its name binds `stored` or `stored_json` of `app.shapes`, so a project's own
+  function named `stored` is not one.
 - **A module that reads stored values builds each model through `stored`.**
   `tests/shapes/test_stored.py` refuses a model class, `model_validate`, `model_construct`,
   `model_copy` or `TypeAdapter` in a module that makes a call that `tests/shapes/reads.py`
@@ -98,7 +105,10 @@ written by the same release, and no release reads it first.
 - Each new value takes two releases. With several serving commits, the second release waits for
   the oldest of them.
 - A new property on a closed model has no marker. The release that reads it first opens the
-  model, with `extra="ignore"`, and a later release adds the property.
+  model, with `extra="ignore"`, or reads it from storage with `extra`, and a later release adds
+  the property.
+- A model that `extra` opens drops the field it did not name from its dump. A build that reads
+  such a value and writes it back loses the field that a newer build added.
 - While a value is read only, a request that sends back a value that it read is refused. A
   `PATCH` sends only the fields that change.
 - `make shapes-check` does not compare responses. A tab of a build older than the one that reads
