@@ -1,0 +1,1356 @@
+{
+  "Actor": {
+    "reader": {
+      "$defs": {
+        "Actor": {
+          "description": "Who acted: a person, or an app that acts for itself or for a person.\n\n`issuer` is the project's name for whoever vouched for `subject`. `(issuer, subject)`\nidentifies the actor, and `subject` alone does not. `name` is the display name the actor\ncarried when it acted. `on_behalf_of` is the actor this one acted for, and `None` when it\nacted for itself.",
+          "properties": {
+            "issuer": {
+              "title": "Issuer",
+              "type": "string"
+            },
+            "name": {
+              "title": "Name",
+              "type": "string"
+            },
+            "on_behalf_of": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Actor"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "subject": {
+              "title": "Subject",
+              "type": "string"
+            }
+          },
+          "required": [
+            "issuer",
+            "subject",
+            "name"
+          ],
+          "title": "Actor",
+          "type": "object"
+        }
+      },
+      "$ref": "#/$defs/Actor"
+    },
+    "writer": {
+      "$defs": {
+        "Actor": {
+          "description": "Who acted: a person, or an app that acts for itself or for a person.\n\n`issuer` is the project's name for whoever vouched for `subject`. `(issuer, subject)`\nidentifies the actor, and `subject` alone does not. `name` is the display name the actor\ncarried when it acted. `on_behalf_of` is the actor this one acted for, and `None` when it\nacted for itself.",
+          "properties": {
+            "issuer": {
+              "title": "Issuer",
+              "type": "string"
+            },
+            "name": {
+              "title": "Name",
+              "type": "string"
+            },
+            "on_behalf_of": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Actor"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "subject": {
+              "title": "Subject",
+              "type": "string"
+            }
+          },
+          "required": [
+            "issuer",
+            "subject",
+            "name"
+          ],
+          "title": "Actor",
+          "type": "object"
+        }
+      },
+      "$ref": "#/$defs/Actor"
+    }
+  },
+  "AuditEventPage": {
+    "reader": {
+      "$defs": {
+        "Actor": {
+          "description": "Who acted: a person, or an app that acts for itself or for a person.\n\n`issuer` is the project's name for whoever vouched for `subject`. `(issuer, subject)`\nidentifies the actor, and `subject` alone does not. `name` is the display name the actor\ncarried when it acted. `on_behalf_of` is the actor this one acted for, and `None` when it\nacted for itself.",
+          "properties": {
+            "issuer": {
+              "title": "Issuer",
+              "type": "string"
+            },
+            "name": {
+              "title": "Name",
+              "type": "string"
+            },
+            "on_behalf_of": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Actor"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "subject": {
+              "title": "Subject",
+              "type": "string"
+            }
+          },
+          "required": [
+            "issuer",
+            "subject",
+            "name"
+          ],
+          "title": "Actor",
+          "type": "object"
+        },
+        "RecordedAuditEvent": {
+          "description": "An audit event as a substrate reads it back, of either kind.\n\nA row event has `action`, `outcome` and `resource_type`, the table it wrote. `resource_ids`\nare the rows it wrote, and `fields` the columns it changed. A request event has `method`,\n`route` and `status`. Its `resource_ids` are the values of its path parameters, and its\n`fields` are empty.",
+          "properties": {
+            "action": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "read",
+                    "create",
+                    "update",
+                    "delete"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Action"
+            },
+            "actor": {
+              "$ref": "#/$defs/Actor"
+            },
+            "fields": {
+              "items": {
+                "type": "string"
+              },
+              "title": "Fields",
+              "type": "array"
+            },
+            "method": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Method"
+            },
+            "outcome": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "done",
+                    "absent"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Outcome"
+            },
+            "recorded_at": {
+              "format": "date-time",
+              "title": "Recorded At",
+              "type": "string"
+            },
+            "request_id": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Request Id"
+            },
+            "resource_ids": {
+              "items": {
+                "type": "string"
+              },
+              "title": "Resource Ids",
+              "type": "array"
+            },
+            "resource_type": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Resource Type"
+            },
+            "route": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Route"
+            },
+            "status": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            },
+            "tenant_id": {
+              "title": "Tenant Id",
+              "type": "string"
+            },
+            "trace_id": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Trace Id"
+            }
+          },
+          "required": [
+            "tenant_id",
+            "recorded_at",
+            "actor",
+            "action",
+            "outcome",
+            "resource_type",
+            "method",
+            "route",
+            "status",
+            "resource_ids",
+            "fields",
+            "request_id",
+            "trace_id"
+          ],
+          "title": "RecordedAuditEvent",
+          "type": "object"
+        }
+      },
+      "description": "One page of a tenant's audit events. `next` reads the page after this one, and is `None`\non the last page.",
+      "properties": {
+        "events": {
+          "items": {
+            "$ref": "#/$defs/RecordedAuditEvent"
+          },
+          "title": "Events",
+          "type": "array"
+        },
+        "next": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Next"
+        }
+      },
+      "required": [
+        "events",
+        "next"
+      ],
+      "title": "AuditEventPage",
+      "type": "object"
+    },
+    "writer": {
+      "$defs": {
+        "Actor": {
+          "description": "Who acted: a person, or an app that acts for itself or for a person.\n\n`issuer` is the project's name for whoever vouched for `subject`. `(issuer, subject)`\nidentifies the actor, and `subject` alone does not. `name` is the display name the actor\ncarried when it acted. `on_behalf_of` is the actor this one acted for, and `None` when it\nacted for itself.",
+          "properties": {
+            "issuer": {
+              "title": "Issuer",
+              "type": "string"
+            },
+            "name": {
+              "title": "Name",
+              "type": "string"
+            },
+            "on_behalf_of": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Actor"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "subject": {
+              "title": "Subject",
+              "type": "string"
+            }
+          },
+          "required": [
+            "issuer",
+            "subject",
+            "name"
+          ],
+          "title": "Actor",
+          "type": "object"
+        },
+        "RecordedAuditEvent": {
+          "description": "An audit event as a substrate reads it back, of either kind.\n\nA row event has `action`, `outcome` and `resource_type`, the table it wrote. `resource_ids`\nare the rows it wrote, and `fields` the columns it changed. A request event has `method`,\n`route` and `status`. Its `resource_ids` are the values of its path parameters, and its\n`fields` are empty.",
+          "properties": {
+            "action": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "read",
+                    "create",
+                    "update",
+                    "delete"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Action"
+            },
+            "actor": {
+              "$ref": "#/$defs/Actor"
+            },
+            "fields": {
+              "items": {
+                "type": "string"
+              },
+              "title": "Fields",
+              "type": "array"
+            },
+            "method": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Method"
+            },
+            "outcome": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "done",
+                    "absent"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Outcome"
+            },
+            "recorded_at": {
+              "format": "date-time",
+              "title": "Recorded At",
+              "type": "string"
+            },
+            "request_id": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Request Id"
+            },
+            "resource_ids": {
+              "items": {
+                "type": "string"
+              },
+              "title": "Resource Ids",
+              "type": "array"
+            },
+            "resource_type": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Resource Type"
+            },
+            "route": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Route"
+            },
+            "status": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            },
+            "tenant_id": {
+              "title": "Tenant Id",
+              "type": "string"
+            },
+            "trace_id": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Trace Id"
+            }
+          },
+          "required": [
+            "tenant_id",
+            "recorded_at",
+            "actor",
+            "action",
+            "outcome",
+            "resource_type",
+            "method",
+            "route",
+            "status",
+            "resource_ids",
+            "fields",
+            "request_id",
+            "trace_id"
+          ],
+          "title": "RecordedAuditEvent",
+          "type": "object"
+        }
+      },
+      "description": "One page of a tenant's audit events. `next` reads the page after this one, and is `None`\non the last page.",
+      "properties": {
+        "events": {
+          "items": {
+            "$ref": "#/$defs/RecordedAuditEvent"
+          },
+          "title": "Events",
+          "type": "array"
+        },
+        "next": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Next"
+        }
+      },
+      "required": [
+        "events",
+        "next"
+      ],
+      "title": "AuditEventPage",
+      "type": "object"
+    }
+  },
+  "Failure": {
+    "reader": {
+      "description": "Why some work failed. It holds no text but the sentence its cause declares.",
+      "properties": {
+        "cause": {
+          "enum": [
+            "internal",
+            "attempts_spent"
+          ],
+          "title": "Cause",
+          "type": "string"
+        },
+        "said": {
+          "enum": [
+            "Something went wrong in this service.",
+            "The work stopped before it could finish."
+          ],
+          "readOnly": true,
+          "title": "Said",
+          "type": "string"
+        }
+      },
+      "required": [
+        "cause",
+        "said"
+      ],
+      "title": "Failure",
+      "type": "object"
+    },
+    "writer": {
+      "description": "Why some work failed. It holds no text but the sentence its cause declares.",
+      "properties": {
+        "cause": {
+          "enum": [
+            "internal",
+            "attempts_spent"
+          ],
+          "title": "Cause",
+          "type": "string"
+        },
+        "said": {
+          "enum": [
+            "Something went wrong in this service.",
+            "The work stopped before it could finish."
+          ],
+          "readOnly": true,
+          "title": "Said",
+          "type": "string"
+        }
+      },
+      "required": [
+        "cause",
+        "said"
+      ],
+      "title": "Failure",
+      "type": "object"
+    }
+  },
+  "Job": {
+    "reader": {
+      "$defs": {
+        "Failure": {
+          "description": "Why some work failed. It holds no text but the sentence its cause declares.",
+          "properties": {
+            "cause": {
+              "enum": [
+                "internal",
+                "attempts_spent"
+              ],
+              "title": "Cause",
+              "type": "string"
+            },
+            "said": {
+              "enum": [
+                "Something went wrong in this service.",
+                "The work stopped before it could finish."
+              ],
+              "readOnly": true,
+              "title": "Said",
+              "type": "string"
+            }
+          },
+          "required": [
+            "cause",
+            "said"
+          ],
+          "title": "Failure",
+          "type": "object"
+        },
+        "JsonValue": {}
+      },
+      "description": "One job, as the tenant that asked for it reads it. `outcome` is set when the job is `done`,\nand `failure` says why it is `dead`.",
+      "properties": {
+        "failure": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Failure"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "maxLength": 36,
+          "title": "Id",
+          "type": "string"
+        },
+        "kind": {
+          "maxLength": 1024,
+          "title": "Kind",
+          "type": "string"
+        },
+        "outcome": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "$ref": "#/$defs/JsonValue"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Outcome"
+        },
+        "state": {
+          "enum": [
+            "pending",
+            "done",
+            "dead"
+          ],
+          "title": "State",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "state",
+        "outcome",
+        "failure"
+      ],
+      "title": "Job",
+      "type": "object"
+    },
+    "writer": {
+      "$defs": {
+        "Failure": {
+          "description": "Why some work failed. It holds no text but the sentence its cause declares.",
+          "properties": {
+            "cause": {
+              "enum": [
+                "internal",
+                "attempts_spent"
+              ],
+              "title": "Cause",
+              "type": "string"
+            },
+            "said": {
+              "enum": [
+                "Something went wrong in this service.",
+                "The work stopped before it could finish."
+              ],
+              "readOnly": true,
+              "title": "Said",
+              "type": "string"
+            }
+          },
+          "required": [
+            "cause",
+            "said"
+          ],
+          "title": "Failure",
+          "type": "object"
+        },
+        "JsonValue": {}
+      },
+      "description": "One job, as the tenant that asked for it reads it. `outcome` is set when the job is `done`,\nand `failure` says why it is `dead`.",
+      "properties": {
+        "failure": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Failure"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "maxLength": 36,
+          "title": "Id",
+          "type": "string"
+        },
+        "kind": {
+          "maxLength": 1024,
+          "title": "Kind",
+          "type": "string"
+        },
+        "outcome": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "$ref": "#/$defs/JsonValue"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Outcome"
+        },
+        "state": {
+          "enum": [
+            "pending",
+            "done",
+            "dead"
+          ],
+          "title": "State",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "state",
+        "outcome",
+        "failure"
+      ],
+      "title": "Job",
+      "type": "object"
+    }
+  },
+  "RecordedAuditEvent": {
+    "reader": {
+      "$defs": {
+        "Actor": {
+          "description": "Who acted: a person, or an app that acts for itself or for a person.\n\n`issuer` is the project's name for whoever vouched for `subject`. `(issuer, subject)`\nidentifies the actor, and `subject` alone does not. `name` is the display name the actor\ncarried when it acted. `on_behalf_of` is the actor this one acted for, and `None` when it\nacted for itself.",
+          "properties": {
+            "issuer": {
+              "title": "Issuer",
+              "type": "string"
+            },
+            "name": {
+              "title": "Name",
+              "type": "string"
+            },
+            "on_behalf_of": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Actor"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "subject": {
+              "title": "Subject",
+              "type": "string"
+            }
+          },
+          "required": [
+            "issuer",
+            "subject",
+            "name"
+          ],
+          "title": "Actor",
+          "type": "object"
+        }
+      },
+      "description": "An audit event as a substrate reads it back, of either kind.\n\nA row event has `action`, `outcome` and `resource_type`, the table it wrote. `resource_ids`\nare the rows it wrote, and `fields` the columns it changed. A request event has `method`,\n`route` and `status`. Its `resource_ids` are the values of its path parameters, and its\n`fields` are empty.",
+      "properties": {
+        "action": {
+          "anyOf": [
+            {
+              "enum": [
+                "read",
+                "create",
+                "update",
+                "delete"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Action"
+        },
+        "actor": {
+          "$ref": "#/$defs/Actor"
+        },
+        "fields": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Fields",
+          "type": "array"
+        },
+        "method": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Method"
+        },
+        "outcome": {
+          "anyOf": [
+            {
+              "enum": [
+                "done",
+                "absent"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Outcome"
+        },
+        "recorded_at": {
+          "format": "date-time",
+          "title": "Recorded At",
+          "type": "string"
+        },
+        "request_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Request Id"
+        },
+        "resource_ids": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Resource Ids",
+          "type": "array"
+        },
+        "resource_type": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Resource Type"
+        },
+        "route": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Route"
+        },
+        "status": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Status"
+        },
+        "tenant_id": {
+          "title": "Tenant Id",
+          "type": "string"
+        },
+        "trace_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Trace Id"
+        }
+      },
+      "required": [
+        "tenant_id",
+        "recorded_at",
+        "actor",
+        "action",
+        "outcome",
+        "resource_type",
+        "method",
+        "route",
+        "status",
+        "resource_ids",
+        "fields",
+        "request_id",
+        "trace_id"
+      ],
+      "title": "RecordedAuditEvent",
+      "type": "object"
+    },
+    "writer": {
+      "$defs": {
+        "Actor": {
+          "description": "Who acted: a person, or an app that acts for itself or for a person.\n\n`issuer` is the project's name for whoever vouched for `subject`. `(issuer, subject)`\nidentifies the actor, and `subject` alone does not. `name` is the display name the actor\ncarried when it acted. `on_behalf_of` is the actor this one acted for, and `None` when it\nacted for itself.",
+          "properties": {
+            "issuer": {
+              "title": "Issuer",
+              "type": "string"
+            },
+            "name": {
+              "title": "Name",
+              "type": "string"
+            },
+            "on_behalf_of": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Actor"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "subject": {
+              "title": "Subject",
+              "type": "string"
+            }
+          },
+          "required": [
+            "issuer",
+            "subject",
+            "name"
+          ],
+          "title": "Actor",
+          "type": "object"
+        }
+      },
+      "description": "An audit event as a substrate reads it back, of either kind.\n\nA row event has `action`, `outcome` and `resource_type`, the table it wrote. `resource_ids`\nare the rows it wrote, and `fields` the columns it changed. A request event has `method`,\n`route` and `status`. Its `resource_ids` are the values of its path parameters, and its\n`fields` are empty.",
+      "properties": {
+        "action": {
+          "anyOf": [
+            {
+              "enum": [
+                "read",
+                "create",
+                "update",
+                "delete"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Action"
+        },
+        "actor": {
+          "$ref": "#/$defs/Actor"
+        },
+        "fields": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Fields",
+          "type": "array"
+        },
+        "method": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Method"
+        },
+        "outcome": {
+          "anyOf": [
+            {
+              "enum": [
+                "done",
+                "absent"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Outcome"
+        },
+        "recorded_at": {
+          "format": "date-time",
+          "title": "Recorded At",
+          "type": "string"
+        },
+        "request_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Request Id"
+        },
+        "resource_ids": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Resource Ids",
+          "type": "array"
+        },
+        "resource_type": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Resource Type"
+        },
+        "route": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Route"
+        },
+        "status": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Status"
+        },
+        "tenant_id": {
+          "title": "Tenant Id",
+          "type": "string"
+        },
+        "trace_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Trace Id"
+        }
+      },
+      "required": [
+        "tenant_id",
+        "recorded_at",
+        "actor",
+        "action",
+        "outcome",
+        "resource_type",
+        "method",
+        "route",
+        "status",
+        "resource_ids",
+        "fields",
+        "request_id",
+        "trace_id"
+      ],
+      "title": "RecordedAuditEvent",
+      "type": "object"
+    }
+  },
+  "Task": {
+    "reader": {
+      "properties": {
+        "done": {
+          "title": "Done",
+          "type": "boolean"
+        },
+        "id": {
+          "maxLength": 36,
+          "title": "Id",
+          "type": "string"
+        },
+        "title": {
+          "maxLength": 500,
+          "title": "Title",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "done"
+      ],
+      "title": "Task",
+      "type": "object"
+    },
+    "writer": {
+      "properties": {
+        "done": {
+          "title": "Done",
+          "type": "boolean"
+        },
+        "id": {
+          "maxLength": 36,
+          "title": "Id",
+          "type": "string"
+        },
+        "title": {
+          "maxLength": 500,
+          "title": "Title",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "done"
+      ],
+      "title": "Task",
+      "type": "object"
+    }
+  },
+  "TaskPage": {
+    "reader": {
+      "$defs": {
+        "Task": {
+          "properties": {
+            "done": {
+              "title": "Done",
+              "type": "boolean"
+            },
+            "id": {
+              "maxLength": 36,
+              "title": "Id",
+              "type": "string"
+            },
+            "title": {
+              "maxLength": 500,
+              "title": "Title",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "title",
+            "done"
+          ],
+          "title": "Task",
+          "type": "object"
+        }
+      },
+      "properties": {
+        "next": {
+          "anyOf": [
+            {
+              "maxLength": 36,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Next"
+        },
+        "tasks": {
+          "items": {
+            "$ref": "#/$defs/Task"
+          },
+          "maxItems": 100,
+          "title": "Tasks",
+          "type": "array"
+        }
+      },
+      "required": [
+        "tasks",
+        "next"
+      ],
+      "title": "TaskPage",
+      "type": "object"
+    },
+    "writer": {
+      "$defs": {
+        "Task": {
+          "properties": {
+            "done": {
+              "title": "Done",
+              "type": "boolean"
+            },
+            "id": {
+              "maxLength": 36,
+              "title": "Id",
+              "type": "string"
+            },
+            "title": {
+              "maxLength": 500,
+              "title": "Title",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "title",
+            "done"
+          ],
+          "title": "Task",
+          "type": "object"
+        }
+      },
+      "properties": {
+        "next": {
+          "anyOf": [
+            {
+              "maxLength": 36,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Next"
+        },
+        "tasks": {
+          "items": {
+            "$ref": "#/$defs/Task"
+          },
+          "maxItems": 100,
+          "title": "Tasks",
+          "type": "array"
+        }
+      },
+      "required": [
+        "tasks",
+        "next"
+      ],
+      "title": "TaskPage",
+      "type": "object"
+    }
+  },
+  "jobs": {
+    "reader": {
+      "$defs": {
+        "TaskToClose": {
+          "description": "The input of a job that closes a task.",
+          "properties": {
+            "id": {
+              "maxLength": 36,
+              "title": "Id",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "title": "TaskToClose",
+          "type": "object"
+        }
+      },
+      "anyOf": [
+        {
+          "properties": {
+            "input": {
+              "$ref": "#/$defs/TaskToClose"
+            },
+            "kind": {
+              "const": "close a task"
+            }
+          },
+          "required": [
+            "kind",
+            "input"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "writer": {
+      "$defs": {
+        "TaskToClose": {
+          "description": "The input of a job that closes a task.",
+          "properties": {
+            "id": {
+              "maxLength": 36,
+              "title": "Id",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "title": "TaskToClose",
+          "type": "object"
+        }
+      },
+      "anyOf": [
+        {
+          "properties": {
+            "input": {
+              "$ref": "#/$defs/TaskToClose"
+            },
+            "kind": {
+              "const": "close a task"
+            }
+          },
+          "required": [
+            "kind",
+            "input"
+          ],
+          "type": "object"
+        }
+      ]
+    }
+  }
+}

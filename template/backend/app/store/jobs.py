@@ -16,16 +16,17 @@ from collections.abc import Awaitable, Callable, Generator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Final
+from typing import Final, final
 from uuid import UUID
 
-from pydantic import JsonValue
+from pydantic import JsonValue, TypeAdapter
 
 from app import log
 from app.audit_events import current_actor
 from app.failing import AttemptsSpent, Internal, cause_of
 from app.identity.shared import Actor
 from app.models import Failure, JsonObject
+from app.shapes import FROM_STORAGE, stored
 from app.store import DatabaseUnavailable
 
 MAX_ATTEMPTS: Final = 5
@@ -34,8 +35,50 @@ MAX_ATTEMPTS: Final = 5
 ERROR_CLASS: Final = re.compile(r"^[A-Z][A-Za-z0-9]*$")
 """How a release before 0.76.0 stored the failure of a job: the name of the error's class."""
 
-Handler = Callable[[str, JsonObject], Awaitable[JsonObject]]
-"""What runs a job: the job's tenant and the job's input, to the job's outcome."""
+_OBJECT: Final = TypeAdapter(JsonObject)
+
+
+@final
+class Handler:
+    """What runs a job of one kind: the type of its input, and `run`, the work. `run` gets the job's
+    tenant and its input as `input`, and returns the job's outcome.
+
+    An ask validates the input outside storage, so it raises `ValidationError` on a value that
+    `ReadOnly` names, and on any input that `input` refuses. A worker reads the input back from
+    storage and accepts each such value. An input that is not a JSON object raises
+    `ValidationError` at the ask.
+
+    With `read_only`, this build runs a job of this kind and does not ask for one: an ask raises
+    `AskedReadOnly`. A release before the one that asks for the kind declares it so.
+    """
+
+    def __init__[I](
+        self,
+        input: type[I],
+        run: Callable[[str, I], Awaitable[JsonObject]],
+        *,
+        read_only: bool = False,
+    ) -> None:
+        adapter = TypeAdapter(input)
+        self.input: object = input
+        self.read_only: bool = read_only
+        self._written: Callable[[JsonObject], JsonObject] = lambda value: _OBJECT.validate_python(
+            adapter.dump_python(adapter.validate_python(value), mode="json")
+        )
+        self._run: Callable[[str, JsonObject], Awaitable[JsonObject]] = lambda tenant_id, value: (
+            run(tenant_id, adapter.validate_python(value, context=FROM_STORAGE))
+        )
+
+    def written(self, input: JsonObject) -> JsonObject:
+        """`input`, asked for outside storage, as a job of this kind stores it. Raises
+        `AskedReadOnly` when the kind is read only."""
+        if self.read_only:
+            raise AskedReadOnly("this build runs a job of this kind, and does not ask for one")
+        return self._written(input)
+
+    async def __call__(self, tenant_id: str, input: JsonObject) -> JsonObject:
+        return await self._run(tenant_id, input)
+
 
 Kinds = Mapping[str, Handler]
 """Each kind of job, and its handler."""
@@ -43,6 +86,11 @@ Kinds = Mapping[str, Handler]
 
 class UnknownKind(LookupError):
     """A job was asked for with a kind that no handler runs."""
+
+
+class AskedReadOnly(ValueError):
+    """A job was asked for of a kind that is read only: this build runs it and does not ask for
+    it."""
 
 
 class AskedByNobody(RuntimeError):
@@ -239,7 +287,8 @@ def stored_failure(failure: str) -> Failure:
     as `attempts_spent` for `AttemptsSpent`, and as `internal` for any other. Any other name that no
     class declares raises `ValidationError`. `docs/adr/template/0031`."""
     if ERROR_CLASS.fullmatch(failure) is None:
-        return Failure(cause=failure)
-    return Failure(
-        cause=AttemptsSpent.cause if failure == AttemptsSpent.__name__ else Internal.cause
+        return stored(Failure, {"cause": failure})
+    return stored(
+        Failure,
+        {"cause": AttemptsSpent.cause if failure == AttemptsSpent.__name__ else Internal.cause},
     )

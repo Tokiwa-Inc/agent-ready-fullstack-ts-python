@@ -9,7 +9,8 @@ from typing import Annotated, ClassVar
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, WithJsonSchema, computed_field
 
-from app.failing import declared
+from app.failing import declared, read_only_causes
+from app.shapes import ReadOnly
 
 SAID = declared()
 """Each declared cause, and its sentence."""
@@ -22,9 +23,13 @@ def _declared(cause: str) -> str:
 
 
 Cause = Annotated[
-    str, AfterValidator(_declared), WithJsonSchema({"type": "string", "enum": list(SAID)})
+    str,
+    AfterValidator(_declared),
+    WithJsonSchema({"type": "string", "enum": list(SAID)}),
+    ReadOnly(*sorted(read_only_causes())),
 ]
-"""A cause that `app/failing.py` or `app/failures.py` declares. Any other name fails validation."""
+"""A cause that `app/failing.py` or `app/failures.py` declares. Any other name fails validation,
+and so does a `read_only` cause outside `app.shapes.stored`."""
 
 
 Said = Annotated[str, WithJsonSchema({"type": "string", "enum": sorted(set(SAID.values()))})]

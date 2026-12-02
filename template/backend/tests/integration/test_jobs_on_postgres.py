@@ -87,8 +87,12 @@ A_KIND: Final = "a kind"
 BACKEND: Final = Path(__file__).resolve().parents[2]
 
 
-def kinds(handler: Handler) -> Callable[[PostgresDatabase], Kinds]:
-    return lambda _database: {A_KIND: handler}
+Run = Callable[[str, JsonObject], Awaitable[JsonObject]]
+"""The work of a job of `A_KIND`, whose input is any JSON object."""
+
+
+def kinds(run: Run) -> Callable[[PostgresDatabase], Kinds]:
+    return lambda _database: {A_KIND: Handler(JsonObject, run)}
 
 
 @pytest.fixture(autouse=True)
@@ -98,11 +102,11 @@ def acting() -> Iterator[Actor]:
 
 
 @pytest.fixture
-async def opened(provisioned: Provisioned) -> AsyncIterator[Callable[[Handler], PostgresDatabase]]:
+async def opened(provisioned: Provisioned) -> AsyncIterator[Callable[[Run], PostgresDatabase]]:
     """Each call opens a database on the one schema, whose jobs of `A_KIND` the handler runs."""
     held: list[PostgresDatabase] = []
 
-    def opening(handler: Handler) -> PostgresDatabase:
+    def opening(handler: Run) -> PostgresDatabase:
         database = PostgresDatabase(
             dsn=provisioned.app_dsn,
             schema=provisioned.schema,
@@ -137,7 +141,7 @@ async def until(condition: Callable[[], Awaitable[bool]]) -> None:
 
 
 async def test_an_attempt_whose_lease_ended_writes_nothing_after_another_worker_claims_the_job(
-    opened: Callable[[Handler], PostgresDatabase],
+    opened: Callable[[Run], PostgresDatabase],
 ) -> None:
     database = opened(ends_at_once)
     claims = JobClaims(database, SHORT)
@@ -156,7 +160,7 @@ async def test_an_attempt_whose_lease_ended_writes_nothing_after_another_worker_
 
 
 async def test_a_transaction_of_a_job_for_another_tenant_writes_nothing(
-    opened: Callable[[Handler], PostgresDatabase],
+    opened: Callable[[Run], PostgresDatabase],
 ) -> None:
     database = opened(ends_at_once)
     _ = await database.jobs(SENTINEL_TENANT).ask(A_KIND, {})
@@ -169,7 +173,7 @@ async def test_a_transaction_of_a_job_for_another_tenant_writes_nothing(
 
 
 async def test_a_job_whose_transaction_is_open_is_not_claimed_when_its_lease_ends(
-    opened: Callable[[Handler], PostgresDatabase],
+    opened: Callable[[Run], PostgresDatabase],
 ) -> None:
     database = opened(ends_at_once)
     claims = JobClaims(database, SHORT)
@@ -188,7 +192,7 @@ async def test_a_job_whose_transaction_is_open_is_not_claimed_when_its_lease_end
 
 
 async def test_an_attempt_reads_through_the_store_while_it_holds_its_claim(
-    opened: Callable[[Handler], PostgresDatabase],
+    opened: Callable[[Run], PostgresDatabase],
 ) -> None:
     database = opened(ends_at_once)
     claims = JobClaims(database, SHORT)
@@ -204,7 +208,7 @@ async def test_an_attempt_reads_through_the_store_while_it_holds_its_claim(
 
 
 async def test_a_job_whose_worker_died_is_ended_by_another_worker(
-    opened: Callable[[Handler], PostgresDatabase],
+    opened: Callable[[Run], PostgresDatabase],
 ) -> None:
     key = "died"
     dies = opened(starts_and_waits)
@@ -232,7 +236,7 @@ async def _started(key: str) -> bool:
 
 
 async def test_a_job_wakes_a_worker_that_waits_for_one(
-    opened: Callable[[Handler], PostgresDatabase],
+    opened: Callable[[Run], PostgresDatabase],
 ) -> None:
     database = opened(ends_at_once)
     waiting = asyncio.get_running_loop().create_task(
@@ -250,7 +254,7 @@ async def test_a_job_wakes_a_worker_that_waits_for_one(
 
 
 async def test_a_job_whose_attempts_are_spent_with_no_outcome_is_dead(
-    opened: Callable[[Handler], PostgresDatabase],
+    opened: Callable[[Run], PostgresDatabase],
 ) -> None:
     database = opened(ends_at_once)
     ending = Leases(lease=0.05, renewal=0.01, retry=0.01)
@@ -283,7 +287,7 @@ async def _stopped(task: asyncio.Task[None]) -> None:
 
 
 async def test_a_handler_that_runs_past_its_lease_keeps_its_claim(
-    opened: Callable[[Handler], PostgresDatabase],
+    opened: Callable[[Run], PostgresDatabase],
 ) -> None:
     database = opened(waits_past_its_lease)
     working = await _working(database)
@@ -301,7 +305,7 @@ async def test_a_handler_that_runs_past_its_lease_keeps_its_claim(
 
 @pytest.mark.parametrize("ending", ["done", "dead", "again", "deferred"])
 async def test_an_end_whose_lease_ended_writes_nothing_after_another_worker_claims_the_job(
-    opened: Callable[[Handler], PostgresDatabase], ending: str
+    opened: Callable[[Run], PostgresDatabase], ending: str
 ) -> None:
     database = opened(ends_at_once)
     claims = JobClaims(database, SHORT)
@@ -328,7 +332,7 @@ async def test_an_end_whose_lease_ended_writes_nothing_after_another_worker_clai
 
 
 async def test_a_job_that_failed_is_tried_again_once_its_delay_has_passed(
-    opened: Callable[[Handler], PostgresDatabase],
+    opened: Callable[[Run], PostgresDatabase],
 ) -> None:
     database = opened(fails_once)
     delayed = Leases(lease=5.0, renewal=1.0, retry=0.5)
@@ -346,7 +350,7 @@ async def test_a_job_that_failed_is_tried_again_once_its_delay_has_passed(
 
 
 async def test_a_job_that_is_ready_again_after_its_claim_takes_no_ask_once_per_its_key(
-    opened: Callable[[Handler], PostgresDatabase],
+    opened: Callable[[Run], PostgresDatabase],
 ) -> None:
     database = opened(ends_at_once)
     jobs = database.jobs(SENTINEL_TENANT)
@@ -365,7 +369,7 @@ async def test_a_job_that_is_ready_again_after_its_claim_takes_no_ask_once_per_i
 
 
 async def test_asks_once_per_a_key_at_the_same_time_are_one_job(
-    opened: Callable[[Handler], PostgresDatabase],
+    opened: Callable[[Run], PostgresDatabase],
 ) -> None:
     jobs = opened(ends_at_once).jobs(SENTINEL_TENANT)
 
@@ -377,7 +381,7 @@ async def test_asks_once_per_a_key_at_the_same_time_are_one_job(
 
 
 async def test_an_outcome_that_cannot_be_stored_fails_its_attempt_and_not_the_worker(
-    opened: Callable[[Handler], PostgresDatabase],
+    opened: Callable[[Run], PostgresDatabase],
 ) -> None:
     database = opened(answers_what_cannot_be_stored)
     working = await _working(database)
@@ -399,7 +403,7 @@ PIDS: Final[dict[str, int]] = {}
 """The session of the attempt of the job with the key in its input."""
 
 
-def sleeps_until_ended(database: PostgresDatabase) -> Handler:
+def sleeps_until_ended(database: PostgresDatabase) -> Run:
     """A handler whose first attempt sleeps in a transaction of the job until the test ends its
     session, and whose next attempt ends the job."""
 
@@ -431,7 +435,7 @@ async def ends_once_released(_tenant_id: str, input: JsonObject) -> JsonObject:
     return {"ended": True}
 
 
-QuicklyOpened = Callable[[Callable[[PostgresDatabase], Handler]], PostgresDatabase]
+QuicklyOpened = Callable[[Callable[[PostgresDatabase], Run]], PostgresDatabase]
 
 
 @pytest.fixture
@@ -440,12 +444,12 @@ async def quickly(provisioned: Provisioned) -> AsyncIterator[QuicklyOpened]:
     call builds from it runs."""
     held: list[PostgresDatabase] = []
 
-    def opening(handler: Callable[[PostgresDatabase], Handler]) -> PostgresDatabase:
+    def opening(handler: Callable[[PostgresDatabase], Run]) -> PostgresDatabase:
         database = PostgresDatabase(
             dsn=provisioned.app_dsn,
             schema=provisioned.schema,
             draws=ONE_PROCESS,
-            kinds=lambda opened: {A_KIND: handler(opened)},
+            kinds=lambda opened: {A_KIND: Handler(JsonObject, handler(opened))},
             timeouts=QUICK,
         )
         held.append(database)
@@ -528,7 +532,7 @@ async def test_a_listen_connection_that_ends_at_once_is_lost(
 
 
 async def test_a_worker_whose_sessions_all_end_hears_again_and_ends_the_next_job(
-    opened: Callable[[Handler], PostgresDatabase], provisioned: Provisioned
+    opened: Callable[[Run], PostgresDatabase], provisioned: Provisioned
 ) -> None:
     database = opened(ends_at_once)
     working = await _working(database)
@@ -690,7 +694,7 @@ async def test_a_worker_in_another_process_ends_a_job_that_this_process_asked_fo
 
 
 async def test_a_job_that_an_earlier_release_ended_reads_as_a_cause(
-    opened: Callable[[Handler], PostgresDatabase], provisioned: Provisioned
+    opened: Callable[[Run], PostgresDatabase], provisioned: Provisioned
 ) -> None:
     """A worker of a release before 0.76.0 stores the class of the error. It can still end a job
     while the next release serves, and after a rollback. `docs/adr/template/0031`."""

@@ -27,6 +27,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # make shapes-check reads shapes.json at the merge base on main, so it needs history.
+          fetch-depth: 0
+
+      # And at each commit that a deployment serves. Checkout fetches no ref outside branches
+      # and tags. The token reaches this one fetch and is not stored.
+      - name: Fetch the commits that deployments serve
+        env:
+          TOKEN: ${{ github.token }}
+        run: >-
+          git -c "http.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          fetch --no-tags origin '+refs/serving/*:refs/serving/*'
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:

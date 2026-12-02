@@ -625,10 +625,10 @@ for target in install hooks pre-commit gate gate-commit suite test-commit secret
               test-e2e test-e2e-live db-test observe observe-test db db-demo migrate roles \
               schema dev \
               dev-frontend dev-backend \
-              openapi openapi-check conformance-debt build upgrade clean; do
+              openapi openapi-check shapes-check conformance-debt build upgrade clean; do
     grep -q "^$target:" Makefile || { echo "Makefile is missing the $target target" >&2; exit 1; }
 done
-need_grep '^gate: secrets lint-check openapi-check test$' Makefile
+need_grep '^gate: secrets lint-check openapi-check shapes-check test$' Makefile
 need_no_grep '^gate:.*test-e2e' Makefile "A gate that needs a browser is a gate people learn to commit around."
 need_no_grep '^gate:.*db-test' Makefile
 need_no_grep '^gate:.*observe-test' Makefile
@@ -668,7 +668,7 @@ for path, marker in found:
 sys.exit(1 if found else 0)
 PY
 TEST_FOLDERS="admission audit_events deployment devtools environment errors failures identity integration lifespan loop_watch loops
-              log main models observe pacing reads responses routes serve slow started store telemetry waits wiring worker"
+              log main models observe pacing reads responses routes serve shapes slow started store telemetry waits wiring worker"
 need_only d backend/tests $TEST_FOLDERS
 for folder in $TEST_FOLDERS; do
     need "backend/tests/$folder/__init__.py"
@@ -1006,7 +1006,8 @@ need_only f docs/adr/template \
     0031-a-stored-failure-reaches-a-person-as-a-declared-cause.md \
     0032-a-request-s-reads-do-not-grow-with-its-rows.md \
     0033-a-get-request-reads-one-snapshot-and-sends-each-statement-once.md \
-    0034-a-unit-of-work-holds-one-connection.md
+    0034-a-unit-of-work-holds-one-connection.md \
+    0035-every-build-that-serves-reads-what-a-merge-writes.md
 
 echo "==> assert tenant isolation is wired, not just described"
 need_grep 'FORCE ROW LEVEL SECURITY' deploy/schema.sql "Under ENABLE alone, a table's owner bypasses its own policies and reads every row."
@@ -1876,6 +1877,40 @@ grep -q 'frontend/src/api/parts.ts' "$WORK/step.log" || { cat "$WORK/step.log" >
 git reset -q -- frontend/src/api/parts.ts
 git diff --quiet || fail "make openapi did not give back parts.ts"
 
+echo "==> make shapes-check refuses a value that the committed build cannot read, and passes it read first"
+run "make shapes-check" make shapes-check
+cp backend/app/models/jobs.py "$WORK/jobs.py"
+python3 - <<'PY'
+from pathlib import Path
+jobs = Path("backend/app/models/jobs.py")
+held = 'JobState = Literal["pending", "done", "dead"]'
+text = jobs.read_text()
+assert held in text, f"backend/app/models/jobs.py no longer holds {held}"
+jobs.write_text(text.replace(held, 'JobState = Literal["pending", "done", "dead", "paused"]'))
+PY
+run "make openapi with a new job state" make openapi
+git add -u
+if make shapes-check >"$WORK/step.log" 2>&1; then
+    fail "make shapes-check passed a job state that the committed build cannot read. A check that never fires passes forever."
+fi
+grep -q "Job/properties/state: the serving build refuses it" "$WORK/step.log" || { cat "$WORK/step.log" >&2; fail "make shapes-check failed without naming Job/properties/state"; }
+python3 - <<'PY'
+from pathlib import Path
+jobs = Path("backend/app/models/jobs.py")
+text = jobs.read_text().replace(
+    'JobState = Literal["pending", "done", "dead", "paused"]',
+    'JobState = Annotated[Literal["pending", "done", "dead", "paused"], ReadOnly("paused")]',
+)
+jobs.write_text("from typing import Annotated\n\nfrom app.shapes import ReadOnly\n" + text)
+PY
+run "make openapi with the job state read first" make openapi
+git add -u
+run "make shapes-check with the value read first" make shapes-check
+git reset -q
+cp "$WORK/jobs.py" backend/app/models/jobs.py
+run "make openapi" make openapi
+git diff --quiet || fail "make openapi did not give back the contract artifacts"
+
 echo "==> each target .gitattributes names writes only its files, and resolves a conflict from the default branch's copy"
 python3 - "$WORK/step.log" <<'PY'
 import json
@@ -1917,7 +1952,7 @@ for path, _, value in zip(answer[0::3], answer[1::3], answer[2::3]):
     if value not in ("unspecified", "unset", "set"):
         targets.setdefault(value, []).append(path)
 expected = {
-    "openapi": ["frontend/src/api/parts.ts", "frontend/src/api/schema.ts", "openapi.json"],
+    "openapi": ["frontend/src/api/parts.ts", "frontend/src/api/schema.ts", "openapi.json", "shapes.json"],
     "schema": ["backend/.schema-baseline.json", "deploy/schema.sql"],
     "roles": ["deploy/roles.sql"],
     "conformance-debt": ["frontend/.conformance-debt.json"],

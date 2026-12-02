@@ -2,23 +2,35 @@
 sentence. `docs/adr/template/0031`."""
 
 import ast
+from typing import final
 
 import pytest
 from pydantic import ValidationError
 
 from app import failing, failures
-from app.failing import AttemptsSpent, Failing, Internal, UndeclarableFailure, cause_of
+from app.failing import (
+    AttemptsSpent,
+    Failing,
+    Internal,
+    RaisedReadOnly,
+    UndeclarableFailure,
+    cause_of,
+    read_only_causes,
+)
 from app.models import Failure
 from tests.source import APP, nodes
 
 LIST = APP / "failures.py"
 
 
-def _declared_in_app_failures() -> list[str]:
+def _declared_in_app_failures(*, read_only: bool) -> list[str]:
     return sorted(
         name
         for name, value in vars(failures).items()
-        if isinstance(value, type) and issubclass(value, Failing) and value is not Failing
+        if isinstance(value, type)
+        and issubclass(value, Failing)
+        and value is not Failing
+        and (value.cause in read_only_causes()) == read_only
     )
 
 
@@ -93,9 +105,49 @@ def test_every_failure_in_app_failures_is_built_on_app_failing() -> None:
 
 
 def test_every_failure_in_app_failures_is_raised_somewhere() -> None:
-    unraised = sorted(set(_declared_in_app_failures()) - _named_outside_app_failures())
+    written = set(_declared_in_app_failures(read_only=False))
+    unraised = sorted(written - _named_outside_app_failures())
 
     assert unraised == [], (
         f"{unraised} are declared in app/failures.py and named nowhere else in app/. Raise each "
         f"where the work fails, or delete it."
     )
+
+
+def test_no_read_only_failure_in_app_failures_is_named_elsewhere() -> None:
+    read_only = set(_declared_in_app_failures(read_only=True))
+    raised = sorted(read_only & _named_outside_app_failures())
+
+    assert raised == [], (
+        f"{raised} are read only, and app/ names them outside app/failures.py. This build reads "
+        f"their causes and does not write them. Raise each in a later release, after every "
+        f"build that serves reads it, and delete its read_only line then."
+    )
+
+
+def test_raising_a_read_only_failure_raises_in_its_place(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(failing, "_DECLARED", {})
+    monkeypatch.setattr(failing, "_READ_ONLY", set())
+    body = {"__module__": failures.__name__, "cause": "paused", "said": "It paused."}
+    paused = type("Paused", (Failing,), {**body, "read_only": True})
+
+    with pytest.raises(RaisedReadOnly, match="Paused is read only"):
+        raise paused
+
+    assert read_only_causes() == {"paused"}
+
+
+def test_a_failure_that_takes_keywords_is_raised(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(failing, "_DECLARED", {})
+
+    @final
+    class Late(Failing):
+        __module__ = failures.__name__
+        cause = "late"
+        said = "It came too late."
+
+        def __init__(self, *, by: int) -> None:
+            super().__init__(f"late by {by}")
+
+    with pytest.raises(Late, match="late by 2"):
+        raise Late(by=2)

@@ -12,7 +12,6 @@ real enough — the fast tier and the frontend's zero-backend mode both stand on
 import asyncio
 from collections.abc import Callable
 from contextvars import Context
-from copy import deepcopy
 from datetime import UTC, datetime
 
 from app import log
@@ -219,7 +218,8 @@ class MemoryDatabase:
         Here a job waits for its first claim until it starts."""
         handler = handler_of(self._kinds, kind)
         actor = asker()
-        stored = encoded(input)
+        written = handler.written(input)
+        stored = encoded(written)
         once = None if once_per is None else (tenant_id, kind, digest_of(once_per))
         if once is not None and once in self._waiting:
             id, waiting = self._waiting[once]
@@ -230,7 +230,7 @@ class MemoryDatabase:
         self._jobs.setdefault(tenant_id, {})[job.id] = job
         if once is not None:
             self._waiting[once] = (job.id, stored)
-        run = self._run(tenant_id, job, handler, Asked(input=deepcopy(input), actor=actor), once)
+        run = self._run(tenant_id, job, handler, Asked(input=written, actor=actor), once)
         task = asyncio.get_running_loop().create_task(run, name=f"job {kind}", context=Context())
         self._running.add(task)
         task.add_done_callback(self._running.discard)

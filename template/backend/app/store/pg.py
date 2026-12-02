@@ -59,6 +59,7 @@ from app.models import (
     TaskPage,
     UpdateTaskBody,
 )
+from app.shapes import stored
 from app.store import (
     AuditEvents,
     Connections,
@@ -202,7 +203,7 @@ def _ended(conn: Any) -> bool:
 
 
 def _task(row: Any) -> Task:
-    return Task(id=str(row["id"]), title=row["title"], done=row["done"])
+    return stored(Task, {"id": str(row["id"]), "title": row["title"], "done": row["done"]})
 
 
 def actor_from(issuer: str | None, subject: str | None, name: str | None) -> Actor | None:
@@ -210,32 +211,36 @@ def actor_from(issuer: str | None, subject: str | None, name: str | None) -> Act
     `pydantic.ValidationError` when only some are."""
     if issuer is None and subject is None and name is None:
         return None
-    return Actor.model_validate({"issuer": issuer, "subject": subject, "name": name})
+    return stored(Actor, {"issuer": issuer, "subject": subject, "name": name})
 
 
 def _recorded(row: Any) -> RecordedAuditEvent:
     acted_for = actor_from(
         row["on_behalf_of_issuer"], row["on_behalf_of_subject"], row["on_behalf_of_name"]
     )
-    return RecordedAuditEvent(
-        tenant_id=row["tenant_id"],
-        recorded_at=row["recorded_at"],
-        actor=Actor(
-            issuer=row["actor_issuer"],
-            subject=row["actor_subject"],
-            name=row["actor_name"],
-            on_behalf_of=acted_for,
-        ),
-        action=row["action"],
-        outcome=row["outcome"],
-        resource_type=row["resource_type"],
-        method=row["method"],
-        route=row["route"],
-        status=row["status"],
-        resource_ids=tuple(row["resource_ids"]),
-        fields=tuple(row["fields"]),
-        request_id=row["request_id"],
-        trace_id=row["trace_id"],
+    actor = {
+        "issuer": row["actor_issuer"],
+        "subject": row["actor_subject"],
+        "name": row["actor_name"],
+        "on_behalf_of": acted_for,
+    }
+    return stored(
+        RecordedAuditEvent,
+        {
+            "tenant_id": row["tenant_id"],
+            "recorded_at": row["recorded_at"],
+            "actor": stored(Actor, actor),
+            "action": row["action"],
+            "outcome": row["outcome"],
+            "resource_type": row["resource_type"],
+            "method": row["method"],
+            "route": row["route"],
+            "status": row["status"],
+            "resource_ids": tuple(row["resource_ids"]),
+            "fields": tuple(row["fields"]),
+            "request_id": row["request_id"],
+            "trace_id": row["trace_id"],
+        },
     )
 
 
@@ -279,7 +284,7 @@ class PostgresTaskStore:
                     return None
                 page = await fetch_page(conn, _TASKS_BEFORE, "seq DESC", seq)
         tasks = [_task(row) for row in page.rows]
-        return TaskPage(tasks=tasks, next=tasks[-1].id if page.more else None)
+        return stored(TaskPage, {"tasks": tasks, "next": tasks[-1].id if page.more else None})
 
     async def create(self, body: CreateTaskBody) -> Task:
         async with self._database.scoped(self._tenant_id) as conn:
@@ -336,20 +341,27 @@ class PostgresAuditEvents:
             if after is not None and not await conn.fetchval(_AN_AUDIT_EVENT, seq):
                 raise _no_such_event(after)
             page = await fetch_page(conn, _AUDIT_EVENTS, "seq", seq)
-        return AuditEventPage(
-            events=tuple(_recorded(row) for row in page.rows),
-            next=str(page.rows[-1]["seq"]) if page.more else None,
+        return stored(
+            AuditEventPage,
+            {
+                "events": tuple(_recorded(row) for row in page.rows),
+                "next": str(page.rows[-1]["seq"]) if page.more else None,
+            },
         )
 
 
 def _job(row: Any) -> Job:
     outcome = row["outcome"]
-    return Job(
-        id=str(row["id"]),
-        kind=row["kind"],
-        state=row["state"],
-        outcome=None if outcome is None else json.loads(outcome),
-        failure=None if row["failure"] is None else stored_failure(row["failure"]),
+    failure = row["failure"]
+    return stored(
+        Job,
+        {
+            "id": str(row["id"]),
+            "kind": row["kind"],
+            "state": row["state"],
+            "outcome": None if outcome is None else json.loads(outcome),
+            "failure": None if failure is None else stored_failure(failure),
+        },
     )
 
 
@@ -367,9 +379,8 @@ class PostgresJobs:
         self._tenant_id: str = tenant_id
 
     async def ask(self, kind: str, input: JsonObject, *, once_per: str | None = None) -> Job:
-        _ = handler_of(self._database.kinds, kind)
         actor = asker()
-        stored = encoded(input)
+        written = encoded(handler_of(self._database.kinds, kind).written(input))
         digest = None if once_per is None else digest_of(once_per)
         acted_for = actor.on_behalf_of
         id = uuid4()
@@ -377,14 +388,14 @@ class PostgresJobs:
             claimed: UUID = await conn.fetchval(_ASK_CLAIM, id, self._tenant_id, kind, digest)
             if claimed != id:
                 waiting = await conn.fetchrow(_A_WAITING_JOB, claimed)
-                refuse_another_input(kind, waiting["input"], stored)
+                refuse_another_input(kind, waiting["input"], written)
                 return _job(waiting)
             row = await conn.fetchrow(
                 _ASK_JOB,
                 id,
                 self._tenant_id,
                 kind,
-                stored,
+                written,
                 actor.issuer,
                 actor.subject,
                 actor.name,

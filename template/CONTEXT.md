@@ -114,6 +114,33 @@ an old `index.html`. The tab reports it once as `BuildNotLoaded`, a client event
 `build`.
 _Avoid_: stale host, failed reload (the reload ran; the host answered with the old build).
 
+**Shape**:
+The JSON Schema of a value that one build writes and another build reads: a model that
+`app.shapes.stored` reads from storage, or the kind and input of a job. A shape has a schema that
+the build reads and a schema that it writes. `shapes.json` holds them. `docs/adr/template/0035`.
+_Avoid_: contract (the contract is `openapi.json`), schema (the database schema is `ddl.py`).
+
+**Serving commit**:
+A commit of which a build still runs, or still has a job that waits for a worker: each ref under
+`refs/serving/`, and the merge base of HEAD and the main branch of `origin`.
+_Avoid_: deployed version, release (a release is a tag of the template).
+
+**Unreadable value**:
+A value that one build writes and another build refuses when it reads it. `make shapes-check`
+names each one between this tree and each serving commit, in both directions.
+_Avoid_: incompatibility, breaking change, gap.
+
+**Read only**:
+A value that this build reads from storage and does not write: a value that `ReadOnly` names, a
+failure with `read_only`, or a kind of job with `read_only`. Anywhere but a read through
+`stored`, a read-only value is refused.
+_Avoid_: deprecated, reserved, pending.
+
+**Read first, write later**:
+How a release adds a value to a shape. One release reads it, as read only. A later release writes
+it, after every serving commit reads it.
+_Avoid_: expand and contract, two-phase deploy.
+
 ## Routes
 
 **Requirement**:
@@ -143,7 +170,7 @@ _Avoid_: fake auth, no-auth mode.
 
 **Route test**:
 A test of the HTTP contract of a requirement or a resource: the requirement, the refusals and
-their `detail`, the statuses and the shapes. It starts nothing. It usually mounts its routers
+their `detail`, the statuses and the bodies. It starts nothing. It usually mounts its routers
 with `tests.routed.routed`.
 _Avoid_: API test, integration test (`tests/integration/` is a tier).
 
@@ -296,8 +323,8 @@ _Avoid_: error, message, reason (for a failure that is stored or answered).
 
 **Job**:
 One unit of durable work: a kind, an input, the actor that asked, and an outcome or a failure.
-Its state is `pending`, `done` or `dead`. `app/jobs.py` maps each kind to its handler, which runs
-at least once. A job waits for its first claim until a worker claims it. On the memory substrate,
+Its state is `pending`, `done` or `dead`. `app/jobs.py` maps each kind to its handler: the type
+of its input, and the work, which runs at least once. A job waits for its first claim until a worker claims it. On the memory substrate,
 it waits until it starts. While it waits, an ask of its kind `once_per` its key returns it.
 _Avoid_: task (the example resource is a task), queue item, message.
 

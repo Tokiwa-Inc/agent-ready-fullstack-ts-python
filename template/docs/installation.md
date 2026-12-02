@@ -1059,6 +1059,28 @@ What to expect, because it is not all free:
     `createQueryClient`. First check it against the admission `in_flight` in
     `app/admission_limits.py` and the tabs an actor keeps open, as ADR 0030 shows.
 
+- **From 0.110.0 the gate refuses a value that a serving build cannot read.** `make openapi`
+  writes `shapes.json`, and `make shapes-check` compares it with each serving commit.
+  [adr/template/0035](adr/template/0035-every-build-that-serves-reads-what-a-merge-writes.md)
+  says why, and [deployment.md](deployment.md#the-commits-that-serve) says which commits serve.
+  After the update:
+  - Wrap each handler in `app/jobs.py` in `Handler(InputType, run)`, from `app.store.jobs`.
+    `run` gets the input as `InputType`. For an input you have not typed yet, the type is
+    `JsonObject`. basedpyright names each handler that is not wrapped.
+  - In each module that reads rows, build each model with `app.shapes.stored(Model, value)`.
+    `tests/shapes/test_stored.py` names each line that does not.
+  - Run `make openapi`, and commit `shapes.json`. The first commit that holds it is the first
+    that the check compares with.
+  - If your release deploys more than one build, push each serving commit to
+    `refs/serving/<deployment>`.
+  - A new enum value, union variant, kind of job or failure now takes two releases. Mark it
+    read only in the first, and write it in the second.
+  - If the main branch of `origin` is not `main` or `master`, run
+    `git remote set-head origin --auto` once, so `origin/HEAD` names it. In CI, run it before
+    the gate.
+  - A job asked for `once_per` a key, that waits across the update, can refuse a repeated ask
+    with `AskedAgainWithAnotherInput`: the update stores an input as its type writes it.
+
 **If you deleted an entry from `ddl.py`, read this before updating.** Deleting one used to be
 silent. It is not any more: every database that applied that entry reports a key your build no
 longer carries, so `check` refuses to serve it and `make schema` refuses to forget it. Both name

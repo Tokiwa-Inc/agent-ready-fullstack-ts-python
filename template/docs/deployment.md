@@ -37,6 +37,23 @@ promotion rules; the template does not choose a cloud provider.
 Fixtures prove the cases they contain. Add historical values when narrowing a constraint,
 and exercise writes that an old worker can still make. The runner does not infer these cases.
 
+## The commits that serve
+
+`make shapes-check` refuses a change that writes a value which a serving build cannot read. It
+compares with the merge base on the main branch of `origin`, and with each commit under
+`refs/serving/`. After a
+deployment serves a new build, the release moves that deployment's ref:
+
+```bash
+git push origin "$COMMIT:refs/serving/$DEPLOYMENT"
+```
+
+Keep a ref while a build of its commit runs, or while a job that build asked for waits. Delete it
+after that. CI fetches the refs before the gate. To fetch them locally, run
+`git fetch origin '+refs/serving/*:refs/serving/*'`.
+[adr/template/0035](adr/template/0035-every-build-that-serves-reads-what-a-merge-writes.md)
+says how a release adds a value: read first, write later.
+
 ## The pieces
 
 `make build` produces `frontend/dist/`, a static bundle. Serve it from any static host with an
