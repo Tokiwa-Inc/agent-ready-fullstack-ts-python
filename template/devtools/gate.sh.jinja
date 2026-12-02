@@ -75,10 +75,15 @@ report_the_time() {
 
 report_the_memory() {
     peak_mib="$(cat "$peak")"
-    echo "pre-commit: ${peak_mib} MiB at the peak of a ${memory_budget} MiB budget on ${GATE_CPUS} CPUs" >&2
+    counted="$(cat "$peak.source")"
+    echo "pre-commit: ${peak_mib} MiB at the peak of a ${memory_budget} MiB budget on ${GATE_CPUS} CPUs, counted by ${counted}" >&2
     if [ "$peak_mib" -gt "$memory_budget" ]; then
         echo "  Over the memory budget. Something holds more memory. Find it before a sandbox runs out." >&2
-        echo "  The peak is the resident memory of every process the gate started, sampled together." >&2
+        if [ "$counted" = cgroup ]; then
+            echo "  The peak is the anonymous memory that this machine's memory cgroup gained while the gate ran." >&2
+        else
+            echo "  The peak is the resident memory of every process the gate started, sampled together." >&2
+        fi
         echo "  The budget is MEMORY_BUDGET_BASE_MIB plus MEMORY_BUDGET_PER_CPU_MIB for each CPU, in devtools/gate.sh." >&2
         echo "  Raise it only in a commit that says what holds more memory and why." >&2
         return 1
