@@ -1116,8 +1116,8 @@ What to expect, because it is not all free:
   and `tests/shapes/test_stored.py` each build of a located model that skips its location. A
   project updated from 0.113.0 does not have `app/locations.py`: an update writes it, with the
   example's `TASKS`, unless the project declined the example. Then copy it from the template and
-  declare your own tables in place of `TASKS`. `shapes.json` is now keyed by location, so `make openapi` rewrites it whole,
-  and the first commit after the update compares with nothing.
+  declare your own tables in place of `TASKS`. `shapes.json` is now keyed by location, so
+  `make openapi` rewrites it whole, and the first commit after the update compares with nothing.
 
 - **From 0.115.0 an older build serves beside a newer entry that changes none of its tables.**
   `applied_once` records the tables each entry changes, and `check` refuses only a newer entry
@@ -1130,6 +1130,15 @@ What to expect, because it is not all free:
     any newer entry.
   - An entry that `app/store/changes.py` cannot read refuses every older build. Where your own
     code writes such an entry, give what it changes in `DECLARED_CHANGES` in `app/store/ddl.py`.
+
+- **From 0.115.1 the commit gate counts its memory through the machine's memory cgroup, where
+  one exists.** It records the anonymous memory that the cgroup gained while the gate ran: v2
+  `memory.stat` `anon`, else v1 `total_rss` or `rss`, else v1 `memory.usage_in_bytes`, which is
+  what a gVisor sandbox has. Without a cgroup, as on macOS, it sums the resident memory of the
+  gate's processes as before. The report names which it counted. Summed resident memory counts a
+  page once for each process that maps it, and a gVisor sandbox read 5963 MiB for a gate that
+  Docker reads at 4161. If you merged `devtools/gate.sh` by hand, take the template's
+  `report_the_memory`, which reads `gate-commit-peak.source` beside the peak.
 
 **If you deleted an entry from `ddl.py`, read this before updating.** Deleting one used to be
 silent. It is not any more: every database that applied that entry reports a key your build no
