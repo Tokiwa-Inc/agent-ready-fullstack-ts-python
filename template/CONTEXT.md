@@ -114,10 +114,15 @@ an old `index.html`. The tab reports it once as `BuildNotLoaded`, a client event
 `build`.
 _Avoid_: stale host, failed reload (the reload ran; the host answered with the old build).
 
+**Location**:
+A place where one build writes a value and another build reads it: a table, a JSON column, or a
+value outside the database. A `Location` in `app/locations.py` or `app/store/locations.py` names
+it, with the type written there and each model that reads it. `docs/adr/template/0035`.
+_Avoid_: column registry, subject, channel.
+
 **Shape**:
-The JSON Schema of a value that one build writes and another build reads: a model that
-`app.shapes.stored` reads from storage, or the kind and input of a job. A shape has a schema that
-the build reads and a schema that it writes. `shapes.json` holds them. `docs/adr/template/0035`.
+The JSON Schema of what a build writes at one location, and of each way it reads it. The inputs
+of the jobs have one too. `shapes.json` holds them. `docs/adr/template/0035`.
 _Avoid_: contract (the contract is `openapi.json`), schema (the database schema is `ddl.py`).
 
 **Serving commit**:
@@ -132,8 +137,8 @@ _Avoid_: incompatibility, breaking change, gap.
 
 **Read only**:
 A value that this build reads from storage and does not write: a value that `ReadOnly` names, a
-failure with `read_only`, or a kind of job with `read_only`. Anywhere but a read through
-`stored`, a read-only value is refused.
+failure with `read_only`, or a kind of job with `read_only`. Anywhere but a read of a
+`Location`, a read-only value is refused.
 _Avoid_: deprecated, reserved, pending.
 
 **Read first, write later**:

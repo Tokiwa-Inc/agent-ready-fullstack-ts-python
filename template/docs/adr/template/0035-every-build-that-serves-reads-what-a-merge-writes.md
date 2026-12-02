@@ -29,12 +29,23 @@ written by the same release, and no release reads it first.
 
 ## Decision
 
-- **A shape is the JSON Schema of a value that one build writes and another build reads.** Each
-  name that `app.shapes.stored` reads in `app/` has one: a model, or any type that a
-  `TypeAdapter` takes, such as `list[Model]` or an annotated union, and the jobs have one: each kind, and
-  the type of its input. `devtools/shapes.py export` writes them to `shapes.json`, which
-  `make openapi` regenerates and `make openapi-check` diffs. A shape has a reader schema, the
-  model's validation schema, and a writer schema, its serialization schema.
+- **A location is a place where one build writes a value and another build reads it.** A
+  `Location` in `app/shapes.py` names it: a table, whose rows a model reads column by column; a
+  JSON column, as `table.column`; or a value outside the database, by a name with a colon. It
+  names the type that this build writes there, and with `read_as` each other model that reads
+  part of it, as a `SELECT` of some columns does. `app/store/locations.py` declares the
+  template's locations, and `app/locations.py` the project's. A location that neither declares
+  reads nothing, and a read as a model that its location does not declare raises.
+- **A shape is the JSON Schema of what is written at a location, and of each way it is read.**
+  `devtools/shapes.py export` writes one for each location, and one for the inputs of the jobs,
+  to `shapes.json`, which `make openapi` regenerates and `make openapi-check` diffs. The writer
+  schema is what the writer's type validates, less each read-only value, not the database: a
+  `CHECK` constraint is never the source of a shape. A stored value reads back through the same
+  type, and a custom serializer can hide that type in its serialization schema. Each reader schema is a validation schema. A table
+  reads a column that it does not name, because a `SELECT` never sees it, so a table's readers
+  are open at the row. Each is judged on every column that the writer of either build names, so
+  a column that one build stops writing is judged, and a column of a joined table is not. A
+  reader that reads no column of the writer, or two readers with one name, fail the export.
 - **`make shapes-check` refuses an unreadable value before the merge.** It compares `shapes.json`
   with the copy at each serving commit, in both directions: the serving build reads what this
   tree writes, and this tree reads what the serving build wrote. `unreadable_values` in
@@ -51,23 +62,22 @@ written by the same release, and no release reads it first.
   out, so the release that reads it first passes the check. A later release removes the marker
   and writes the value, once every serving commit reads it.
 - **A read-only value is refused everywhere but a read from storage.** Its validator refuses it
-  unless the validation context is `FROM_STORAGE`, which only `stored` sets. So a request body,
+  unless the validation context is `FROM_STORAGE`, which only `Location.read` and
+  `Location.read_json` set. So a request body,
   an ask for a job, and code refuse it, whichever way it arrives. Raising a read-only failure
   raises `RaisedReadOnly`, and asking for a read-only kind raises `AskedReadOnly`.
   `tests/failures/test_failing.py` refuses a read-only failure that `app/` names.
-- **A read from storage can open a closed model.** `stored(shape, value, extra="ignore")`, and
-  `stored_json` the same way, read a field that a model with `extra="forbid"` does not name: a
-  field that a newer build added. A request still refuses it. The export reads the literal `extra`
-  at the call site, and the reader schema of that shape then refuses no unknown property. One name
-  has one reading: two calls that read one name with two `extra` fail the export. A call counts
-  as a read when its name binds `stored` or `stored_json` of `app.shapes`, so a project's own
-  function named `stored` is not one.
-- **A module that reads stored values builds each model through `stored`.**
-  `tests/shapes/test_stored.py` refuses a model class, `model_validate`, `model_construct`,
-  `model_copy` or `TypeAdapter` in a module that makes a call that `tests/shapes/reads.py`
-  names. The template names `fetch`, `fetchrow`, `fetchval` and `fetch_page`, and a project adds
-  its own. So the build reads its own stored values, read-only values and all, and each shape
-  that it reads from storage is in `shapes.json`.
+- **A read from storage can open a closed model.** `Location(..., extra="ignore")` reads a field
+  that a model with `extra="forbid"` does not name: a field that a newer build added. A request
+  still refuses it, and the reader schema of that location refuses no unknown property.
+- **Every place that one build writes and another reads is named.**
+  `tests/integration/test_locations.py` reads the catalog of a migrated database, and refuses a
+  table or a JSON column that is not a location, not a column that a table's writer names, and
+  not in a `READ_INTO_NO_MODEL`. It sees a column that a later migration adds.
+- **A location is the one door.** `tests/shapes/test_stored.py` refuses, in a module that makes a
+  call that `tests/shapes/reads.py` names, a model that a location reads built by its class, and
+  any model built by `model_validate`, `model_construct`, `model_copy` or `TypeAdapter`. The template names
+  `fetch`, `fetchrow`, `fetchval` and `fetch_page`, and a project adds its own.
 - **A job validates its input twice.** `Handler(input, run)` in `app/store/jobs.py` validates an
   ask outside storage, and stores the input as its type dumps it. A worker validates the stored
   input with `FROM_STORAGE`, and `run` gets it as `input`.
@@ -83,10 +93,14 @@ written by the same release, and no release reads it first.
 - **Run the previous build against new data after the merge only.** `upgrade-check.sh` does
   this, and stays as the last check. It finds an unreadable value after the merge, and only in
   the data that somebody chose.
+- **Find shapes from the calls that read.** A project that fetches rows in one module and builds
+  models in another reads most of its columns where no check of the calls looks. Measured on one
+  project, the calls covered 16 of its 51 JSON columns. The catalog lists every column, so the
+  location is the unit, as a subject is in Confluent's registry.
 - **Compare each commit with HEAD.** A pull request whose first commit reads a value and whose
   second writes it passes at each commit, and merges as one change that writes it.
 - **Refuse a read-only value at each input from outside.** A route, a tool or an agent input that
-  forgets the check writes the value, and nothing says so. A store read that forgets `stored`
+  forgets the check writes the value, and nothing says so. A store read that forgets its location
   refuses the value, and says so.
 - **Fail a test that writes a read-only value other than back to its row.** The serializer cannot
   see where a value came from, so this needs a flag on each value. It also fails only on the
@@ -113,16 +127,23 @@ written by the same release, and no release reads it first.
   `PATCH` sends only the fields that change.
 - `make shapes-check` does not compare responses. A tab of a build older than the one that reads
   a value first can still meet that value.
-- `stored` is a door. A module that reads rows can pass it a value that code made, and `stored`
-  then accepts a read-only value. Nothing tells a row from such a value.
+- A location is a door. A module that reads rows can pass it a value that code made, and the
+  read then accepts a read-only value. Nothing tells a row from such a value.
+- A model that no location reads, built by its class in a module that reads rows, is not
+  refused, and has no shape. A page built from rows that a location read is such a model.
 - Code that makes a read-only value is refused when it runs, not when it is checked. A path that
   no test runs is refused first in production. A static check for code was the alternative, and
   the refusal at every build covers each way a value arrives.
-- A stored JSON value that a module reads as a plain dict, and never builds into a model, has no
-  shape, and the check does not see it.
+- A JSON column that a module reads as a plain dict is still named, by the catalog test, but it
+  is read without its location only if code does so outside the modules that `reads.py` covers.
 - A model built from a row in a module that reads no rows, such as from `**row` passed in from
   another module, is not seen. An enum built from a string by its class, as `Kind(text)`, does
   not refuse a read-only value.
-- A model that `stored` reads under a new class name is a new shape. It is compared with nothing,
-  and so is a serving commit that has no `shapes.json`.
+- The writer schema holds each value that its type accepts, which can be more than it writes. A
+  field that gains a default looks like one that the writer may leave out, so the check reports
+  it, and a later release that writes it with every row passes.
+- A location under a new name is a new shape. It is compared with nothing, and so is a serving
+  commit that has no `shapes.json`, or one whose `shapes.json` names no locations.
+- A column that a table's model reads is judged only through that model. A column that a joined
+  table gives a model that reads part of a table is judged at its own location, or nowhere.
 - Every handler in `app/jobs.py` names the type of its input.

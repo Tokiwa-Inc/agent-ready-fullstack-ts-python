@@ -14,14 +14,13 @@ from collections.abc import Awaitable, Callable, Iterable
 from typing import Any
 from uuid import UUID, uuid4
 
-from app.identity.shared import Actor
 from app.models import JsonObject
-from app.shapes import stored
 from app.store.jobs import LEASES, Asked, Claim, LeaseLost, Leases, encoded
+from app.store.locations import JOBS
 from app.store.pg import (
     ConnectionLost,
     PostgresDatabase,
-    actor_from,
+    actor_of,
     failed_on_a_connection,
     wakes,
 )
@@ -102,16 +101,7 @@ class JobClaims:
         """What the tenant of `claim` asked: the job's input, and the actor that asked."""
         async with self.database.scoped(claim.tenant_id) as conn:
             row = await conn.fetchrow(_ASKED, UUID(claim.id))
-        acted_for = actor_from(
-            row["on_behalf_of_issuer"], row["on_behalf_of_subject"], row["on_behalf_of_name"]
-        )
-        actor = {
-            "issuer": row["actor_issuer"],
-            "subject": row["actor_subject"],
-            "name": row["actor_name"],
-            "on_behalf_of": acted_for,
-        }
-        return Asked(input=json.loads(row["input"]), actor=stored(Actor, actor))
+        return JOBS.read({"input": json.loads(row["input"]), "actor": actor_of(row)}, as_=Asked)
 
     async def done(self, claim: Claim, outcome: JsonObject) -> None:
         """End the job of `claim` with `outcome`."""

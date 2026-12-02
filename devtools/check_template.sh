@@ -1893,7 +1893,7 @@ git add -u
 if make shapes-check >"$WORK/step.log" 2>&1; then
     fail "make shapes-check passed a job state that the committed build cannot read. A check that never fires passes forever."
 fi
-grep -q "Job/properties/state: the serving build refuses it" "$WORK/step.log" || { cat "$WORK/step.log" >&2; fail "make shapes-check failed without naming Job/properties/state"; }
+grep -q "jobs/properties/state: the serving build refuses it as Job" "$WORK/step.log" || { cat "$WORK/step.log" >&2; fail "make shapes-check failed without naming jobs/properties/state"; }
 python3 - <<'PY'
 from pathlib import Path
 jobs = Path("backend/app/models/jobs.py")

@@ -29,7 +29,7 @@ Cause = Annotated[
     ReadOnly(*sorted(read_only_causes())),
 ]
 """A cause that `app/failing.py` or `app/failures.py` declares. Any other name fails validation,
-and so does a `read_only` cause outside `app.shapes.stored`."""
+and so does a `read_only` cause outside a read of a `Location`."""
 
 
 Said = Annotated[str, WithJsonSchema({"type": "string", "enum": sorted(set(SAID.values()))})]

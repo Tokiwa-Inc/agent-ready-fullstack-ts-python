@@ -1106,6 +1106,19 @@ What to expect, because it is not all free:
   function of yours named `stored` is no longer taken for a read: only a name bound to
   `app.shapes.stored` or `app.shapes.stored_json` is. Run `make openapi` after the update.
 
+- **From 0.114.0 a `Location` names each place one build writes and another reads.**
+  `app.shapes.stored` and `stored_json` are gone. `app/locations.py` is yours: declare there a
+  `Location` for each table that a model reads, each JSON column, and each value outside the
+  database that a build reads, with the type written there and, in `read_as`, each other model
+  that reads part of it. Read through it: `TASKS.read(row)`, `BLUEPRINT.read_json(text)`,
+  `TASKS.read(row, as_=ListedTask)`. Name each table or JSON column that no build reads into a
+  model in `READ_INTO_NO_MODEL`. `tests/integration/test_locations.py` names each one you missed,
+  and `tests/shapes/test_stored.py` each build of a located model that skips its location. A
+  project updated from 0.113.0 does not have `app/locations.py`: an update writes it, with the
+  example's `TASKS`, unless the project declined the example. Then copy it from the template and
+  declare your own tables in place of `TASKS`. `shapes.json` is now keyed by location, so `make openapi` rewrites it whole,
+  and the first commit after the update compares with nothing.
+
 **If you deleted an entry from `ddl.py`, read this before updating.** Deleting one used to be
 silent. It is not any more: every database that applied that entry reports a key your build no
 longer carries, so `check` refuses to serve it and `make schema` refuses to forget it. Both name

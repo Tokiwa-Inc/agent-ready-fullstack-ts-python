@@ -50,7 +50,7 @@ from uuid import UUID, uuid4
 
 from app import log
 from app.audit_events import AuditEventPage, RecordedAuditEvent, RequestEvent, current_actor
-from app.identity.shared import Actor
+from app.locations import TASKS
 from app.models import (
     CreateTaskBody,
     Job,
@@ -59,7 +59,6 @@ from app.models import (
     TaskPage,
     UpdateTaskBody,
 )
-from app.shapes import stored
 from app.store import (
     AuditEvents,
     Connections,
@@ -83,9 +82,10 @@ from app.store.jobs import (
     fence,
     handler_of,
     refuse_another_input,
-    stored_failure,
+    stored_cause,
 )
 from app.store.loads import Loader, loader_of
+from app.store.locations import AUDIT_EVENTS, JOBS
 from app.store.migrate import check, schema_version
 from app.store.paging import fetch_page
 from app.store.timeouts import TIMEOUTS, Timeouts, milliseconds
@@ -203,33 +203,30 @@ def _ended(conn: Any) -> bool:
 
 
 def _task(row: Any) -> Task:
-    return stored(Task, {"id": str(row["id"]), "title": row["title"], "done": row["done"]})
+    return TASKS.read({"id": str(row["id"]), "title": row["title"], "done": row["done"]})
 
 
-def actor_from(issuer: str | None, subject: str | None, name: str | None) -> Actor | None:
-    """The actor the three columns name, `None` when all three are null. Raises
-    `pydantic.ValidationError` when only some are."""
-    if issuer is None and subject is None and name is None:
-        return None
-    return stored(Actor, {"issuer": issuer, "subject": subject, "name": name})
-
-
-def _recorded(row: Any) -> RecordedAuditEvent:
-    acted_for = actor_from(
-        row["on_behalf_of_issuer"], row["on_behalf_of_subject"], row["on_behalf_of_name"]
-    )
-    actor = {
+def actor_of(row: Any) -> dict[str, object]:
+    """The fields of the actor that the `actor_*` and `on_behalf_of_*` columns of `row` name, for
+    a read of the row to build. The actor it acted for is `None` when all three of its columns are
+    null."""
+    acted_for = (row["on_behalf_of_issuer"], row["on_behalf_of_subject"], row["on_behalf_of_name"])
+    return {
         "issuer": row["actor_issuer"],
         "subject": row["actor_subject"],
         "name": row["actor_name"],
-        "on_behalf_of": acted_for,
+        "on_behalf_of": None
+        if acted_for == (None, None, None)
+        else dict(zip(("issuer", "subject", "name"), acted_for, strict=True)),
     }
-    return stored(
-        RecordedAuditEvent,
+
+
+def _recorded(row: Any) -> RecordedAuditEvent:
+    return AUDIT_EVENTS.read(
         {
             "tenant_id": row["tenant_id"],
             "recorded_at": row["recorded_at"],
-            "actor": stored(Actor, actor),
+            "actor": actor_of(row),
             "action": row["action"],
             "outcome": row["outcome"],
             "resource_type": row["resource_type"],
@@ -284,7 +281,7 @@ class PostgresTaskStore:
                     return None
                 page = await fetch_page(conn, _TASKS_BEFORE, "seq DESC", seq)
         tasks = [_task(row) for row in page.rows]
-        return stored(TaskPage, {"tasks": tasks, "next": tasks[-1].id if page.more else None})
+        return TaskPage(tasks=tasks, next=tasks[-1].id if page.more else None)
 
     async def create(self, body: CreateTaskBody) -> Task:
         async with self._database.scoped(self._tenant_id) as conn:
@@ -341,27 +338,24 @@ class PostgresAuditEvents:
             if after is not None and not await conn.fetchval(_AN_AUDIT_EVENT, seq):
                 raise _no_such_event(after)
             page = await fetch_page(conn, _AUDIT_EVENTS, "seq", seq)
-        return stored(
-            AuditEventPage,
-            {
-                "events": tuple(_recorded(row) for row in page.rows),
-                "next": str(page.rows[-1]["seq"]) if page.more else None,
-            },
+        return AuditEventPage(
+            events=tuple(_recorded(row) for row in page.rows),
+            next=str(page.rows[-1]["seq"]) if page.more else None,
         )
 
 
 def _job(row: Any) -> Job:
     outcome = row["outcome"]
     failure = row["failure"]
-    return stored(
-        Job,
+    return JOBS.read(
         {
             "id": str(row["id"]),
             "kind": row["kind"],
             "state": row["state"],
             "outcome": None if outcome is None else json.loads(outcome),
-            "failure": None if failure is None else stored_failure(failure),
+            "failure": None if failure is None else {"cause": stored_cause(failure)},
         },
+        as_=Job,
     )
 
 

@@ -16,17 +16,17 @@ from collections.abc import Awaitable, Callable, Generator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Final, final
+from typing import ClassVar, Final, final
 from uuid import UUID
 
-from pydantic import JsonValue, TypeAdapter
+from pydantic import BaseModel, ConfigDict, JsonValue, TypeAdapter
 
 from app import log
 from app.audit_events import current_actor
 from app.failing import AttemptsSpent, Internal, cause_of
 from app.identity.shared import Actor
-from app.models import Failure, JsonObject
-from app.shapes import FROM_STORAGE, stored
+from app.models import Failure, Id, JobState, JsonObject, Name
+from app.shapes import FROM_STORAGE
 from app.store import DatabaseUnavailable
 
 MAX_ATTEMPTS: Final = 5
@@ -189,12 +189,25 @@ class Claim:
     """A time on this process's `time.monotonic` clock at or before the end of the lease."""
 
 
-@dataclass(frozen=True)
-class Asked:
+class Asked(BaseModel):
     """What the job's tenant asked: the input, and the actor that asked."""
+
+    model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True)
 
     input: JsonObject
     actor: Actor
+
+
+class JobRow(BaseModel):
+    """A row of `jobs`, as this build writes it: what `Job` and `Asked` each read part of."""
+
+    id: Id
+    kind: Name
+    state: JobState
+    input: JsonObject
+    actor: Actor
+    outcome: JsonObject | None
+    failure: Failure | None
 
 
 @dataclass(frozen=True)
@@ -318,13 +331,11 @@ async def attempted(
     return outcome
 
 
-def stored_failure(failure: str) -> Failure:
-    """The failure that `jobs.failure` holds. A class name that a release before 0.76.0 stored reads
-    as `attempts_spent` for `AttemptsSpent`, and as `internal` for any other. Any other name that no
-    class declares raises `ValidationError`. `docs/adr/template/0031`."""
+def stored_cause(failure: str) -> str:
+    """The cause of the failure that `jobs.failure` holds. A class name that a release before
+    0.76.0 stored reads as `attempts_spent` for `AttemptsSpent`, and as `internal` for any other.
+    Any other text is the cause as it is, and a read of it as a `Failure` refuses a cause that no
+    class declares. `docs/adr/template/0031`."""
     if ERROR_CLASS.fullmatch(failure) is None:
-        return stored(Failure, {"cause": failure})
-    return stored(
-        Failure,
-        {"cause": AttemptsSpent.cause if failure == AttemptsSpent.__name__ else Internal.cause},
-    )
+        return failure
+    return AttemptsSpent.cause if failure == AttemptsSpent.__name__ else Internal.cause

@@ -8,7 +8,7 @@ from pydantic import ValidationError
 
 from app.failing import AttemptsSpent
 from app.identity.shared import Actor
-from app.models import Failure, JsonObject
+from app.models import Job, JsonObject
 from app.store import DatabaseUnavailable
 from app.store.jobs import (
     Asked,
@@ -19,8 +19,9 @@ from app.store.jobs import (
     UnstorableJson,
     attempted,
     encoded,
-    stored_failure,
+    stored_cause,
 )
+from app.store.locations import JOBS
 
 ASKED = Asked(input={}, actor=Actor(issuer="a-test", subject="the-asker", name="The asker"))
 
@@ -103,10 +104,12 @@ async def test_an_attempt_that_raises_a_declared_failure_fails_with_its_cause() 
     ],
 )
 def test_a_stored_failure_reads_as_its_cause(stored: str, cause: str) -> None:
-    assert stored_failure(stored) == Failure(cause=cause)
+    assert stored_cause(stored) == cause
 
 
 @pytest.mark.parametrize("stored", ["a_retired_cause", "ChildFailed: node 'review' failed", ""])
 def test_a_stored_failure_that_is_no_cause_and_no_class_name_raises(stored: str) -> None:
+    row = {"id": "1", "kind": "a kind", "state": "dead", "outcome": None}
+
     with pytest.raises(ValidationError, match="is not a declared cause"):
-        _ = stored_failure(stored)
+        _ = JOBS.read({**row, "failure": {"cause": stored_cause(stored)}}, as_=Job)
