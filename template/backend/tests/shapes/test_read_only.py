@@ -3,21 +3,28 @@ that a model publishes leaves it out. `docs/adr/template/0035`."""
 
 import json
 from enum import Enum
-from typing import Annotated, ClassVar, Literal
+from typing import Annotated, Any, ClassVar, Literal
 
 import pytest
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 from pydantic.json_schema import JsonSchemaMode
 
+from app import shapes
 from app.shapes import (
     READ_ONLY,
+    Location,
     ReadOnly,
+    UndeclaredLocation,
+    UndeclaredReader,
     UnheldValue,
     read_first,
-    stored,
-    stored_json,
     written,
 )
+
+
+def placed(monkeypatch: pytest.MonkeyPatch, *locations: Location[Any]) -> None:
+    """Declare `locations`, for this test only, as `app/locations.py` would."""
+    monkeypatch.setattr(shapes, "located", lambda: {held.name: held for held in locations})
 
 
 class Shade(Enum):
@@ -46,8 +53,11 @@ def test_a_value_that_read_only_names_is_refused_outside_storage(value: dict[str
         _ = Painted.model_validate(value)
 
 
-def test_storage_reads_each_value_that_read_only_names() -> None:
-    read = stored(Framed, {"painted": {"state": "paused", "shade": "dark"}})
+def test_storage_reads_each_value_that_read_only_names(monkeypatch: pytest.MonkeyPatch) -> None:
+    framed = Location("framed", Framed)
+    placed(monkeypatch, framed)
+
+    read = framed.read({"painted": {"state": "paused", "shade": "dark"}})
 
     assert (read.painted.state, read.painted.shade) == ("paused", Shade.DARK)
 
@@ -121,9 +131,12 @@ class Roller(BaseModel):
 Tool = Annotated[Brush | Roller, Field(discriminator="kind")]
 
 
-def test_storage_reads_a_shape_that_is_not_a_model() -> None:
-    assert stored(Paints, ["red", "violet"]) == ["red", "violet"]
-    tool = stored(Tool, {"kind": "brush", "paint": "violet"})
+def test_storage_reads_a_shape_that_is_not_a_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    paints, tools = Location("paints.held", Paints), Location("tools.held", Tool)
+    placed(monkeypatch, paints, tools)
+
+    assert paints.read(["red", "violet"]) == ["red", "violet"]
+    tool = tools.read({"kind": "brush", "paint": "violet"})
 
     assert isinstance(tool, Brush)
     assert tool.paint == "violet"
@@ -140,10 +153,37 @@ class Sealed(BaseModel):
     paint: str
 
 
-def test_storage_read_with_extra_reads_a_field_that_a_closed_model_does_not_name() -> None:
+def test_a_location_read_with_extra_reads_a_field_that_a_closed_model_does_not_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    opened, closed = (
+        Location("sealed.opened", Sealed, extra="ignore"),
+        Location("sealed.closed", Sealed),
+    )
+    placed(monkeypatch, opened, closed)
     row = {"paint": "red", "added_later": 1}
 
-    assert stored(Sealed, row, extra="ignore") == Sealed(paint="red")
-    assert stored_json(Sealed, json.dumps(row), extra="ignore") == Sealed(paint="red")
+    assert opened.read(row) == Sealed(paint="red")
+    assert opened.read_json(json.dumps(row)) == Sealed(paint="red")
     with pytest.raises(ValidationError, match="added_later"):
-        _ = stored(Sealed, row)
+        _ = closed.read(row)
+
+
+class Swatch(BaseModel):
+    paint: str
+
+
+def test_a_location_reads_as_a_model_it_declares_and_refuses_another(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sealed = Location("sealed", Sealed, read_as=(Swatch,))
+    placed(monkeypatch, sealed)
+
+    assert sealed.read({"paint": "red"}, as_=Swatch) == Swatch(paint="red")
+    with pytest.raises(UndeclaredReader, match="Painted"):
+        _ = sealed.read({"state": "open"}, as_=Painted)
+
+
+def test_a_location_that_no_module_declares_reads_nothing() -> None:
+    with pytest.raises(UndeclaredLocation, match="app/locations.py"):
+        _ = Location("nowhere", Sealed).read({"paint": "red"})

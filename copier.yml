@@ -96,6 +96,7 @@ _exclude:
   - "{% if not example_resource and _copier_operation == 'update' %}backend/app/routes/tenant/tasks.py{% endif %}"
   - "{% if not example_resource and _copier_operation == 'update' %}backend/app/task_jobs.py{% endif %}"
   - "{% if not example_resource and _copier_operation == 'update' %}backend/app/jobs.py{% endif %}"
+  - "{% if not example_resource and _copier_operation == 'update' %}backend/app/locations.py{% endif %}"
   - "{% if not example_resource and _copier_operation == 'update' %}backend/tests/routes/test_tasks.py{% endif %}"
   - "{% if not example_resource and _copier_operation == 'update' %}backend/tests/started/test_tasks.py{% endif %}"
   - "{% if not example_resource and _copier_operation == 'update' %}frontend/src/components/task-list.tsx{% endif %}"
@@ -167,6 +168,7 @@ _skip_if_exists:
   - backend/app/admission_limits.py
   - backend/app/read_limits.py
   - backend/app/jobs.py
+  - backend/app/locations.py
   - devtools/contract-test.env
   - frontend/src/app-providers.tsx
   - frontend/devtools/conformance.rules.mjs

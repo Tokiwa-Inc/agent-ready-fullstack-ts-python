@@ -8,7 +8,7 @@ from pydantic import BaseModel, ValidationError, model_serializer
 
 from app.failing import Internal
 from app.models import Failure, JsonObject
-from app.shapes import ReadOnly, stored
+from app.shapes import FROM_STORAGE, ReadOnly
 from app.store.jobs import AskedReadOnly, DeathRolledBack, Handler
 
 
@@ -77,7 +77,9 @@ async def test_a_dead_job_reaches_the_work_with_its_stored_input_and_failure() -
     internal = Failure(cause=Internal.cause)
     await Handler(Mixing, mixed, failed=failed).dead("a-tenant", {"paint": "violet"}, internal)
 
-    assert heard == [("a-tenant", stored(Mixing, {"paint": "violet"}), internal)]
+    assert heard == [
+        ("a-tenant", Mixing.model_validate({"paint": "violet"}, context=FROM_STORAGE), internal)
+    ]
 
 
 async def test_work_that_raises_on_a_dead_job_rolls_the_death_back() -> None:

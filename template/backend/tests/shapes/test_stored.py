@@ -1,14 +1,14 @@
 """A module that reads stored values, through a call that `tests/shapes/reads.py` names, builds
-each model through `app.shapes.stored`. So this build reads from storage each value that
-`ReadOnly` names. `docs/adr/template/0035`."""
+each model that a `Location` reads only through that location. So this build reads from storage
+each value that `ReadOnly` names, and each read has a shape. `docs/adr/template/0035`."""
 
 import ast
 from importlib import import_module
 from typing import Final
 
-from pydantic import BaseModel
-
+from app import models
 from app.models import Task
+from app.shapes import located
 from tests.shapes.reads import READS
 from tests.source import APP, Module, modules
 
@@ -22,7 +22,7 @@ BUILDERS: Final = frozenset(
         "model_copy",
     }
 )
-"""The calls, other than a model's class, that build a model."""
+"""The calls that build a model from raw values, or skip its validation, whatever the model."""
 
 
 def _called(call: ast.Call) -> str | None:
@@ -41,11 +41,26 @@ def _reads_rows(module: Module) -> bool:
     return any(_called(call) in READS for call in _calls(module.tree))
 
 
-def _built_outside_stored(tree: ast.AST, namespace: dict[str, object]) -> list[int]:
+def _located_models() -> list[object]:
+    return [model for held in located().values() for model in (held.writer, *held.read_as)]
+
+
+def _built_outside_a_location(
+    tree: ast.AST, namespace: dict[str, object], read: list[object]
+) -> list[int]:
+    def named(node: ast.expr) -> object:
+        if isinstance(node, ast.Name):
+            return namespace.get(node.id)
+        if isinstance(node, ast.Attribute):
+            held = named(node.value)
+            return None if held is None else getattr(held, node.attr, None)
+        return None
+
     def builds(call: ast.Call) -> bool:
-        named = namespace.get(call.func.id) if isinstance(call.func, ast.Name) else None
-        is_model = isinstance(named, type) and issubclass(named, BaseModel)
-        return is_model or _called(call) in BUILDERS
+        if _called(call) in BUILDERS:
+            return True
+        target = named(call.func)
+        return any(target is model for model in read)
 
     return [call.lineno for call in _calls(tree) if builds(call)]
 
@@ -55,17 +70,19 @@ def _namespace(module: Module) -> dict[str, object]:
     return vars(import_module(dotted))
 
 
-def test_a_module_that_reads_rows_builds_each_model_through_stored() -> None:
+def test_a_module_that_reads_rows_builds_a_located_model_only_through_its_location() -> None:
+    read = _located_models()
     built = [
         f"{module.path.relative_to(APP.parent)}:{line}"
         for module in modules()
         if _reads_rows(module)
-        for line in _built_outside_stored(module.tree, _namespace(module))
+        for line in _built_outside_a_location(module.tree, _namespace(module), read)
     ]
 
     assert built == [], (
-        f"{built} build a model in a module that reads rows. Build it with "
-        f"app.shapes.stored(Model, value), so this build reads each value that ReadOnly names."
+        f"{built} build a model that a Location reads, or build any model from raw values, in a "
+        f"module that reads rows. Read it through its location, as LOCATION.read(value), so this "
+        f"build reads each value that ReadOnly names."
     )
 
 
@@ -75,14 +92,17 @@ def test_the_modules_that_read_rows_include_the_postgres_substrate() -> None:
     assert {"pg.py", "pg_jobs.py"} <= reading
 
 
-def test_each_way_to_build_a_model_is_found() -> None:
+def test_each_way_to_build_a_located_model_is_found() -> None:
     source = (
         "Task(id='1', title='a', done=False)\n"
-        "Task.model_validate(row)\n"
+        "Summary.model_validate(row)\n"
         "Task.model_construct()\n"
+        "TypeAdapter(list[Task])\n"
         "task.model_copy(update=row)\n"
-        "TypeAdapter(Task)\n"
-        "stored(Task, row)\n"
+        "models.Task(**row)\n"
+        "TASKS.read(row)\n"
+        "Page(tasks=[])\n"
     )
+    namespace: dict[str, object] = {"Task": Task, "models": models}
 
-    assert _built_outside_stored(ast.parse(source), {"Task": Task}) == [1, 2, 3, 4, 5]
+    assert _built_outside_a_location(ast.parse(source), namespace, [Task]) == [1, 2, 3, 4, 5, 6]

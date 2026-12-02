@@ -1,22 +1,22 @@
 """Writes `shapes.json`, and compares it with the `shapes.json` of each commit that a build serves.
 
-`export <path>` writes one shape for each name that `app.shapes.stored` reads in `app/`, and one
-for the jobs that `app/jobs.py` runs: the schema that this build reads, and the schema that it
-writes.
+`export <path>` writes one shape for each `Location` that `app.shapes.located` finds, and one
+for the inputs of the jobs that `app/jobs.py` runs: the schema that this build writes there, and
+the schema that each model that reads it reads.
 
 `check [<commit> ...]` compares `shapes.json` in the working tree with the copy at each commit,
 both ways: the build of the commit reads what this tree writes, and this tree reads what the
 build of the commit wrote. With no commit named, it compares with each ref under `refs/serving/`
 and with the merge base of HEAD and the main branch of `origin`: the branch that
 `origin/HEAD` names, or else `origin/main` or `origin/master`. While `origin` has no branch, or
-there is no `origin`, the merge base is HEAD. A commit with no `shapes.json` predates the shapes, and is compared with
-nothing. It exits 1 and names each unreadable value. `docs/adr/template/0035`.
+there is no `origin`, the merge base is HEAD. A commit with no `shapes.json` predates the shapes,
+and is compared with nothing. It exits 1 and names each unreadable value. `docs/adr/template/0035`.
 """
 
-import ast
 import json
 import subprocess
 import sys
+from collections.abc import Callable
 from importlib import import_module
 from pathlib import Path
 from typing import Any, Final
@@ -24,12 +24,11 @@ from typing import Any, Final
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from pydantic import TypeAdapter
-from pydantic.json_schema import JsonSchemaMode
 
 from app.identity.shared import SENTINEL_TENANT
-from app.jobs import kinds
-from app.shapes import read_first, stored, stored_json, written
-from app.store.jobs import Handler
+from app.shapes import Location, located, read_first, written
+from app.store.jobs import Handler, Kinds
+from app.store.locations import JOB_INPUTS
 from app.store.memory import MemoryDatabase
 from devtools.unreadable import unreadable_values
 
@@ -38,17 +37,6 @@ APP: Final = BACKEND / "app"
 SHAPES: Final = "shapes.json"
 SERVING: Final = "refs/serving/"
 MAINS: Final = ("origin/main", "origin/master")
-JOBS: Final = "jobs"
-READERS: Final = (stored, stored_json)
-
-
-class UnnamedShape(TypeError):
-    """A call to `stored` or `stored_json` names its shape, or gives its `extra`, by something other
-    than a plain name or a literal."""
-
-
-class TwoShapesOneName(TypeError):
-    """Two modules name two different shapes by one name, so one shape would hide the other."""
 
 
 class NoMainBranch(RuntimeError):
@@ -57,52 +45,6 @@ class NoMainBranch(RuntimeError):
 
 class NoMergeBase(RuntimeError):
     """The `origin` remote exists and HEAD shares no commit with its main branch here."""
-
-
-def _dotted(path: Path) -> str:
-    return path.relative_to(BACKEND).with_suffix("").as_posix().replace("/", ".")
-
-
-def readings(tree: ast.AST, namespace: dict[str, object]) -> list[tuple[str, int, str | None]]:
-    """Each call in `tree` to `stored` or `stored_json`, by whatever name `namespace` binds them:
-    the name of the shape it reads, its line, and its `extra`."""
-    found: list[tuple[str, int, str | None]] = []
-    for call in (node for node in ast.walk(tree) if isinstance(node, ast.Call)):
-        if not isinstance(call.func, ast.Name) or namespace.get(call.func.id) not in READERS:
-            continue
-        named = call.args[0]
-        if not isinstance(named, ast.Name):
-            raise UnnamedShape(f"line {call.lineno} names its shape by an expression")
-        extra = next((given.value for given in call.keywords if given.arg == "extra"), None)
-        if extra is not None and not (
-            isinstance(extra, ast.Constant) and extra.value in ("ignore", "allow")
-        ):
-            raise UnnamedShape(f"line {call.lineno} gives extra by an expression")
-        found.append((named.id, call.lineno, None if extra is None else str(extra.value)))
-    return found
-
-
-def _imports_the_readers(tree: ast.AST) -> bool:
-    return any(
-        isinstance(node, ast.ImportFrom) and node.module == "app.shapes" for node in ast.walk(tree)
-    )
-
-
-def _read_shapes() -> dict[str, tuple[object, str | None]]:
-    found: dict[str, tuple[object, str | None]] = {}
-    for path in sorted(APP.rglob("*.py")):
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        if not _imports_the_readers(tree):
-            continue
-        namespace = vars(import_module(_dotted(path)))
-        for name, line, extra in readings(tree, namespace):
-            reading = (namespace[name], extra)
-            if found.setdefault(name, reading) != reading:
-                raise TwoShapesOneName(
-                    f"{path}:{line} reads {name}, which names another shape, or is read with "
-                    f"another extra, elsewhere"
-                )
-    return found
 
 
 def opened(schema: Any) -> Any:
@@ -118,13 +60,41 @@ def opened(schema: Any) -> Any:
     }
 
 
-def _shape(shape: object, extra: str | None) -> dict[str, Any]:
-    adapter = TypeAdapter(shape)
-    reader = read_first(adapter.json_schema(mode="validation"))
-    return {
-        "reader": reader if extra is None else opened(reader),
-        "writer": written(adapter.json_schema(mode="serialization")),
-    }
+def _reader(location: Location[Any], model: object) -> dict[str, Any]:
+    reader = read_first(TypeAdapter(model).json_schema(mode="validation"))
+    if location.extra is not None:
+        return opened(reader)
+    if location.is_a_table:
+        return {key: value for key, value in reader.items() if key != "additionalProperties"}
+    return reader
+
+
+class UnjudgedReader(TypeError):
+    """A model that reads a location shares its name with another reader of it, or reads no
+    property that the writer names, so nothing would judge it."""
+
+
+def _label(location: Location[Any], model: object) -> str:
+    return model.__name__ if isinstance(model, type) else location.name
+
+
+def location_shape(location: Location[Any]) -> dict[str, Any]:
+    """The shape of `location`: whether it is a table, what this build writes there, and what each
+    model that reads it reads. What it writes is what the writer's type validates, less each
+    value that `ReadOnly` names: a stored value reads back through the same type, and a custom
+    serializer can hide that type's schema. Raises `UnjudgedReader` on a reader that nothing would
+    judge."""
+    writer = written(TypeAdapter(location.writer).json_schema(mode="validation"))
+    readers: dict[str, dict[str, Any]] = {}
+    for model in (location.writer, *location.read_as):
+        label, reader = _label(location, model), _reader(location, model)
+        if readers.setdefault(label, reader) is not reader:
+            raise UnjudgedReader(f"{location.name!r} has two readers named {label}")
+        if location.is_a_table and not set(reader.get("properties", {})) & set(
+            writer.get("properties", {})
+        ):
+            raise UnjudgedReader(f"{label} reads no column of {location.name!r} that it writes")
+    return {"table": location.is_a_table, "writer": writer, "readers": readers}
 
 
 def _variant(kind: str, input: dict[str, Any], *, written: bool) -> dict[str, Any]:
@@ -138,33 +108,33 @@ def _variant(kind: str, input: dict[str, Any], *, written: bool) -> dict[str, An
 
 def jobs_shape(handlers: dict[str, Handler]) -> dict[str, Any]:
     """The shape of the jobs that `handlers` run: a kind and its input. A kind that is read only
-    is read, and not written."""
+    is read, and not written. The kinds are in order of name, whatever the order of `handlers`."""
     if not handlers:
-        return {"reader": {"enum": []}, "writer": {"not": {}}}
-    modes: tuple[JsonSchemaMode, ...] = ("validation", "serialization")
+        return {"table": False, "writer": {"not": {}}, "readers": {JOB_INPUTS: {"enum": []}}}
+    handlers = dict(sorted(handlers.items()))
     keyed, definitions = TypeAdapter.json_schemas(
-        [
-            (kind, mode, TypeAdapter(handler.input))
-            for kind, handler in handlers.items()
-            for mode in modes
-        ]
+        [(kind, "validation", TypeAdapter(handler.input)) for kind, handler in handlers.items()]
     )
     reader = [_variant(kind, keyed[kind, "validation"], written=True) for kind in handlers]
     writer = [
-        _variant(kind, keyed[kind, "serialization"], written=not handler.read_only)
+        _variant(kind, keyed[kind, "validation"], written=not handler.read_only)
         for kind, handler in handlers.items()
     ]
     return {
-        "reader": read_first({"anyOf": reader, **definitions}),
+        "table": False,
         "writer": written({"anyOf": writer, **definitions}),
+        "readers": {JOB_INPUTS: read_first({"anyOf": reader, **definitions})},
     }
 
 
 def shapes() -> dict[str, dict[str, Any]]:
-    """Each shape of this build, by name: the schema it reads and the schema it writes."""
+    """Each shape of this build, by name: the schema it reads and the schema it writes. It loads
+    `app.main` first, so the project's modules load in the order that the app loads them."""
+    _ = import_module("app.main")
+    kinds: Callable[[MemoryDatabase], Kinds] = import_module("app.jobs").kinds
     handlers = dict(kinds(MemoryDatabase(SENTINEL_TENANT, kinds=lambda _: {})))
-    found = {name: _shape(*reading) for name, reading in sorted(_read_shapes().items())}
-    return {**found, JOBS: jobs_shape(handlers)}
+    found = {name: location_shape(location) for name, location in sorted(located().items())}
+    return {**found, JOB_INPUTS: jobs_shape(handlers)}
 
 
 def _git(*args: str) -> subprocess.CompletedProcess[str]:
@@ -212,22 +182,39 @@ def _at(commit: str) -> dict[str, dict[str, Any]] | None:
     return json.loads(shown.stdout)
 
 
+def _within(reader: dict[str, Any], *writers: dict[str, Any]) -> dict[str, Any]:
+    named = {key for writer in writers for key in writer.get("properties", {})}
+    return {
+        **reader,
+        "properties": {
+            key: value for key, value in reader.get("properties", {}).items() if key in named
+        },
+        "required": [key for key in reader.get("required", []) if key in named],
+    }
+
+
 def unreadable(
     served: dict[str, dict[str, Any]], candidate: dict[str, dict[str, Any]]
 ) -> list[str]:
     """Each value that one of the two builds writes and the other refuses, as a line that names
-    the shape, the build that refuses it, and where."""
+    the location, the build and the model that refuses it, and where. A model that reads part of
+    a table is judged on each column that the writer of either build names, so a column that one
+    build stops writing is judged, and a column of a joined table is not."""
     found: list[str] = []
     for name in sorted(set(served) & set(candidate)):
         ways = {
-            "the serving build": (served[name]["reader"], candidate[name]["writer"]),
-            "this tree": (candidate[name]["reader"], served[name]["writer"]),
+            "the serving build": (served[name], candidate[name]),
+            "this tree": (candidate[name], served[name]),
         }
-        for refuses, (reader, writer) in ways.items():
-            found.extend(
-                f"{name}{value.path.removeprefix('#')}: {refuses} refuses it: {value.rule} {value.detail}"
-                for value in unreadable_values(reader, writer)
-            )
+        for refuses, (reading, writing) in ways.items():
+            writer = writing["writer"]
+            for model, reader in reading["readers"].items():
+                judged = _within(reader, writer, reading["writer"]) if reading["table"] else reader
+                found.extend(
+                    f"{name}{value.path.removeprefix('#')}: {refuses} refuses it as {model}: "
+                    f"{value.rule} {value.detail}"
+                    for value in unreadable_values(judged, writer)
+                )
     return found
 
 
@@ -239,6 +226,9 @@ def check(commits: list[str], tree: Path) -> int:
         if served is None:
             print(f"shapes: {commit} has no {SHAPES}, so no build of it reads a shape")
             continue
+        for name in sorted(set(served) ^ set(candidate)):
+            held = "only this tree" if name in candidate else f"only {commit[:12]}"
+            print(f"shapes: {name} is a location of {held}, so it is compared with nothing")
         found.extend(f"shapes: {commit[:12]}: {line}" for line in unreadable(served, candidate))
     for line in found:
         print(line, file=sys.stderr)

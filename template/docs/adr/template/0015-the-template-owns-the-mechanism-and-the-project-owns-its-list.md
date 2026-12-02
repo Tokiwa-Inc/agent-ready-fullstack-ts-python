@@ -35,6 +35,7 @@ and the bullet on `identity_stub` below says why.
 | `app/request_line.py`: its fields on `request completed`, beyond the tenant and the actor | `app/log.py`: `name_on_request_line`, `request_completed` |
 | `tests/tiers.py`: its tiers | `tests/tier.py`: what a tier is |
 | `tests/models/layers.py`: its model layering | `tests/models/test_layering.py` |
+| `app/locations.py`: each place it writes and reads a stored value, and each table it reads into no model | `app/shapes.py`: `Location`; `tests/integration/test_locations.py` |
 | `tests/shapes/reads.py`: the calls through which it reads a stored value | `tests/shapes/test_stored.py` |
 | `tests/integration/filled.py`: how it fills a tenant with a number of rows, the path of each GET route, who reads, each GET route that may read more than a page, whose reads may grow with its rows, or that may hold more than one connection at once, and each table and GET route that it does not fill or read yet | `tests/integration/test_routes_read_pages.py`, `tests/integration/test_routes_read_a_fixed_count.py`, `tests/test_list_debt.py` |
 | `app/log_lines.py`: its own log lines | `app/log.py`: the format, the request line, the template's lines |
