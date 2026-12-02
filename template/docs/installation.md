@@ -1090,6 +1090,15 @@ What to expect, because it is not all free:
   file. A project updated from 0.110.0 does not have it: copy it from the template before
   `make pre-commit`. After the update, run `make openapi` and commit `shapes.json`.
 
+- **From 0.112.0 a dead job can reach the work of its kind.** `Handler(input, run,
+  failed=...)` takes `failed(tenant_id, input, failure)`, which runs in the transaction that marks
+  the job dead. Use it where a job moves a record, so the record does not wait for ever after the
+  job dies. Write only through the store of the job's tenant, and keep it idempotent: when it
+  raises, the death rolls back, and the job dies again later with the cause `attempts_spent`.
+  `JobClaims.dead` takes the report to run as a third argument.
+  [adr/template/0027](adr/template/0027-work-that-outlives-its-request-is-a-job-that-a-worker-process-claims.md)
+  says how.
+
 **If you deleted an entry from `ddl.py`, read this before updating.** Deleting one used to be
 silent. It is not any more: every database that applied that entry reports a key your build no
 longer carries, so `check` refuses to serve it and `make schema` refuses to forget it. Both name

@@ -32,12 +32,14 @@ from app.environment import refuse_development_settings
 from app.failing import AttemptsSpent
 from app.loop_watch import LoopWatch
 from app.loops import DatabaseGone, rounds
+from app.models import Failure
 from app.pacing import backoff, every
 from app.store import DatabaseUnavailable, units
 from app.store.jobs import (
     MAX_ATTEMPTS,
     Asked,
     Claim,
+    DeathRolledBack,
     Deferred,
     Failed,
     LeaseLost,
@@ -142,15 +144,35 @@ async def _served[T](held: _Held, step: Callable[[], Awaitable[T]]) -> T:
             await backoff(unavailable.retry_after)
 
 
+async def _dead(
+    claims: JobClaims, claim: Claim, held: _Held, asked: Asked, *, cause: str, error: str
+) -> None:
+    handler = handler_of(claims.database.kinds, claim.kind)
+    failure = Failure(cause=cause)
+    try:
+        await _served(
+            held,
+            lambda: claims.dead(
+                claim, cause, lambda: handler.dead(claim.tenant_id, asked.input, failure)
+            ),
+        )
+    except DeathRolledBack as rolled_back:
+        log.job_failed(kind=claim.kind, job=claim.id, attempt=claim.attempts, error=rolled_back)
+        await _served(held, lambda: claims.again(claim))
+        return
+    log.job_dead(
+        kind=claim.kind,
+        job=claim.id,
+        attempts=min(claim.attempts, MAX_ATTEMPTS),
+        cause=cause,
+        error=error,
+    )
+
+
 async def _attempt(claims: JobClaims, claim: Claim, held: _Held, asked: Asked) -> None:
     if claim.attempts > MAX_ATTEMPTS:
-        await _served(held, lambda: claims.dead(claim, AttemptsSpent.cause))
-        log.job_dead(
-            kind=claim.kind,
-            job=claim.id,
-            attempts=MAX_ATTEMPTS,
-            cause=AttemptsSpent.cause,
-            error=AttemptsSpent.__name__,
+        await _dead(
+            claims, claim, held, asked, cause=AttemptsSpent.cause, error=AttemptsSpent.__name__
         )
         return
     attempt = attempted(
@@ -168,14 +190,7 @@ async def _attempt(claims: JobClaims, claim: Claim, held: _Held, asked: Asked) -
         await _served(held, lambda: claims.done(claim, result))
         log.job_done(kind=claim.kind, job=claim.id, attempt=claim.attempts)
     elif claim.attempts >= MAX_ATTEMPTS:
-        await _served(held, lambda: claims.dead(claim, result.cause))
-        log.job_dead(
-            kind=claim.kind,
-            job=claim.id,
-            attempts=claim.attempts,
-            cause=result.cause,
-            error=result.error,
-        )
+        await _dead(claims, claim, held, asked, cause=result.cause, error=result.error)
     else:
         await _served(held, lambda: claims.again(claim))
 

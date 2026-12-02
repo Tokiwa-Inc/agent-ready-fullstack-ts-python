@@ -87,6 +87,10 @@ A_KIND: Final = "a kind"
 BACKEND: Final = Path(__file__).resolve().parents[2]
 
 
+async def reported() -> None:
+    return None
+
+
 Run = Callable[[str, JsonObject], Awaitable[JsonObject]]
 """The work of a job of `A_KIND`, whose input is any JSON object."""
 
@@ -316,7 +320,7 @@ async def test_an_end_whose_lease_ended_writes_nothing_after_another_worker_clai
     assert await JobClaims(database, LONG).claim([A_KIND]) is not None
     ends: dict[str, Callable[[Claim], Awaitable[None]]] = {
         "done": lambda claim: claims.done(claim, {"ended": True}),
-        "dead": lambda claim: claims.dead(claim, "TooLate"),
+        "dead": lambda claim: claims.dead(claim, "TooLate", reported),
         "again": claims.again,
         "deferred": lambda claim: claims.deferred(claim, 0.01),
     }

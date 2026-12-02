@@ -77,6 +77,25 @@ async def fails_once(_tenant_id: str, input: JsonObject) -> JsonObject:
     return {"attempts": ATTEMPTS[key]}
 
 
+REPORTS: Final[dict[str, int]] = {}
+"""How many times the work of the kind whose record fails once heard of a dead job, by key."""
+
+
+def records_its_failure(database: Database, *, fails_first: bool) -> Handler:
+    """A kind that always fails, and records each dead job as a task titled by its cause and key.
+    With `fails_first`, the first record of each key raises after it writes."""
+
+    async def failed(tenant_id: str, input: JsonObject, failure: Failure) -> None:
+        key = str(input["key"])
+        REPORTS[key] = REPORTS.get(key, 0) + 1
+        title = f"{failure.cause} {key}"
+        _ = await database.store(tenant_id).create(CreateTaskBody(title=title))
+        if fails_first and REPORTS[key] == 1:
+            raise ConnectionError("the first record of this dead job fails")
+
+    return Handler(JsonObject, always_fails, failed=failed)
+
+
 def contract_kinds(database: Database) -> Kinds:
     return {
         "answers who asked": Handler(JsonObject, answers_who_asked),
@@ -87,6 +106,8 @@ def contract_kinds(database: Database) -> Kinds:
         "always fails": Handler(JsonObject, always_fails),
         "fails once": Handler(JsonObject, fails_once),
         "answers what cannot be stored": Handler(JsonObject, answers_what_cannot_be_stored),
+        "records its failure": records_its_failure(database, fails_first=False),
+        "records its failure on a second try": records_its_failure(database, fails_first=True),
     }
 
 
@@ -193,6 +214,20 @@ class JobsContract:
         assert [line["attempt"] for line in failed] == list(range(1, MAX_ATTEMPTS + 1))
         [dead] = [line for line in lines if line["message"] == "job dead"]
         assert (dead["job"], dead["cause"], dead["error"]) == (asked.id, "internal", "ValueError")
+
+    async def test_a_dead_job_is_recorded_once_by_the_work_of_its_kind(
+        self, database: Database, finish: Finish
+    ) -> None:
+        jobs = database.jobs(SENTINEL_TENANT)
+        asked = await jobs.ask("records its failure", {"key": "recorded"})
+
+        await finish()
+
+        read = await jobs.read(asked.id)
+        assert read is not None
+        assert (read.state, read.failure) == ("dead", INTERNAL)
+        titles = [task.title for task in await every_task(database.store(SENTINEL_TENANT))]
+        assert titles.count("internal recorded") == 1
 
     async def test_a_kind_that_no_handler_runs_is_refused(self, database: Database) -> None:
         with pytest.raises(UnknownKind, match="no such kind"):

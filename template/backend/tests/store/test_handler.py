@@ -6,9 +6,10 @@ from typing import Annotated, Literal
 import pytest
 from pydantic import BaseModel, ValidationError, model_serializer
 
-from app.models import JsonObject
-from app.shapes import ReadOnly
-from app.store.jobs import AskedReadOnly, Handler
+from app.failing import Internal
+from app.models import Failure, JsonObject
+from app.shapes import ReadOnly, stored
+from app.store.jobs import AskedReadOnly, DeathRolledBack, Handler
 
 
 class Mixing(BaseModel):
@@ -65,3 +66,26 @@ async def test_a_read_only_kind_runs_and_is_not_asked_for() -> None:
     with pytest.raises(AskedReadOnly):
         _ = read_only.written({"paint": "red"})
     assert await read_only("a-tenant", {"paint": "red"}) == {"mixed": "red"}
+
+
+async def test_a_dead_job_reaches_the_work_with_its_stored_input_and_failure() -> None:
+    heard: list[tuple[str, Mixing, Failure]] = []
+
+    async def failed(tenant_id: str, input: Mixing, failure: Failure) -> None:
+        heard.append((tenant_id, input, failure))
+
+    internal = Failure(cause=Internal.cause)
+    await Handler(Mixing, mixed, failed=failed).dead("a-tenant", {"paint": "violet"}, internal)
+
+    assert heard == [("a-tenant", stored(Mixing, {"paint": "violet"}), internal)]
+
+
+async def test_work_that_raises_on_a_dead_job_rolls_the_death_back() -> None:
+    async def failed(_tenant_id: str, _input: Mixing, _failure: Failure) -> None:
+        raise ConnectionError("the record could not be written")
+
+    handler = Handler(Mixing, mixed, failed=failed)
+
+    with pytest.raises(DeathRolledBack) as raised:
+        await handler.dead("a-tenant", {"paint": "red"}, Failure(cause=Internal.cause))
+    assert isinstance(raised.value.__cause__, ConnectionError)

@@ -95,7 +95,15 @@ More CPU for the same process does not help. One event loop uses one core.
 - **Each end of an attempt is a fenced write.** The transaction that writes the outcome or the
   failure to `jobs` also marks the claim `ended`, and the one that makes a job ready again
   clears its token. A worker whose lease ended can do none of them.
-- **A job runs at least once.** A handler is idempotent.
+- **A dead job reaches the work of its kind in the transaction that marks it dead.** The `failed`
+  of `Handler` gets the job's tenant, its input and its `Failure`, so the work records the
+  failure on what the job was moving. A record does not then wait for ever for a job that is
+  dead. Its writes through the store of the job's tenant join the transaction
+  ([0034](0034-a-unit-of-work-holds-one-connection.md)), so the death and the record commit
+  together. When `failed` raises, both roll back: the worker logs `job failed` and makes the job
+  ready again, and the next claim finds its attempts spent and runs `failed` again. On the
+  memory substrate, the error ends the job's task.
+- **A job runs at least once.** A handler is idempotent, and so is its `failed`.
 - **An ask `once_per` a key joins the job of that key that waits for its first claim.**
   `Jobs.ask(kind, input, once_per=key)` writes the digest of the key in `job_claims`. A unique
   index on the tenant, the kind and the digest, where the state is `ready`, holds one such job for
