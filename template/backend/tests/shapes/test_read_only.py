@@ -2,6 +2,8 @@
 that a model publishes leaves it out. `docs/adr/template/0035`."""
 
 import json
+import sys
+import types
 from enum import Enum
 from typing import Annotated, Any, ClassVar, Literal
 
@@ -187,3 +189,20 @@ def test_a_location_reads_as_a_model_it_declares_and_refuses_another(
 def test_a_location_that_no_module_declares_reads_nothing() -> None:
     with pytest.raises(UndeclaredLocation, match="app/locations.py"):
         _ = Location("nowhere", Sealed).read({"paint": "red"})
+
+
+def test_a_location_of_a_module_that_a_located_module_includes_counts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    walls = Location("walls", Swatch)
+    generated = types.ModuleType("generated")
+    vars(generated).update(WALLS=walls)
+    declaring = types.ModuleType("declaring")
+    vars(declaring).update(INCLUDES=(generated,))
+    monkeypatch.setattr(shapes, "LOCATED_IN", ("declaring",))
+    monkeypatch.setitem(sys.modules, "declaring", declaring)
+    shapes.located.cache_clear()
+    try:
+        assert shapes.located() == {"walls": walls}
+    finally:
+        shapes.located.cache_clear()

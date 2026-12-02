@@ -34,7 +34,8 @@ written by the same release, and no release reads it first.
   JSON column, as `table.column`; or a value outside the database, by a name with a colon. It
   names the type that this build writes there, and with `read_as` each other model that reads
   part of it, as a `SELECT` of some columns does. `app/store/locations.py` declares the
-  template's locations, and `app/locations.py` the project's. A location that neither declares
+  template's locations, and `app/locations.py` the project's. Either may name, in `INCLUDES`,
+  modules whose locations count as its own, such as a module that a generator writes. A location that neither declares
   reads nothing, and a read as a model that its location does not declare raises.
 - **A shape is the JSON Schema of what is written at a location, and of each way it is read.**
   `devtools/shapes.py export` writes one for each location, and one for the inputs of the jobs,
@@ -73,10 +74,13 @@ written by the same release, and no release reads it first.
 - **Every place that one build writes and another reads is named.**
   `tests/integration/test_locations.py` reads the catalog of a migrated database, and refuses a
   table or a JSON column that is not a location, not a column that a table's writer names, and
-  not in a `READ_INTO_NO_MODEL`. It sees a column that a later migration adds.
+  not in a `READ_INTO_NO_MODEL`. It sees a column that a later migration adds. A project that
+  adopts locations on a schema it already has lists each place it has not located yet in
+  `NOT_LOCATED_YET`, which only shrinks, as each list of `tests/test_list_debt.py` does.
 - **A location is the one door.** `tests/shapes/test_stored.py` refuses, in a module that makes a
   call that `tests/shapes/reads.py` names, a model that a location reads built by its class, and
-  any model built by `model_validate`, `model_construct`, `model_copy` or `TypeAdapter`. The template names
+  any model built by `model_validate`, `model_construct`, `model_copy` or `TypeAdapter`, or read
+  through an adapter's `validate_python`, `validate_json` or `validate_strings`. The template names
   `fetch`, `fetchrow`, `fetchval` and `fetch_page`, and a project adds its own.
 - **A job validates its input twice.** `Handler(input, run)` in `app/store/jobs.py` validates an
   ask outside storage, and stores the input as its type dumps it. A worker validates the stored

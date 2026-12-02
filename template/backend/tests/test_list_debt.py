@@ -3,8 +3,8 @@ what each list named when the project recorded it: the entries of a list, or the
 entry of a counted list. A list may name no entry that the list debt does not hold, and count no
 entry above it.
 
-The template owns this module. The lists are the project's: `app/failures.py` and
-`tests/integration/filled.py`. `docs/adr/template/0015`.
+The template owns this module. The lists are the project's: `app/failures.py`,
+`app/locations.py` and `tests/integration/filled.py`. `docs/adr/template/0015`.
 """
 
 import json
@@ -16,6 +16,7 @@ from typing import Final
 import pytest
 
 from app.failures import STILL_FREE_TEXT, STILL_SAYS_A_CAUGHT_ERROR
+from app.locations import NOT_LOCATED_YET
 from tests.integration.filled import (
     GROWS_WITH_ROWS,
     NOT_FILLED_YET,
@@ -37,6 +38,7 @@ NAMED: Final[Mapping[str, Collection[str]]] = {
     "NOT_FILLED_YET": NOT_FILLED_YET,
     "NOT_READ_YET": NOT_READ_YET,
     "UNBOUNDED_ANSWERS": UNBOUNDED_ANSWERS,
+    "NOT_LOCATED_YET": NOT_LOCATED_YET,
 }
 """Each list that names its entries. The list debt holds each as a list of entries."""
 
