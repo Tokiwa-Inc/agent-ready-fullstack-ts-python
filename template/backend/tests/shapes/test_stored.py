@@ -1,5 +1,6 @@
-"""A module that reads rows builds each model through `app.shapes.stored`, so this build reads
-from storage each value that `ReadOnly` names. `docs/adr/template/0035`."""
+"""A module that reads stored values, through a call that `tests/shapes/reads.py` names, builds
+each model through `app.shapes.stored`. So this build reads from storage each value that
+`ReadOnly` names. `docs/adr/template/0035`."""
 
 import ast
 from importlib import import_module
@@ -8,10 +9,8 @@ from typing import Final
 from pydantic import BaseModel
 
 from app.models import Task
+from tests.shapes.reads import READS
 from tests.source import APP, Module, modules
-
-READS: Final = frozenset({"fetch", "fetchrow", "fetchval", "fetch_page"})
-"""The calls that read rows."""
 
 BUILDERS: Final = frozenset(
     {

@@ -1081,6 +1081,15 @@ What to expect, because it is not all free:
   - A job asked for `once_per` a key, that waits across the update, can refuse a repeated ask
     with `AskedAgainWithAnotherInput`: the update stores an input as its type writes it.
 
+- **From 0.111.0 `app.shapes.stored` reads any type that a `TypeAdapter` takes,** such as
+  `list[Model]`, `dict[str, int]` or an annotated union, and `shapes.json` names each shape by the
+  name that the call to `stored` uses. Name a shape that is not a model, such as
+  `Changes = list[Change]`, and read it with `stored(Changes, value)`. `tests/shapes/reads.py` is
+  yours: add each call through which your code reads stored values, and
+  `tests/shapes/test_stored.py` holds each module that makes one. An update never touches the
+  file. A project updated from 0.110.0 does not have it: copy it from the template before
+  `make pre-commit`. After the update, run `make openapi` and commit `shapes.json`.
+
 **If you deleted an entry from `ddl.py`, read this before updating.** Deleting one used to be
 silent. It is not any more: every database that applied that entry reports a key your build no
 longer carries, so `check` refuses to serve it and `make schema` refuses to forget it. Both name

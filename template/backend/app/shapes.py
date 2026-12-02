@@ -9,11 +9,10 @@ response can carry one that the build read. Both name them under `x-read-only`. 
 `docs/adr/template/0035`.
 """
 
-from collections.abc import Mapping
 from enum import Enum
-from typing import Any, Final, final
+from typing import Any, Final, final, overload
 
-from pydantic import BaseModel, GetCoreSchemaHandler, GetJsonSchemaHandler, ValidationInfo
+from pydantic import GetCoreSchemaHandler, GetJsonSchemaHandler, TypeAdapter, ValidationInfo
 from pydantic.json_schema import JsonSchemaValue
 from pydantic_core import CoreSchema, core_schema
 
@@ -67,10 +66,30 @@ class ReadOnly:
         return {**published, **kept, READ_ONLY: list(self.values)}
 
 
-def stored[M: BaseModel](model: type[M], value: Mapping[str, object]) -> M:
-    """`value`, which this build read from its own storage, as `model`. It accepts the values that
-    `ReadOnly` names. Raises `ValidationError` on a value that `model` does not read."""
-    return model.model_validate(value, context=FROM_STORAGE)
+@overload
+def stored[T](shape: type[T], value: object) -> T: ...
+
+
+@overload
+def stored(shape: object, value: object) -> Any: ...
+
+
+def stored(shape: object, value: object) -> Any:
+    """`value`, which this build read from its own storage, as `shape`: a model, or any type that
+    a `TypeAdapter` takes, such as `list[Model]` or an annotated union. It accepts the values that
+    `ReadOnly` names. Raises `ValidationError` on a value that `shape` does not read."""
+    return _adapter(shape).validate_python(value, context=FROM_STORAGE)
+
+
+_ADAPTERS: dict[int, tuple[object, TypeAdapter[Any]]] = {}
+
+
+def _adapter(shape: object) -> TypeAdapter[Any]:
+    held = _ADAPTERS.get(id(shape))
+    if held is None or held[0] is not shape:
+        held = (shape, TypeAdapter(shape))
+        _ADAPTERS[id(shape)] = held
+    return held[1]
 
 
 def read_first(schema: JsonSchemaValue) -> JsonSchemaValue:
