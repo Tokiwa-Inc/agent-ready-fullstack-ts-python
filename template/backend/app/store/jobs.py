@@ -55,6 +55,8 @@ class Handler:
 
     With `read_only`, this build runs a job of this kind and does not ask for one: an ask raises
     `AskedReadOnly`. A release before the one that asks for the kind declares it so.
+
+    `input` and `run` are what the handler was given, for code that finds a handler by its work.
     """
 
     def __init__[I](
@@ -74,6 +76,7 @@ class Handler:
             )
         )
         self.input: object = input
+        self.run: object = run
         self.read_only: bool = read_only
         self._written: Callable[[JsonObject], JsonObject] = lambda value: _OBJECT.validate_python(
             adapter.dump_python(adapter.validate_python(value), mode="json")

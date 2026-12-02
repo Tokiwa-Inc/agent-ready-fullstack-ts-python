@@ -89,3 +89,7 @@ async def test_work_that_raises_on_a_dead_job_rolls_the_death_back() -> None:
     with pytest.raises(DeathRolledBack) as raised:
         await handler.dead("a-tenant", {"paint": "red"}, Failure(cause=Internal.cause))
     assert isinstance(raised.value.__cause__, ConnectionError)
+
+
+def test_a_handler_names_the_work_it_was_given() -> None:
+    assert (MIXES.input, MIXES.run) == (Mixing, mixed)
