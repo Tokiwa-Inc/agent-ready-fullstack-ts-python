@@ -27,7 +27,15 @@ from app.models import (
     UpdateTaskBody,
 )
 from app.pacing import backoff
-from app.store import AuditEvents, Jobs, NoSuchAuditEvent, TaskStore, TenantUnset, numbered
+from app.store import (
+    AuditEvents,
+    Checked,
+    Jobs,
+    NoSuchAuditEvent,
+    TaskStore,
+    TenantUnset,
+    numbered,
+)
 from app.store.jobs import (
     MAX_ATTEMPTS,
     Asked,
@@ -293,11 +301,11 @@ class MemoryDatabase:
             else:
                 attempt += 1
 
-    async def check(self) -> str:
+    async def check(self) -> Checked:
         """A no-op that reports the current version: this substrate has no schema to be
         behind. Reporting the version rather than `None` keeps `Database` uniform, so a
         caller never branches on which substrate it holds."""
-        return known_version()
+        return Checked(known_version(), ())
 
     async def schema_version(self) -> str | None:
         return known_version()

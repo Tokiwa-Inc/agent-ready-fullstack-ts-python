@@ -236,8 +236,8 @@ async def serve(database: PostgresDatabase, meters: "Meters | None") -> None:
     try:
         if meters is not None:
             meters.observe(database)
-        version = await database.check()
-        log.serving(database.name, version)
+        checked = await database.check()
+        log.serving(database.name, checked.version, checked.newer)
         log.working(
             substrate=database.name,
             schema=database.schema,

@@ -20,7 +20,7 @@ from app.deployment import DATABASE_URL_ENV, IDLE_IN_TRANSACTION_TIMEOUT_ENV, ST
 from app.identity.shared import SENTINEL_TENANT
 from app.jobs import kinds
 from app.models import CreateTaskBody
-from app.store import Connections, units
+from app.store import Checked, Connections, units
 from app.store.acting import SET_ACTING, SET_TENANT_AND_ACTING
 from app.store.budget import Draws, OverBudget
 from app.store.conn import SCHEMA_ENV
@@ -117,7 +117,7 @@ async def test_a_transaction_left_idle_is_ended_by_postgres_and_its_connection_r
             await elapse(1)
             await conn.execute("SELECT 1")
 
-    assert await database.check() == known_version()
+    assert await database.check() == Checked(known_version(), ())
 
 
 async def test_a_transaction_ended_by_postgres_while_the_loop_was_busy_gives_its_slot_back(
@@ -140,7 +140,7 @@ async def test_a_transaction_ended_by_postgres_while_the_loop_was_busy_gives_its
     ended, _ = await asyncio.gather(held(), busy(), return_exceptions=True)
 
     assert isinstance(ended, ConnectionLost)
-    assert await database.check() == known_version()
+    assert await database.check() == Checked(known_version(), ())
     assert asyncio_reports.held_on_purpose() != []
 
 
@@ -306,7 +306,7 @@ async def test_a_connection_the_server_refuses_is_a_refusal_of_one_request(
             with pytest.raises(ConnectionRefused, match="TooManyConnectionsError") as refused:
                 await database.check()
             assert timed == []
-        assert await database.check() == known_version()
+        assert await database.check() == Checked(known_version(), ())
     finally:
         await database.close()
 
@@ -340,7 +340,7 @@ async def test_a_connection_ended_during_a_statement_is_lost_and_gives_its_slot_
 
         assert lost.value.retry_after == math.ceil(TIMEOUTS.acquire)
 
-    assert await one_connection.check() == known_version()
+    assert await one_connection.check() == Checked(known_version(), ())
 
 
 ENDINGS = 100
@@ -360,7 +360,7 @@ async def test_a_pooled_session_that_postgres_ended_is_refused_or_replaced(
             async with one_connection.connection() as conn:
                 _ = await conn.fetchval("SELECT 1")
 
-    assert await one_connection.check() == known_version()
+    assert await one_connection.check() == Checked(known_version(), ())
 
 
 async def test_a_transaction_whose_connection_ends_between_statements_writes_nothing(

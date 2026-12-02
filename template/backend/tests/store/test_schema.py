@@ -15,7 +15,7 @@ from typing import Any
 import asyncpg
 import pytest
 
-from app.store import ddl
+from app.store import Checked, ddl
 from app.store.conn import (
     DEFAULT_SCHEMA,
     InvalidSchemaName,
@@ -67,7 +67,8 @@ class FakeConn:
     to be able to say which.
 
     `refusals` says how many times each statement ends its lock wait before it runs, and
-    `migration_lock_held` that another session holds the migration lock.
+    `migration_lock_held` that another session holds the migration lock. `changes` is what the
+    ledger records for each key, and answers what a newer entry changes.
     """
 
     def __init__(
@@ -78,12 +79,15 @@ class FakeConn:
         ledger_exists: bool | None = None,
         refusals: dict[str, int] | None = None,
         migration_lock_held: bool = False,
+        changes: dict[str, list[str] | None] | None = None,
     ) -> None:
         self.executed: list[str] = []
         self.asked: list[str] = []
         self._refusals: dict[str, int] = {} if refusals is None else dict(refusals)
         self._migration_lock_held: bool = migration_lock_held
         self.recorded: list[str] = []
+        self.recorded_changes: dict[str, list[str] | None] = {}
+        self._changes: dict[str, list[str] | None] = {} if changes is None else changes
         self._applied: list[str] = known_keys("app") if applied is None else applied
         self._may_set_role: bool = may_set_role
         self._ledger_exists: bool = bool(self._applied) if ledger_exists is None else ledger_exists
@@ -95,10 +99,13 @@ class FakeConn:
         self.executed.append(query)
         if query.startswith("INSERT INTO applied_once"):
             self.recorded.append(str(args[0]))
+            self.recorded_changes[str(args[0])] = args[1]
         return "OK"
 
-    async def fetchval(self, query: str, *_args: Any) -> Any:
+    async def fetchval(self, query: str, *args: Any) -> Any:
         self.asked.append(query)
+        if "json_object_agg" in query:
+            return json.dumps({key: self._changes[key] for key in args[0]})
         if "pg_try_advisory_lock" in query:
             return not self._migration_lock_held
         if "pg_stat_activity" in query:
@@ -482,7 +489,7 @@ async def test_check_never_writes_anything() -> None:
     """The property that lets a role holding no `CREATE` run it: it only ever reads."""
     conn = FakeConn()
 
-    assert await check(conn, "app") == known_version()
+    assert await check(conn, "app") == Checked(known_version(), ())
 
     assert conn.executed == []
 
@@ -516,29 +523,67 @@ async def test_check_refuses_a_database_missing_only_an_entry_below_the_highest_
         await check(conn, "app")
 
 
-async def test_check_refuses_a_database_carrying_an_entry_this_build_does_not() -> None:
-    """Tolerating it would be a compatibility judgement made at startup by a process with no
-    way to verify it, and the failure it lets through -- an older build writing rows to a
-    shape it does not know about -- is silent. `docs/adr/template/0003` records what refusing costs.
-    """
-    conn = FakeConn([*known_keys("app"), "9999_from_the_future"])
+A_NEWER_KEY = "9999_a_newer_entry"
+"""A key that a newer build carries and this one does not."""
 
-    with pytest.raises(SchemaTooNewError, match="newer release"):
-        await check(conn, "app")
+
+async def test_check_serves_a_newer_entry_that_changes_no_table_this_build_creates() -> None:
+    """A newer release added a table, or a column to one, and the previous release still
+    serves while the rollout replaces it. It does not read what was added."""
+    conn = FakeConn([*known_keys("app"), A_NEWER_KEY], changes={A_NEWER_KEY: ["a_newer_table"]})
+
+    assert await check(conn, "app") == Checked(known_version(), (A_NEWER_KEY,))
 
     assert conn.executed == []
 
 
-async def test_apply_refuses_a_database_carrying_an_entry_this_build_does_not() -> None:
-    """The asymmetry with `check`: an old migrator pointed at a new database is a deploy-order
-    mistake, where an old binary *serving* a new schema is a rolling deploy working."""
-    conn = FakeConn([*known_keys("app"), "9999_from_the_future"])
+async def test_check_refuses_a_newer_entry_that_changes_a_table_this_build_creates() -> None:
+    conn = FakeConn(
+        [*known_keys("app"), A_NEWER_KEY], changes={A_NEWER_KEY: ["a_newer_table", "tasks"]}
+    )
 
-    with pytest.raises(SchemaTooNewError):
+    with pytest.raises(SchemaTooNewError, match=rf"{A_NEWER_KEY} changes \['tasks'\]"):
+        await check(conn, "app")
+
+
+async def test_check_refuses_a_newer_entry_that_may_change_every_table() -> None:
+    """The ledger holds NULL for an entry that `app/store/changes.py` cannot read, and for each
+    entry that a migrator older than the column recorded."""
+    conn = FakeConn([*known_keys("app"), A_NEWER_KEY], changes={A_NEWER_KEY: None})
+
+    with pytest.raises(SchemaTooNewError, match=f"{A_NEWER_KEY} may change every table"):
+        await check(conn, "app")
+
+
+async def test_apply_runs_over_a_newer_entry_that_changes_no_table_this_build_creates() -> None:
+    """A rollback runs the previous release step, and the previous build then serves. The newer
+    release step withheld the writes its own build names, so this one leaves them alone."""
+    conn = FakeConn([*known_keys("app"), A_NEWER_KEY], changes={A_NEWER_KEY: []})
+
+    assert await apply(conn, "app") == known_version()
+
+    assert conn.recorded == known_keys()
+    assert not any("REVOKE" in query for query in conn.executed if "applied_once" in query)
+
+
+async def test_apply_refuses_a_newer_entry_that_changes_a_table_this_build_creates() -> None:
+    conn = FakeConn([*known_keys("app"), A_NEWER_KEY], changes={A_NEWER_KEY: ["jobs"]})
+
+    with pytest.raises(SchemaTooNewError, match=A_NEWER_KEY):
         await apply(conn, "app")
 
     assert conn.recorded == []
-    assert all(query.startswith("SET ") for query in conn.executed)
+    assert not any(sql in conn.executed for _, sql in statements("app"))
+
+
+async def test_apply_records_what_each_entry_changes() -> None:
+    conn = FakeConn(NEVER_MIGRATED)
+
+    await apply(conn, "app")
+
+    assert conn.recorded_changes["0011_tasks_seq_idx"] == ["tasks"]
+    assert conn.recorded_changes["0201_audit_events_method"] == []
+    assert conn.recorded_changes[ddl.AUDIT_FUNCTION_ENTRY_KEY] is None
 
 
 def test_the_committed_schema_sql_is_what_the_generator_emits() -> None:
@@ -583,7 +628,7 @@ def test_no_shipped_entry_body_has_changed() -> None:
 def test_the_emitted_script_records_every_key() -> None:
     emitted = emit_sql(DEFAULT_SCHEMA)
     for key in known_keys(DEFAULT_SCHEMA):
-        assert f"VALUES('{key}')" in emitted, (
+        assert f"VALUES('{key}', " in emitted, (
             f"{key} is applied by the script and never recorded, so the startup check would "
             f"report a database that ran the whole script as behind."
         )
