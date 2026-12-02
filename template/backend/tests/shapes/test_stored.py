@@ -20,9 +20,13 @@ BUILDERS: Final = frozenset(
         "model_validate_strings",
         "model_construct",
         "model_copy",
+        "validate_python",
+        "validate_json",
+        "validate_strings",
     }
 )
-"""The calls that build a model from raw values, or skip its validation, whatever the model."""
+"""The calls that build a model from raw values, or skip its validation, whatever the model: a
+`TypeAdapter` that another module made is read here through `validate_python` and the rest."""
 
 
 def _called(call: ast.Call) -> str | None:
@@ -100,9 +104,10 @@ def test_each_way_to_build_a_located_model_is_found() -> None:
         "TypeAdapter(list[Task])\n"
         "task.model_copy(update=row)\n"
         "models.Task(**row)\n"
+        "_TASKS.validate_json(row['body'])\n"
         "TASKS.read(row)\n"
         "Page(tasks=[])\n"
     )
     namespace: dict[str, object] = {"Task": Task, "models": models}
 
-    assert _built_outside_a_location(ast.parse(source), namespace, [Task]) == [1, 2, 3, 4, 5, 6]
+    assert _built_outside_a_location(ast.parse(source), namespace, [Task]) == [1, 2, 3, 4, 5, 6, 7]

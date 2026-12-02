@@ -54,9 +54,15 @@ async def test_each_table_and_json_column_of_the_schema_is_named(provisioned: Pr
     finally:
         await conn.close()
 
-    assert unnamed == [], (
-        f"{unnamed} hold values that no location names. Declare a Location for each in "
+    missing = sorted(set(unnamed) - project.NOT_LOCATED_YET)
+    stale = sorted(project.NOT_LOCATED_YET - set(unnamed))
+    assert missing == [], (
+        f"{missing} hold values that no location names. Declare a Location for each in "
         f"app/locations.py and read through it, or name it in READ_INTO_NO_MODEL there."
+    )
+    assert stale == [], (
+        f"{stale} are in NOT_LOCATED_YET, and a location names each, READ_INTO_NO_MODEL holds "
+        f"it, or the schema no longer has it. Delete each from NOT_LOCATED_YET in app/locations.py."
     )
 
 

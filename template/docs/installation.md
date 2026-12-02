@@ -1140,6 +1140,19 @@ What to expect, because it is not all free:
   Docker reads at 4161. If you merged `devtools/gate.sh` by hand, take the template's
   `report_the_memory`, which reads `gate-commit-peak.source` beside the peak.
 
+- **From 0.115.2 `app/locations.py` can include a generated module's locations, and the
+  storage-read check refuses an adapter's reads.** `INCLUDES: Final = (module,)` in
+  `app/locations.py` makes each `Location` of `module` count, so a generator writes them in a
+  module of its own. `tests/shapes/test_stored.py` now refuses `validate_python`,
+  `validate_json` and `validate_strings` in a module that reads rows: read through the location.
+  `NOT_LOCATED_YET` in `app/locations.py` lists each table and JSON column that a model reads and
+  no location names yet. On an update, copy it into your `app/locations.py`, fill it from the
+  names `tests/integration/test_locations.py` reports, and add it to `backend/.list-debt.json`.
+  From then on it only shrinks.
+  `shapes.json` now names its format. A serving commit whose `shapes.json` is of a release before
+  0.114.0 is compared with nothing, and says so: 0.114.0 to 0.115.1 failed on it with a
+  `KeyError`. Run `make openapi` after the update.
+
 **If you deleted an entry from `ddl.py`, read this before updating.** Deleting one used to be
 silent. It is not any more: every database that applied that entry reports a key your build no
 longer carries, so `check` refuses to serve it when it changes a table your build creates, and

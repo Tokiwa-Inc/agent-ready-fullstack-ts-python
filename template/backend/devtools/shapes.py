@@ -37,6 +37,8 @@ APP: Final = BACKEND / "app"
 SHAPES: Final = "shapes.json"
 SERVING: Final = "refs/serving/"
 MAINS: Final = ("origin/main", "origin/master")
+FORMAT: Final = 2
+"""The format of `shapes.json` that this build writes: the shapes by location."""
 
 
 class NoMainBranch(RuntimeError):
@@ -174,12 +176,37 @@ def _main() -> str | None:
     return None
 
 
-def _at(commit: str) -> dict[str, dict[str, Any]] | None:
+class UnknownFormat(ValueError):
+    """A `shapes.json` holds neither this format nor the one before it."""
+
+
+def held_shapes(text: str, where: str) -> dict[str, dict[str, Any]] | None:
+    """The shapes that `text`, a `shapes.json`, holds, by location: this format, or the same
+    locations without it, as 0.114.0 to 0.115.1 wrote them. `None` for the format of 0.110.0 to
+    0.113.x, which keyed a shape by a call to `stored` and held one reader. Raises
+    `UnknownFormat`, naming `where`, on any other."""
+    held = json.loads(text)
+    if held.get("format") == FORMAT:
+        return held["locations"]
+    if "format" not in held and all(
+        isinstance(shape, dict) and set(shape) == {"table", "readers", "writer"}
+        for shape in held.values()
+    ):
+        return held
+    if "format" not in held and all(
+        isinstance(shape, dict) and set(shape) == {"reader", "writer"} for shape in held.values()
+    ):
+        return None
+    raise UnknownFormat(f"{where} holds a {SHAPES} of no format that this build reads")
+
+
+def _at(commit: str) -> tuple[dict[str, dict[str, Any]] | None, str]:
     shown = _git("show", f"{commit}:./{SHAPES}")
     if shown.returncode != 0:
         _git("rev-parse", "--verify", "--quiet", f"{commit}^0").check_returncode()
-        return None
-    return json.loads(shown.stdout)
+        return None, f"{commit} has no {SHAPES}"
+    held = held_shapes(shown.stdout, commit)
+    return held, f"{commit} holds the {SHAPES} of a release before 0.114.0"
 
 
 def _within(reader: dict[str, Any], *writers: dict[str, Any]) -> dict[str, Any]:
@@ -219,12 +246,16 @@ def unreadable(
 
 
 def check(commits: list[str], tree: Path) -> int:
-    candidate = json.loads(tree.read_text(encoding="utf-8"))
+    candidate = held_shapes(tree.read_text(encoding="utf-8"), "this tree")
+    if candidate is None:
+        raise UnknownFormat(
+            f"this tree holds the {SHAPES} of a release before 0.114.0. Run make openapi."
+        )
     found: list[str] = []
     for commit in commits or _served():
-        served = _at(commit)
+        served, why = _at(commit)
         if served is None:
-            print(f"shapes: {commit} has no {SHAPES}, so no build of it reads a shape")
+            print(f"shapes: {why}, so it is compared with nothing")
             continue
         for name in sorted(set(served) ^ set(candidate)):
             held = "only this tree" if name in candidate else f"only {commit[:12]}"
@@ -247,7 +278,8 @@ def check(commits: list[str], tree: Path) -> int:
 def main() -> None:
     match sys.argv[1:]:
         case ["export", destination]:
-            Path(destination).write_text(json.dumps(shapes(), indent=2, sort_keys=True) + "\n")
+            held = {"format": FORMAT, "locations": shapes()}
+            Path(destination).write_text(json.dumps(held, indent=2, sort_keys=True) + "\n")
         case ["check", *commits]:
             raise SystemExit(check(commits, BACKEND.parent / SHAPES))
         case _:

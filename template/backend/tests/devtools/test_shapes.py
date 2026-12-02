@@ -2,6 +2,7 @@
 location, and passes a value or a kind of job that a build reads first.
 `docs/adr/template/0035`."""
 
+import json
 from typing import Annotated, Any, Literal
 
 import pytest
@@ -12,7 +13,10 @@ from app.shapes import Location
 from app.store.jobs import Handler
 from app.store.locations import JOB_INPUTS
 from devtools.shapes import (
+    FORMAT,
     UnjudgedReader,
+    UnknownFormat,
+    held_shapes,
     jobs_shape,
     location_shape,
     opened,
@@ -159,3 +163,26 @@ def test_the_jobs_shape_does_not_follow_the_order_of_the_kinds() -> None:
     assert jobs_shape({"paint": paint, "varnish": varnish}) == jobs_shape(
         {"varnish": varnish, "paint": paint}
     )
+
+
+def test_a_shapes_json_before_locations_is_compared_with_nothing() -> None:
+    before = {"jobs": {"reader": {}, "writer": {}}, "Task": {"reader": {}, "writer": {}}}
+
+    assert held_shapes(json.dumps(before), "a commit") is None
+
+
+def test_a_shapes_json_of_this_format_holds_its_locations() -> None:
+    held = {"format": FORMAT, "locations": jobs(paint=Handler(Painting, painted))}
+
+    assert held_shapes(json.dumps(held), "a commit") == held["locations"]
+
+
+def test_a_shapes_json_of_no_known_format_is_refused() -> None:
+    with pytest.raises(UnknownFormat, match="a commit"):
+        _ = held_shapes(json.dumps({"format": FORMAT + 1, "locations": {}}), "a commit")
+
+
+def test_a_shapes_json_of_locations_with_no_format_holds_its_locations() -> None:
+    located = jobs(paint=Handler(Painting, painted))
+
+    assert held_shapes(json.dumps(located), "a commit") == located

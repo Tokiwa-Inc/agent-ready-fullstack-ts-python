@@ -79,7 +79,11 @@ Extra = Literal["ignore", "allow"]
 
 
 LOCATED_IN: Final = ("app.store.locations", "app.locations")
-"""The only modules that may declare a `Location`: the template's, and the project's."""
+"""The only modules that may declare a `Location`: the template's, and the project's. Each may
+name, in `INCLUDES`, modules whose locations count as its own: a module that a generator writes."""
+
+INCLUDES: Final = "INCLUDES"
+"""The name of the tuple of modules, in a module of `LOCATED_IN`, whose locations count too."""
 
 
 class UndeclaredLocation(LookupError):
@@ -185,13 +189,15 @@ class Location[T]:
 
 @cache
 def located() -> dict[str, Location[Any]]:
-    """Each `Location` that a module in `LOCATED_IN` declares, by name. Raises
-    `UndeclaredLocation` when two share a name."""
+    """Each `Location` that a module in `LOCATED_IN` declares, or a module in its `INCLUDES`, by
+    name. Raises `UndeclaredLocation` when two share a name."""
     found: dict[str, Location[Any]] = {}
-    for module in LOCATED_IN:
-        for held in vars(import_module(module)).values():
-            if isinstance(held, Location) and found.setdefault(held.name, held) is not held:
-                raise UndeclaredLocation(f"two locations are named {held.name!r}")
+    for name in LOCATED_IN:
+        module = import_module(name)
+        for declaring in (module, *vars(module).get(INCLUDES, ())):
+            for held in vars(declaring).values():
+                if isinstance(held, Location) and found.setdefault(held.name, held) is not held:
+                    raise UndeclaredLocation(f"two locations are named {held.name!r}")
     return found
 
 
