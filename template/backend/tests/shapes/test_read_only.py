@@ -5,7 +5,7 @@ from enum import Enum
 from typing import Annotated, Literal
 
 import pytest
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 from pydantic.json_schema import JsonSchemaMode
 
 from app.shapes import READ_ONLY, ReadOnly, UnheldValue, read_first, stored, written
@@ -95,3 +95,31 @@ def test_a_read_only_value_that_the_type_does_not_hold_is_refused() -> None:
 
     with pytest.raises(UnheldValue, match="pasued"):
         _ = Misspelt.model_json_schema()
+
+
+Paints = list[Annotated[Literal["red", "violet"], ReadOnly("violet")]]
+
+
+class Brush(BaseModel):
+    kind: Literal["brush"]
+    paint: Annotated[Literal["red", "violet"], ReadOnly("violet")]
+
+
+class Roller(BaseModel):
+    kind: Literal["roller"]
+
+
+Tool = Annotated[Brush | Roller, Field(discriminator="kind")]
+
+
+def test_storage_reads_a_shape_that_is_not_a_model() -> None:
+    assert stored(Paints, ["red", "violet"]) == ["red", "violet"]
+    tool = stored(Tool, {"kind": "brush", "paint": "violet"})
+
+    assert isinstance(tool, Brush)
+    assert tool.paint == "violet"
+
+
+def test_a_shape_that_is_not_a_model_refuses_a_read_only_value_outside_storage() -> None:
+    with pytest.raises(ValidationError, match="is read only"):
+        _ = TypeAdapter(Paints).validate_python(["violet"])

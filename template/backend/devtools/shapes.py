@@ -1,6 +1,6 @@
 """Writes `shapes.json`, and compares it with the `shapes.json` of each commit that a build serves.
 
-`export <path>` writes one shape for each model that `app.shapes.stored` names in `app/`, and one
+`export <path>` writes one shape for each name that `app.shapes.stored` reads in `app/`, and one
 for the jobs that `app/jobs.py` runs: the schema that this build reads, and the schema that it
 writes.
 
@@ -23,7 +23,7 @@ from typing import Any, Final
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from pydantic import BaseModel, TypeAdapter
+from pydantic import TypeAdapter
 from pydantic.json_schema import JsonSchemaMode
 
 from app.identity.shared import SENTINEL_TENANT
@@ -41,12 +41,12 @@ MAINS: Final = ("origin/main", "origin/master")
 JOBS: Final = "jobs"
 
 
-class UnnamedModel(TypeError):
-    """A call to `stored` names its model by something other than a plain name."""
+class UnnamedShape(TypeError):
+    """A call to `stored` names its shape by something other than a plain name."""
 
 
-class TwoModelsOneName(TypeError):
-    """Two models that `stored` reads share one class name, so one shape would hide the other."""
+class TwoShapesOneName(TypeError):
+    """Two modules name two different shapes by one name, so one shape would hide the other."""
 
 
 class NoMainBranch(RuntimeError):
@@ -61,8 +61,8 @@ def _dotted(path: Path) -> str:
     return path.relative_to(BACKEND).with_suffix("").as_posix().replace("/", ".")
 
 
-def _read_models() -> dict[str, type[BaseModel]]:
-    found: dict[str, type[BaseModel]] = {}
+def _read_shapes() -> dict[str, object]:
+    found: dict[str, object] = {}
     for path in sorted(APP.rglob("*.py")):
         calls = [
             node
@@ -77,15 +77,14 @@ def _read_models() -> dict[str, type[BaseModel]]:
         for call in calls:
             named = call.args[0]
             if not isinstance(named, ast.Name):
-                raise UnnamedModel(f"{path}:{call.lineno} names its model by an expression")
-            model = namespace[named.id]
-            if found.setdefault(model.__name__, model) is not model:
-                raise TwoModelsOneName(f"two models read from storage are named {model.__name__}")
+                raise UnnamedShape(f"{path}:{call.lineno} names its shape by an expression")
+            if found.setdefault(named.id, namespace[named.id]) is not namespace[named.id]:
+                raise TwoShapesOneName(f"two shapes read from storage are named {named.id}")
     return found
 
 
-def _model(model: type[BaseModel]) -> dict[str, Any]:
-    adapter = TypeAdapter(model)
+def _shape(shape: object) -> dict[str, Any]:
+    adapter = TypeAdapter(shape)
     return {
         "reader": read_first(adapter.json_schema(mode="validation")),
         "writer": written(adapter.json_schema(mode="serialization")),
@@ -128,7 +127,7 @@ def jobs_shape(handlers: dict[str, Handler]) -> dict[str, Any]:
 def shapes() -> dict[str, dict[str, Any]]:
     """Each shape of this build, by name: the schema it reads and the schema it writes."""
     handlers = dict(kinds(MemoryDatabase(SENTINEL_TENANT, kinds=lambda _: {})))
-    found = {name: _model(model) for name, model in sorted(_read_models().items())}
+    found = {name: _shape(shape) for name, shape in sorted(_read_shapes().items())}
     return {**found, JOBS: jobs_shape(handlers)}
 
 

@@ -30,7 +30,8 @@ written by the same release, and no release reads it first.
 ## Decision
 
 - **A shape is the JSON Schema of a value that one build writes and another build reads.** Each
-  model that `app.shapes.stored` names in `app/` has one, and the jobs have one: each kind, and
+  name that `app.shapes.stored` reads in `app/` has one: a model, or any type that a
+  `TypeAdapter` takes, such as `list[Model]` or an annotated union, and the jobs have one: each kind, and
   the type of its input. `devtools/shapes.py export` writes them to `shapes.json`, which
   `make openapi` regenerates and `make openapi-check` diffs. A shape has a reader schema, the
   model's validation schema, and a writer schema, its serialization schema.
@@ -54,11 +55,12 @@ written by the same release, and no release reads it first.
   an ask for a job, and code refuse it, whichever way it arrives. Raising a read-only failure
   raises `RaisedReadOnly`, and asking for a read-only kind raises `AskedReadOnly`.
   `tests/failures/test_failing.py` refuses a read-only failure that `app/` names.
-- **A module that reads rows builds each model through `stored`.**
+- **A module that reads stored values builds each model through `stored`.**
   `tests/shapes/test_stored.py` refuses a model class, `model_validate`, `model_construct`,
-  `model_copy` or `TypeAdapter` in a module that calls `fetch`, `fetchrow`, `fetchval` or
-  `fetch_page`. So the build reads its own rows, read-only values and all, and each model that it
-  reads from storage has a shape.
+  `model_copy` or `TypeAdapter` in a module that makes a call that `tests/shapes/reads.py`
+  names. The template names `fetch`, `fetchrow`, `fetchval` and `fetch_page`, and a project adds
+  its own. So the build reads its own stored values, read-only values and all, and each shape
+  that it reads from storage is in `shapes.json`.
 - **A job validates its input twice.** `Handler(input, run)` in `app/store/jobs.py` validates an
   ask outside storage, and stores the input as its type dumps it. A worker validates the stored
   input with `FROM_STORAGE`, and `run` gets it as `input`.
