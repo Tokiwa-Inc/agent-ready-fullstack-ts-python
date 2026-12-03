@@ -2,6 +2,7 @@
 sentence. `docs/adr/template/0031`."""
 
 import ast
+import importlib.util
 from typing import final
 
 import pytest
@@ -15,12 +16,16 @@ from app.failing import (
     RaisedReadOnly,
     UndeclarableFailure,
     cause_of,
+    declared,
     read_only_causes,
+    read_only_sentences,
 )
 from app.models import Failure
+from app.shapes import read_first, written
 from tests.source import APP, nodes
 
 LIST = APP / "failures.py"
+FAILURE_MODELS = APP / "models" / "failures.py"
 
 
 def _declared_in_app_failures(*, read_only: bool) -> list[str]:
@@ -151,3 +156,31 @@ def test_a_failure_that_takes_keywords_is_raised(monkeypatch: pytest.MonkeyPatch
 
     with pytest.raises(Late, match="late by 2"):
         raise Late(by=2)
+
+
+def test_a_sentence_only_a_read_only_cause_says_is_read_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    said = {"late": "It came late.", "paused": "It paused.", "held": "It paused."}
+    monkeypatch.setattr(failing, "_DECLARED", said)
+    monkeypatch.setattr(failing, "_READ_ONLY", {"late", "paused"})
+
+    assert read_only_sentences() == ["It came late."]
+
+
+def test_a_read_only_failures_cause_and_sentence_are_read_and_not_written(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(failing, "_DECLARED", {**declared(), "gone": "The thing is gone."})
+    monkeypatch.setattr(failing, "_READ_ONLY", {"gone"})
+    spec = importlib.util.spec_from_file_location("failures_reading_gone", FAILURE_MODELS)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    published = module.Failure.model_json_schema(mode="serialization")["properties"]
+
+    for field, value in (("cause", "gone"), ("said", "The thing is gone.")):
+        assert value in read_first(published)[field]["enum"]
+        assert value not in written(published)[field]["enum"]

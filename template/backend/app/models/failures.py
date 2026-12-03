@@ -9,7 +9,7 @@ from typing import Annotated, ClassVar
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, WithJsonSchema, computed_field
 
-from app.failing import declared, read_only_causes
+from app.failing import declared, read_only_causes, read_only_sentences
 from app.shapes import ReadOnly
 
 SAID = declared()
@@ -32,8 +32,13 @@ Cause = Annotated[
 and so does a `read_only` cause outside a read of a `Location`."""
 
 
-Said = Annotated[str, WithJsonSchema({"type": "string", "enum": sorted(set(SAID.values()))})]
-"""A sentence that a declared cause says."""
+Said = Annotated[
+    str,
+    WithJsonSchema({"type": "string", "enum": sorted(set(SAID.values()))}),
+    ReadOnly(*read_only_sentences()),
+]
+"""A sentence that a declared cause says. The sentence of a `read_only` cause that no written
+cause says too is read only."""
 
 
 class Failure(BaseModel):
