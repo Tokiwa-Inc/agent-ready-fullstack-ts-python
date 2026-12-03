@@ -84,7 +84,9 @@ its own.
 - **A read in a task that a read started, or a wait for a loader turn inside a read, raises
   `BlockInsideABlock`.** The first read holds the connection until it ends, so the second would wait
   for ever. A read of the same tenant inside a read, in the same task, uses the outer read.
-- **A GET route sends each statement text once in a request, on Postgres.**
+- **A route sends each statement text once in a request, on Postgres.** In a GET request, a
+  repeat reads what the snapshot already answered. In a write, a repeat is a statement for each
+  item, or a read of a value that the request already read.
   `tests/integration/test_routes_read_a_fixed_count.py` records the text of each statement that
   reaches the database, without `SET_TENANT_AND_ACTING` and `SET_ACTING`, and the code that sent
   it. It fails on a route that sends one text more than once, at one row or past a page, and names

@@ -240,11 +240,12 @@ backend/
   is handed. A fact of many rows for each key is a `GROUP BY` of the key. A key whose value this
   build cannot read answers an exception, which raises in that item only. The loader runs each set
   read of a turn of the event loop once, in one block.
-  `tests/integration/test_routes_read_a_fixed_count.py` reads each GET route at one row and past a
-  page. It fails on a route that makes more statements or takes more connections past a page,
-  and on one that holds more than one connection at once. `GROWS_WITH_ROWS` in
-  `tests/integration/filled.py` names each route whose reads grew when the project recorded it,
-  and only shrinks. No list names a route that holds more than one connection.
+  `tests/integration/test_routes_read_a_fixed_count.py` reads each GET route, and sends each write
+  route what `writes` in `tests/integration/filled.py` names, at one row and past a page. It fails
+  on a route that makes more statements or takes more connections past a page, and on one that
+  holds more than one connection at once. Give each new write route a request in `writes`.
+  `GROWS_WITH_ROWS` in `tests/integration/filled.py` names each route whose reads grew when the
+  project recorded it, and only shrinks. No list names a route that holds more than one connection.
   [adr/template/0032](adr/template/0032-a-request-s-reads-do-not-grow-with-its-rows.md) says why.
 - **A unit of work holds one connection.** Each request, attempt of a job, run of shared work and
   task of work beside the requests is a unit of work. It holds at most one connection, and only
@@ -264,9 +265,10 @@ backend/
   value that a read answers. A write in a GET request ends the snapshot first, and the next read
   sees it. Take `scoped` only to write. Start no task that reads, and wait for no loader, inside
   a `reading` block: `BlockInsideABlock` refuses it.
-  `tests/integration/test_routes_read_a_fixed_count.py` fails on a GET route that sends one statement text more than once in a request, and
-  names the code that sent it. `REPEATS_A_STATEMENT` in `tests/integration/filled.py` names
-  each route that did so when the project recorded it, and only shrinks.
+  `tests/integration/test_routes_read_a_fixed_count.py` fails on a route that sends one statement
+  text more than once in a request, and names the code that sent it. `REPEATS_A_STATEMENT` in
+  `tests/integration/filled.py` names each route that did so when the project recorded it, and
+  only shrinks.
   [adr/template/0033](adr/template/0033-a-get-request-reads-one-snapshot-and-sends-each-statement-once.md)
   says why.
 - A policy compares `tenant_id` to `current_setting`, as `app/store/ddl.py` writes it. A join or a function that reads

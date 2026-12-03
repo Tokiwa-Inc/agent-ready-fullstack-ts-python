@@ -1,12 +1,12 @@
-"""A GET route's reads do not grow with its rows, a request holds one connection at a time, and
-a request sends each statement once. No GET route makes more statements or takes more
-connections in a tenant past a page than in a tenant of one row, and no GET route holds more than
+"""A route's reads do not grow with its rows, a request holds one connection at a time, and a
+request sends each statement once. No GET route and no write route makes more statements or takes
+more connections in a tenant past a page than in a tenant of one row, and none holds more than
 `HOLDS` connection at once. `docs/adr/template/0032`, `0033` and `0034`.
 
 The template owns this module. `tests/integration/filled.py` is the project's list: how it fills a
-tenant, the path of each GET route, each route whose reads may grow with its rows, and each route
-that may send one statement more than once, until it does not. No list names a route that may
-hold more than one connection: a unit of work holds one.
+tenant, the path of each GET route, what it sends each write route, each route whose reads may
+grow with its rows, and each route that may send one statement more than once, until it does not.
+No list names a route that may hold more than one connection: a unit of work holds one.
 """
 
 import asyncio
@@ -31,6 +31,7 @@ from tests.integration.filled import (
     GROWS_WITH_ROWS,
     NOT_FILLED_YET,
     NOT_READ_YET,
+    NOT_WRITTEN_YET,
     REPEATS_A_STATEMENT,
     ROWS,
 )
@@ -40,9 +41,12 @@ from tests.integration.reading import (
     counting,
     fill,
     read_by_get,
+    sent_to_writes,
     served,
     short_of,
+    write_routes,
 )
+from tests.integration.sent import Sent, method_of
 
 EACH_ALONE: Final = "/each-task-alone"
 EACH_AT_ONCE: Final = "/each-task-at-once"
@@ -76,18 +80,18 @@ def reads_of(
     tenant_id: str,
     monkeypatch: pytest.MonkeyPatch,
     app: FastAPI,
-    paths: Mapping[str, str],
+    sent: Mapping[str, Sent],
     count: Count,
 ) -> dict[str, Reads]:
-    """What one request of each route in `paths` did in `tenant_id`. Fails on a path that does
-    not answer `200`."""
+    """What one request of each route in `sent` did in `tenant_id`, sent in the order of `sent`.
+    Fails on a request that does not answer a `2xx`."""
     found: dict[str, Reads] = {}
     with served(where, tenant_id, monkeypatch, app) as client:
-        for route, path in sorted(paths.items()):
+        for route, request in sent.items():
             count.clear()
-            answered = client.get(path)
-            assert answered.status_code == 200, (
-                f"{path} answered {answered.status_code} for {route}: {answered.text}"
+            answered = client.request(method_of(route), request.path, json=request.body)
+            assert answered.is_success, (
+                f"{request.path} answered {answered.status_code} for {route}: {answered.text}"
             )
             found[route] = Reads(
                 count.statements, count.connections, count.most_held, count.repeated()
@@ -235,51 +239,79 @@ async def writes_inside_a_read(request: Request, principal: PrincipalDep) -> int
     return tasks
 
 
-def test_no_get_route_reads_more_past_a_page_than_at_one_row(
-    provisioned: Provisioned, monkeypatch: pytest.MonkeyPatch, count: Count
-) -> None:
-    (one, one_paths), (page, page_paths) = tenants(provisioned)
-    app = create_app()
-    routes = read_by_get(app) - set(NOT_READ_YET)
-    for named, listed in (
-        ("GROWS_WITH_ROWS", GROWS_WITH_ROWS),
-        ("REPEATS_A_STATEMENT", REPEATS_A_STATEMENT),
-    ):
-        assert sorted(set(listed) - routes) == [], (
-            f"{named} in tests/integration/filled.py names {sorted(set(listed) - routes)}, which "
-            f"is no GET route that this test reads"
-        )
-    read = {route: path for route, path in one_paths.items() if route in routes}
-    at_one = reads_of(provisioned, one, monkeypatch, app, read, count)
-    past_a_page = reads_of(
-        provisioned,
-        page,
-        monkeypatch,
-        app,
-        {route: page_paths[route] for route in read},
-        count,
-    )
+@dataclass(frozen=True)
+class Kind:
+    """A kind of route that a test sends requests to: its name in a failure, and whether each is a
+    GET route."""
 
-    grew, grew_in_vain = against_the_list(grown(at_one, past_a_page), GROWS_WITH_ROWS)
+    name: str
+    gets: bool
+
+    def of(self, listed: Mapping[str, str]) -> dict[str, str]:
+        """Each entry of `listed` that names a route of this kind."""
+        return {
+            route: why for route, why in listed.items() if (method_of(route) == "GET") == self.gets
+        }
+
+
+GET_ROUTES: Final = Kind("GET route", gets=True)
+WRITE_ROUTES: Final = Kind("write route", gets=False)
+
+
+@dataclass(frozen=True)
+class Tenant:
+    """A tenant, and what a test sends each route in it."""
+
+    id: str
+    requests: Mapping[str, Sent]
+
+
+def assert_a_fixed_count(
+    where: Provisioned,
+    monkeypatch: pytest.MonkeyPatch,
+    app: FastAPI,
+    count: Count,
+    one: Tenant,
+    page: Tenant,
+    kind: Kind,
+) -> None:
+    """Send each request of `one` in its tenant of one row, and each of `page` in its tenant past
+    a page. Fail on a route that reads more past a page than at one row, holds more than `HOLDS`
+    connection at once, or sends a statement twice, unless its list names it. Fail on a list entry
+    of `kind` that names no route of `one`, or a route that does not need it."""
+    lists = {
+        "GROWS_WITH_ROWS": kind.of(GROWS_WITH_ROWS),
+        "REPEATS_A_STATEMENT": kind.of(REPEATS_A_STATEMENT),
+    }
+    for named, listed in lists.items():
+        unsent = sorted(set(listed) - set(one.requests))
+        assert unsent == [], (
+            f"{named} in tests/integration/filled.py names {unsent}, which is no {kind.name} that "
+            f"this test sends a request to"
+        )
+    at_one = reads_of(where, one.id, monkeypatch, app, one.requests, count)
+    past_a_page = reads_of(where, page.id, monkeypatch, app, page.requests, count)
+
+    grew, grew_in_vain = against_the_list(grown(at_one, past_a_page), lists["GROWS_WITH_ROWS"])
     held = held_at_once(at_one, past_a_page)
-    sent_again, sent_again_in_vain = against_the_list(
-        repeated(at_one, past_a_page), REPEATS_A_STATEMENT
+    repeats, repeats_in_vain = against_the_list(
+        repeated(at_one, past_a_page), lists["REPEATS_A_STATEMENT"]
     )
 
     assert grew == {}, (
-        f"Each of these GET routes made more statements or took more connections at {ROWS} rows "
+        f"Each of these {kind.name}s made more statements or took more connections at {ROWS} rows "
         f"than at one, as (at one, at {ROWS}): {grew}. Read each fact of the items of a page in "
         f"one set read, through PostgresDatabase.loader in the store."
     )
     assert held == {}, (
-        f"Each of these GET routes held more than {HOLDS} connection at once: {held}. A unit of "
+        f"Each of these {kind.name}s held more than {HOLDS} connection at once: {held}. A unit of "
         f"work holds one, so each took a connection outside its unit, as "
         f"{UNIT_OF_WORK_MODE_ENV}=evaluate lends one. Run each block of the request on the "
         f"connection of its unit: end a block before the next one starts."
     )
-    assert sent_again == {}, (
-        f"Each of these GET routes sent a statement to the database more than once in one "
-        f"request, as {{route: {{statement: [the code that sent it, each time]}}}}: {sent_again}. "
+    assert repeats == {}, (
+        f"Each of these {kind.name}s sent a statement to the database more than once in one "
+        f"request, as {{route: {{statement: [the code that sent it, each time]}}}}: {repeats}. "
         f"Read the same thing once, read each item's fact in one set read through "
         f"PostgresDatabase.loader."
     )
@@ -287,10 +319,92 @@ def test_no_get_route_reads_more_past_a_page_than_at_one_row(
         f"GROWS_WITH_ROWS in tests/integration/filled.py names {grew_in_vain}. Each read no more "
         f"at {ROWS} rows than at one. Remove each from the list."
     )
-    assert sent_again_in_vain == [], (
-        f"REPEATS_A_STATEMENT in tests/integration/filled.py names {sent_again_in_vain}. Each "
+    assert repeats_in_vain == [], (
+        f"REPEATS_A_STATEMENT in tests/integration/filled.py names {repeats_in_vain}. Each "
         f"sent each statement once. Remove each from the list."
     )
+
+
+def test_no_get_route_reads_more_past_a_page_than_at_one_row(
+    provisioned: Provisioned, monkeypatch: pytest.MonkeyPatch, count: Count
+) -> None:
+    (one, one_paths), (page, page_paths) = tenants(provisioned)
+    app = create_app()
+    routes = read_by_get(app) - set(NOT_READ_YET)
+
+    def read(tenant_id: str, paths: Mapping[str, str]) -> Tenant:
+        return Tenant(tenant_id, {route: Sent(p) for route, p in paths.items() if route in routes})
+
+    assert_a_fixed_count(
+        provisioned,
+        monkeypatch,
+        app,
+        count,
+        read(one, one_paths),
+        read(page, page_paths),
+        GET_ROUTES,
+    )
+
+
+def write_gaps(
+    sent: Mapping[str, Sent], every_write: frozenset[str], not_written: Mapping[str, str]
+) -> dict[str, list[str]]:
+    """Each way that `writes` in `tests/integration/filled.py` and `NOT_WRITTEN_YET` disagree with
+    each write route in `openapi.json`, `every_write`. Each key says what to do."""
+    found = {
+        "Send each route a request from writes": every_write - set(not_written) - set(sent),
+        "Remove each route from NOT_WRITTEN_YET: writes sends it a request": set(sent)
+        & set(not_written),
+        "Remove each route from NOT_WRITTEN_YET: it is no write route": set(not_written)
+        - every_write,
+        "Send nothing to each from writes: openapi.json has no write route for it": set(sent)
+        - every_write,
+    }
+    return {problem: sorted(routes) for problem, routes in found.items() if routes}
+
+
+def test_no_write_route_reads_more_past_a_page_than_at_one_row(
+    provisioned: Provisioned, monkeypatch: pytest.MonkeyPatch, count: Count
+) -> None:
+    (one, _), (page, _) = tenants(provisioned)
+    app = create_app()
+    at_one = asyncio.run(sent_to_writes(provisioned, one))
+    past_a_page = asyncio.run(sent_to_writes(provisioned, page))
+    found = write_gaps(at_one, write_routes(app), NOT_WRITTEN_YET)
+    assert found == {}, f"tests/integration/filled.py disagrees with the app: {found}"
+    assert list(at_one) == list(past_a_page), (
+        f"writes sends {list(at_one)} at one row and {list(past_a_page)} past a page. Send the "
+        f"same routes, in the same order, at each."
+    )
+
+    assert_a_fixed_count(
+        provisioned,
+        monkeypatch,
+        app,
+        count,
+        Tenant(one, at_one),
+        Tenant(page, past_a_page),
+        WRITE_ROUTES,
+    )
+
+
+def test_each_disagreement_of_writes_with_the_app_is_named() -> None:
+    every_write = frozenset({"POST /a", "DELETE /a/{id}", "PATCH /a/{id}"})
+    sent = {"POST /a": Sent("/a"), "DELETE /a/{id}": Sent("/a/1")}
+
+    assert write_gaps(sent, every_write, {"PATCH /a/{id}": "no row to patch yet"}) == {}
+    assert write_gaps(sent, every_write, {}) == {
+        "Send each route a request from writes": ["PATCH /a/{id}"]
+    }
+    assert write_gaps(sent, every_write, {"POST /a": "why", "PATCH /a/{id}": "why"}) == {
+        "Remove each route from NOT_WRITTEN_YET: writes sends it a request": ["POST /a"]
+    }
+    assert write_gaps(sent, every_write, {"PATCH /a/{id}": "why", "PUT /b": "why"}) == {
+        "Remove each route from NOT_WRITTEN_YET: it is no write route": ["PUT /b"]
+    }
+    assert write_gaps({**sent, "PUT /b": Sent("/b")}, every_write, {"PATCH /a/{id}": "why"}) == {
+        "Send nothing to each from writes: openapi.json has no write route for it": ["PUT /b"]
+    }
 
 
 @pytest.mark.parametrize(
@@ -298,6 +412,7 @@ def test_no_get_route_reads_more_past_a_page_than_at_one_row(
     [
         ("GROWS_WITH_ROWS", GROWS_WITH_ROWS),
         ("REPEATS_A_STATEMENT", REPEATS_A_STATEMENT),
+        ("NOT_WRITTEN_YET", NOT_WRITTEN_YET),
     ],
 )
 def test_each_entry_of_a_list_names_its_reason(named: str, listed: Mapping[str, str]) -> None:
@@ -326,7 +441,7 @@ def test_a_read_for_each_item_is_found_and_a_loader_reads_each_set_read_once(
     }
     for path, route in routes.items():
         app.add_api_route(path, route, methods=["GET"])
-    paths = {path: path for path in routes}
+    paths = {path: Sent(path) for path in routes}
 
     at_one = reads_of(provisioned, one, monkeypatch, app, paths, count)
     past_a_page = reads_of(provisioned, page, monkeypatch, app, paths, count)

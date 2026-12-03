@@ -1,11 +1,11 @@
-"""How the tests of what each GET route reads fill a tenant, serve the app, and count what each
+"""How the tests of what each route reads fill a tenant, serve the app, and count what each
 request does on its pooled connections. `tests/integration/test_routes_read_pages.py` and
-`tests/integration/test_routes_read_a_fixed_count.py` read each GET route with it."""
+`tests/integration/test_routes_read_a_fixed_count.py` send each route a request with it."""
 
 import re
 import traceback
-from collections.abc import Generator, Mapping
-from contextlib import contextmanager
+from collections.abc import AsyncGenerator, Generator, Mapping
+from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any, Final
@@ -25,9 +25,10 @@ from app.store.acting import SET_ACTING, SET_TENANT_AND_ACTING
 from app.store.ddl import TENANT_TABLES
 from app.store.jobs import Kinds
 from app.store.pg import Pool, PostgresDatabase
-from app.store.units import Holder
+from app.store.units import READ_METHODS, Holder
 from tests.integration.conftest import ONE_PROCESS, Provisioned
-from tests.integration.filled import filled, reader
+from tests.integration.filled import filled, reader, writes
+from tests.integration.sent import Sent
 from tests.jobs_contract import contract_kinds
 
 READ_ALONE: Final = frozenset({"/reads"})
@@ -156,23 +157,36 @@ def with_contract_kinds(database: Database) -> Kinds:
     return {**kinds(database), **contract_kinds(database)}
 
 
+@asynccontextmanager
+async def opened(where: Provisioned) -> AsyncGenerator[PostgresDatabase]:
+    """A database on `where`, with the template's kinds of job and the contract's, closed after."""
+    database = PostgresDatabase(
+        dsn=where.app_dsn, schema=where.schema, draws=ONE_PROCESS, kinds=with_contract_kinds
+    )
+    try:
+        yield database
+    finally:
+        await database.close()
+
+
 async def fill(
     where: Provisioned, tenant_id: str, rows: int
 ) -> tuple[dict[str, str], dict[str, int]]:
     """The path of each GET route that `filled` answers for `rows`, and the rows of `tenant_id`
     that each tenant table holds after it."""
-    database = PostgresDatabase(
-        dsn=where.app_dsn, schema=where.schema, draws=ONE_PROCESS, kinds=with_contract_kinds
-    )
-    try:
+    async with opened(where) as database:
         paths = await filled(database, tenant_id, rows)
         held: dict[str, int] = {}
         for table in TENANT_TABLES:
             async with database.reading(tenant_id) as conn:
                 held[table] = await conn.fetchval(f'SELECT count(*) FROM "{table}"')
         return paths, held
-    finally:
-        await database.close()
+
+
+async def sent_to_writes(where: Provisioned, tenant_id: str) -> dict[str, Sent]:
+    """What `writes` sends each write route in `tenant_id`, in its order."""
+    async with opened(where) as database:
+        return await writes(database, tenant_id)
 
 
 def short_of(held: Mapping[str, int]) -> dict[str, int]:
@@ -185,6 +199,17 @@ def read_by_get(app: FastAPI) -> frozenset[str]:
     """The template of each GET route in `openapi.json` that the tests read."""
     paths: dict[str, dict[str, Any]] = app.openapi()["paths"]
     return frozenset(path for path, methods in paths.items() if "get" in methods) - READ_ALONE
+
+
+def write_routes(app: FastAPI) -> frozenset[str]:
+    """Each route in `openapi.json` whose method is not in `READ_METHODS`, as `METHOD /path`."""
+    paths: dict[str, dict[str, Any]] = app.openapi()["paths"]
+    return frozenset(
+        f"{method.upper()} {path}"
+        for path, methods in paths.items()
+        for method in methods
+        if method.upper() not in READ_METHODS
+    )
 
 
 @contextmanager

@@ -78,24 +78,31 @@ page could hold every connection of a process.
   a write in the request needs nothing to clear. In a GET request, the snapshot of
   [0033](0033-a-get-request-reads-one-snapshot-and-sends-each-statement-once.md) answers a
   statement that it already answered.
-- **Every GET route reads no more past a page than at one row, on Postgres.**
+- **Every route reads no more past a page than at one row, on Postgres.**
   `tests/integration/test_routes_read_a_fixed_count.py` fills one tenant with one row in each
   table, and one with `ROWS`, past a page. It reads each GET route in `openapi.json` in each
-  tenant. For each request it counts the statements and the pooled connections of the route, and
-  of the tasks and shared work it starts. It also counts the most connections held at once. A
+  tenant. It fills two more tenants in the same way. In each, it sends each write route in
+  `openapi.json` the request that `writes` in `tests/integration/filled.py` names. A write that
+  loops over the rows of a tenant costs as much as a read that loops. So the rule holds for
+  both.
+  For each request it counts the statements and the pooled connections of the route, and of the
+  tasks and shared work it starts. It also counts the most connections held at once. A
   loop of the process, an attempt of a job and work beside the requests are not counted, even
   when they run during the request. So the count does not depend on when they run. The test fails
   when a route makes more statements or takes more connections past a page than at one row. It
-  fails when a request holds more than one connection at once. The count is at the connection, as
-  in 0026, so a new store method cannot escape it.
+  fails when a request holds more than one connection at once. It fails when a request sends one
+  statement text twice, as 0033 says. The count is at the connection, as in 0026, so a new store
+  method cannot escape it.
 - **A route whose reads grew when the project recorded the list stays named, with its reason,
   until its reads do not grow.**
-  `GROWS_WITH_ROWS` in `tests/integration/filled.py` maps a GET route template to its reason. The
-  template ships it empty. It has the rules of `OVER_A_PAGE`: the test fails on a route over the
-  rule that the list does not name, on a listed route that meets the rule, on an entry that is no
-  GET route that the test reads, and on an empty reason. It only shrinks, by the list debt of
-  0026. No list names a route that holds more than one connection at once: a unit of work holds
-  one (0034). `filled` is the project's, as
+  `GROWS_WITH_ROWS` in `tests/integration/filled.py` maps a GET route template, or another route
+  as `METHOD /path`, to its reason. The template ships it empty. It has the rules of
+  `OVER_A_PAGE`: the test fails on a route over the rule that the list does not name, on a listed
+  route that meets the rule, on an entry that is no route that the test sends a request to, and
+  on an empty reason. It only shrinks, by the list debt of 0026. `NOT_WRITTEN_YET` names each
+  write route that `writes` sends nothing yet, with its reason, and only shrinks. No list names a
+  route that holds more than one connection at once: a unit of work holds one (0034). `filled` is
+  the project's, as
   [0015](0015-the-template-owns-the-mechanism-and-the-project-owns-its-list.md) says, and takes
   the number of rows to write.
 - **The test holds itself to its purpose.** A second test adds a route that reads the title of each
