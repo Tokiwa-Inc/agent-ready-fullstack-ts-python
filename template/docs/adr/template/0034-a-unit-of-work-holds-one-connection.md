@@ -100,10 +100,11 @@ start. No check sees such a wait.
   would refuse takes a connection of its own, and a wait inside a block holds the connection.
   `unit of work would refuse` names each. `enforce` is the default. A project whose code takes a
   second connection runs `evaluate` first, fixes each line that the log names, and then enforces.
-- **No GET route holds more than `HOLDS` connection at once, and no list names one that may.**
+- **No route holds more than `HOLDS` connection at once, and no list names one that may.**
   `tests/integration/test_routes_read_a_fixed_count.py` holds this for each GET route that it
-  reads. `MORE_THAN_ONE_CONNECTION` is gone. The test holds itself to its purpose: under
-  `evaluate`, a route that writes inside a read holds two.
+  reads, and for each write route that it sends a request to. `MORE_THAN_ONE_CONNECTION` is gone.
+  The test holds itself to its purpose: under `evaluate`, a route that writes inside a read holds
+  two.
 - **As many units as the pool has connections do not lock it.**
   `test_as_many_units_as_the_pool_lends_each_read_then_write_and_none_waits_for_a_second` runs 3
   units on a pool of 3. Each reads its snapshot, waits until each unit holds a connection, then

@@ -1153,6 +1153,16 @@ What to expect, because it is not all free:
   0.114.0 is compared with nothing, and says so: 0.114.0 to 0.115.1 failed on it with a
   `KeyError`. Run `make openapi` after the update.
 
+- **From 0.116.0 the fixed-count test sends each write route a request too.** An update does not
+  write `backend/tests/integration/filled.py`, so add two names to it. `writes(database,
+  tenant_id)` answers a `Sent` from `tests/integration/sent.py` for each write route, keyed
+  `METHOD /path`, in the order to send them. The template's
+  `template/backend/tests/integration/filled.py`, at the tag that you update to, holds an example.
+  `NOT_WRITTEN_YET: dict[str, str] = {}` names each write route that `writes` sends nothing yet.
+  Add `"NOT_WRITTEN_YET": []` to `backend/.list-debt.json` once it names all it needs to, as the
+  test prints. A write route whose reads grow with its rows, or that sends one statement twice,
+  goes in `GROWS_WITH_ROWS` or `REPEATS_A_STATEMENT` as `METHOD /path`, with its reason.
+
 **If you deleted an entry from `ddl.py`, read this before updating.** Deleting one used to be
 silent. It is not any more: every database that applied that entry reports a key your build no
 longer carries, so `check` refuses to serve it when it changes a table your build creates, and

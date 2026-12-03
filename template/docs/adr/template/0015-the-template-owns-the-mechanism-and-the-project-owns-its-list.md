@@ -37,7 +37,7 @@ and the bullet on `identity_stub` below says why.
 | `tests/models/layers.py`: its model layering | `tests/models/test_layering.py` |
 | `app/locations.py`: each place it writes and reads a stored value, and each table it reads into no model | `app/shapes.py`: `Location`; `tests/integration/test_locations.py` |
 | `tests/shapes/reads.py`: the calls through which it reads a stored value | `tests/shapes/test_stored.py` |
-| `tests/integration/filled.py`: how it fills a tenant with a number of rows, the path of each GET route, who reads, each GET route that may read more than a page, whose reads may grow with its rows, or that may hold more than one connection at once, and each table and GET route that it does not fill or read yet | `tests/integration/test_routes_read_pages.py`, `tests/integration/test_routes_read_a_fixed_count.py`, `tests/test_list_debt.py` |
+| `tests/integration/filled.py`: how it fills a tenant with a number of rows, the path of each GET route, what it sends each write route, who sends each request, each GET route that may read more than a page, each route whose reads may grow with its rows, or that may send one statement twice, and each table, GET route and write route that it does not fill, read or write yet | `tests/integration/test_routes_read_pages.py`, `tests/integration/test_routes_read_a_fixed_count.py`, `tests/test_list_debt.py` |
 | `app/log_lines.py`: its own log lines | `app/log.py`: the format, the request line, the template's lines |
 | `app/jobs.py`: its kinds of job, and the handler of each | `app/store/jobs.py`, `app/store/pg_jobs.py`, `app/worker.py` |
 | `frontend/e2e/signed-in.ts`: how its live specs sign in | the live specs that use its `test` |

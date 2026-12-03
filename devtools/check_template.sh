@@ -936,7 +936,7 @@ need backend/tests/tier.py
 need backend/tests/models/layers.py
 need backend/tests/integration/filled.py
 need backend/tests/integration/test_routes_read_pages.py "It holds every GET route to a page for each read (docs/adr/template/0026)"
-need backend/tests/integration/test_routes_read_a_fixed_count.py "It holds the reads of every GET route to a count that does not grow with its rows (docs/adr/template/0032), and to each statement once (0033)"
+need backend/tests/integration/test_routes_read_a_fixed_count.py "It holds the reads of every GET route and every write route to a count that does not grow with its rows (docs/adr/template/0032), and to each statement once (0033)"
 need backend/tests/integration/test_snapshots_on_postgres.py "It holds a snapshot to READ ONLY and REPEATABLE READ (docs/adr/template/0033)"
 need backend/tests/store/test_units.py "It holds each unit of work to one connection (docs/adr/template/0034)"
 need backend/tests/waits/test_the_only_door.py "It holds each call to a system outside the process to app.waits.waiting (docs/adr/template/0034)"
