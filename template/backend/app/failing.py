@@ -107,3 +107,11 @@ def read_only_causes() -> frozenset[str]:
     """Each cause declared in `DECLARED_IN` that this build reads and does not write."""
     _ = declared()
     return frozenset(_READ_ONLY)
+
+
+def read_only_sentences() -> list[str]:
+    """Each sentence that only a `read_only` cause says. A sentence that a written cause says too
+    is written."""
+    said = declared()
+    written = {sentence for cause, sentence in said.items() if cause not in _READ_ONLY}
+    return sorted({said[cause] for cause in _READ_ONLY} - written)
