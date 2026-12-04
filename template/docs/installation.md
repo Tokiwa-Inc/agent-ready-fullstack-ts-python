@@ -1251,11 +1251,23 @@ What to expect, because it is not all free:
     and `app.store.snapshots` to `app.read_snapshots`. Change each string that names one of them,
     such as a `monkeypatch` target.
 
+- **From 0.123.0 a build serves beside every newer entry.** `app/store/changes.py`,
+  `DECLARED_CHANGES` and `SchemaTooNewError` are gone. `make shapes-check` is the rule for what
+  an older build can serve beside:
+  [adr/template/0003](adr/template/0003-the-application-never-applies-ddl.md). After the update:
+  - Delete each `DECLARED_CHANGES` entry and each import of `SchemaTooNewError` or
+    `app.store.changes`. A missed import fails, and names the module.
+  - Run `make schema`, and commit `deploy/schema.sql`.
+  - Keep the column `applied_once.changes`. A build from 0.115.0 to 0.122.0 reads it, and refuses
+    a newer key whose value is `NULL` or names one of its tables. Each release step now writes the
+    empty array into it for every key, so such a build serves beside each entry that this version
+    applied. Code of your own that writes `applied_once` writes the empty array too.
+
 **If you deleted an entry from `ddl.py`, read this before updating.** Deleting one used to be
 silent. It is not any more: every database that applied that entry reports a key your build no
-longer carries, so `check` refuses to serve it when it changes a table your build creates, and
-`make schema` refuses to forget it. Both name the key. Either put the entry back, or, if you are certain no database ever ran it, delete its
-row from `applied_once` and its line from `backend/.schema-baseline.json` in the same commit.
+longer carries. The `serving` log line names the key, and `make schema` refuses to forget it.
+Either put the entry back, or, if you are certain no database ever ran it, delete its row from
+`applied_once` and its line from `backend/.schema-baseline.json` in the same commit.
 Deleting the demo `tasks` entries after migrating a database with them is the usual way into
 this. [docs/schema.md](schema.md) says what the baseline is and why it refuses.
 

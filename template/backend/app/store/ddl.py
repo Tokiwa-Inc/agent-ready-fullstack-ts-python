@@ -63,18 +63,12 @@ APPLIED_ONCE_DDL = """CREATE TABLE IF NOT EXISTS applied_once (
   changes     text[]
 )"""
 """The ledger. Created before the loop that writes to it, and by the same lock holder. `changes`
-holds the tables an entry changes, from `app/store/changes.py`, and is NULL when the entry may
-change every table."""
+holds the empty array for each key. A build from 0.115.0 to 0.122.0 reads it for each key that it
+does not carry, and refuses the database when it holds `NULL` or a table that the build creates."""
 
 LEDGER_CHANGES_DDL = "ALTER TABLE applied_once ADD COLUMN IF NOT EXISTS changes text[]"
 """The repair of a ledger created before it held `changes`. Every `apply` runs it after
 `APPLIED_ONCE_DDL`."""
-
-DECLARED_CHANGES: dict[str, frozenset[str]] = {}
-"""The tables an entry changes, by key, for an entry that `app/store/changes.py` cannot read.
-Without a declaration, such an entry may change every table, and every older build refuses the
-database once it is applied. A declaration for an entry that the reader reads is refused, and so
-is a table that no entry creates."""
 
 SCHEMA: list[tuple[str, str]] = [
     (

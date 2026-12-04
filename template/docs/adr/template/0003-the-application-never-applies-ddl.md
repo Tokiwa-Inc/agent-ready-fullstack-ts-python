@@ -1,4 +1,4 @@
-# 0003. The application never applies DDL, and it refuses a schema that changes a table it creates
+# 0003. The application never applies DDL, and it serves beside a newer entry
 
 Date: 2026-10-05
 
@@ -24,10 +24,16 @@ project then asserts compatibility by hand to get past it. One project generated
 template did that with a digest of its schema and a list of digests that may serve. The digest
 changed far more often than the schema, and the list stopped its releases three times in two days.
 
-An older build does not read a table that it does not create. So an entry that only adds a table,
-a nullable column or an index does not affect it. An entry that changes a table the older build
-creates can refuse its writes, or change the rows it reads, and the write still reports success.
-The difference is in the entry itself, so a reader of the SQL can decide it, and a person does not.
+From 0.115.0 to 0.122.0, the template read each entry's SQL for the tables it changes, and a
+build refused a newer entry that changes a table the build creates. The form of a statement does
+not say what an older build reads and writes. On 2026-12-04 that project added a nullable column
+with a `CHECK` to a table that the older build writes. The reading said the entry changes the
+table, so the older build refused the database, and every release stopped for about two hours.
+The older build never writes the column, and a null passes the `CHECK`. `make shapes-check` had
+already passed the change:
+[0035](0035-every-place-that-one-build-writes-and-another-reads-has-a-location-and-a-shape.md) and
+[0036](0036-a-build-keeps-a-stored-value-it-does-not-know-and-leaves-it-alone.md) compare what one
+build writes with what the other reads. Two mechanisms answered one question, and they disagreed.
 
 ## Decision
 
@@ -52,31 +58,17 @@ The difference is in the entry itself, so a reader of the SQL can decide it, and
   `apply`.
 - `check` raises `SchemaBehindError` when the ledger lacks an entry this build carries: the
   columns this build names may not exist.
-- **A newer entry passes when it changes no table this build creates.** `changed_tables` in
-  `app/store/changes.py` reads each entry and gives the tables it changes. A statement that only
-  adds changes no table: a new table, an index on plain columns that is not unique, and a column
-  of a built-in type with no constraint. Any other statement changes the table it names, and a
-  foreign key also changes the table it references. An entry that `changed_tables` cannot read
-  may change every table. The decision comes from the SQL, so nobody asserts compatibility by
-  hand.
-- The ledger records what each entry changes, beside its key, in `changes`. An older build
-  does not carry the newer entries, so it reads what they change from there. `apply` records it on
-  every run, and keeps the strictest reading of each key, so an older release step does not undo
-  the reading of a newer one. A row written before the column existed holds `NULL`. Only a build
-  that carries its key reads the column, so nothing reads that row.
-- `check` and `apply` raise `SchemaTooNewError` on a newer entry that changes a table this build
-  creates, or that may change every table. The message names each entry and what it changes.
-  `check` returns `Checked`, whose `newer` names each newer key that it accepted, and the
-  `serving` log line reports them.
-- A table that a changed statement names must be one that the entries create. A table created
-  some other way can be one that an older build reads, so the statement then may change every
-  table.
-- `DECLARED_CHANGES` in `app/store/ddl.py` gives the tables for an entry that `changed_tables`
-  cannot read, such as an entry that a project's own generator writes. `entry_changes` refuses a
-  declaration for an entry that `changed_tables` reads, so the SQL decides wherever it can.
-- `apply` reads the newer entries under the migration lock. Where the ledger holds a newer entry,
-  `apply` leaves the writes withheld from the application role as the newer release step left
-  them. An older build withholds fewer writes than a newer one.
+- **A newer entry passes.** `check` accepts a key that the ledger holds and this build does not
+  carry. `Checked.newer` names each one, and the `serving` log line reports them. `make
+  shapes-check` decides before the merge whether the older build reads and writes what the newer
+  one leaves, and `devtools/upgrade-check.sh` tests it after the merge.
+- The ledger keeps the column `changes`, and `apply` writes the empty array into it for each key.
+  A build from 0.115.0 to 0.122.0 reads the column for each newer key, and refuses `NULL` or a
+  table that it creates. A later release drops the column, once no such build serves.
+- `apply` runs over a newer entry, so a rollback runs the older release step. `apply` reads the
+  ledger under the migration lock. Where the ledger holds a newer entry, `apply` leaves the writes
+  withheld from the application role as the newer release step left them. An older build
+  withholds fewer writes than a newer one.
 - The comparison is the set of applied keys. `_apply_all` runs every entry on every call, under
   an advisory lock, and relies on each entry being idempotent. A key decides the order in which an
   entry runs, never whether it runs.
@@ -113,14 +105,15 @@ The difference is in the entry itself, so a reader of the SQL can decide it, and
   deliverable.
 - **One function with a mode flag, `auto` or `check`.** Each process can reach only one value, so
   the flag is dead configuration that looks like a choice.
-- **Warn when the database is ahead, and serve.** This prevents a crash loop during a rolling
-  deploy. But it serves an entry that changes a table this build writes, and nothing says so.
+- **Read each entry's SQL for the tables it changes, and refuse a newer entry that changes a
+  table this build creates.** 0.115.0 to 0.122.0 did this. It judged a whole table from the form
+  of a statement, and refused entries that the older build reads and writes without harm. Each
+  harmless pattern it learns makes the guess longer and leaves the next one refused.
 - **Refuse every newer entry: an exact match.** Every deploy that adds an entry then has a window
   in which the previous build does not restart. A project that cannot take the window asserts
   compatibility by hand, and that assertion goes wrong where nothing checks it.
-- **Declare each entry as one that adds or one that changes, and lint the declaration.** The
-  lint decides the same question from the same SQL, so the declaration is a second source of
-  truth. A declaration stays only for an entry that `changed_tables` cannot read.
+- **Declare each entry as one that adds or one that changes.** A declaration asserts by hand
+  what an older build does, and nothing checks it.
 - **Record a schema digest, and a list of digests that may serve.** The digest changes with
   inputs that do not change the schema, and each schema change must declare the digest before it.
 - **Tolerate a bounded number of unknown entries.** The bound is a guess about how long a rollout
@@ -139,21 +132,19 @@ The difference is in the entry itself, so a reader of the SQL can decide it, and
   more than once is safe.
 - A skipped release step fails the deploy and corrupts nothing. The new version refuses to start
   and names the entries the database has not applied.
-- An entry that changes a table opens a window in a rolling deploy. After the release step, the
-  database is ahead of every instance of the previous version. `GET /ready` calls `check`, so a
-  platform that probes it takes those instances out of rotation. An instance of the previous
-  version that restarts refuses to start. The window lasts until the rollout replaces the last
-  old instance. Ship such an entry as a release of its own, or make the migration and the rollout
-  one step: scale down, migrate, scale up.
-- An entry that only adds opens no window, and a rollback of the application needs no rollback of
-  the schema. After an entry that changes a table, the previous version refuses to start. Roll
-  the schema back, or roll forward to a fixed build.
-- `changed_tables` sees the schema and not the code. An older build that writes a row without naming
-  its columns, or reads one with `SELECT *`, meets a column it does not know. A value that a newer
-  build writes into a column that an older build reads is a shape:
-  [0035](0035-every-place-that-one-build-writes-and-another-reads-has-a-location-and-a-shape.md).
-- An index on a column that an older build writes can refuse a value too large for the index.
-  `changed_tables` reads a new index that is not unique as one that changes no table.
+- A newer entry does not stop the previous build from starting, and a rollback of the
+  application needs no rollback of the schema.
+- A constraint is not a shape. A `CHECK`, a `NOT NULL`, a unique index or a foreign key that a
+  newer entry adds, and that the writer's type does not state, can refuse a write of the older
+  build. `make shapes-check` does not see it. The write fails and says why, and
+  `devtools/upgrade-check.sh` finds it in the data it runs. State the rule in the writer's type,
+  so the shape carries it.
+- A policy or a trigger is not a shape either. A narrower policy makes the older build read fewer
+  rows, and a trigger can change the rows it writes. Neither raises an error.
+- A column that the older build names only in SQL, as in a `WHERE` or a `JOIN`, has no shape.
+  `test_every_entry_is_additive` keeps it, and the test reads the forms that it names.
+- An older build that writes a row without naming its columns, or reads one with `SELECT *`,
+  meets a column it does not know.
 - A new column lands twice: in its table's `CREATE`, and as a repair entry for a database that
   already has the table. The `CREATE`'s hash is then re-recorded by hand in
   `.schema-baseline.json`, in the same commit as the repair. `ddl.py` states the pattern.
