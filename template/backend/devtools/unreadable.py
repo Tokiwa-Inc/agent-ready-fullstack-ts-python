@@ -284,8 +284,21 @@ def _type_of(value: Any) -> str:
             return "object"
 
 
+FINITE: Final = {"null": [None], "boolean": [True, False]}
+"""The values of each JSON type that has few: a writer of only such types writes only these."""
+
+
+def _finite(writer: dict[str, Any]) -> list[Any] | None:
+    types = _types(writer)
+    if not types or not types <= FINITE.keys():
+        return None
+    return [value for kind in sorted(types) for value in FINITE[kind]]
+
+
 def _enumerated(reader: dict[str, Any], writer: dict[str, Any], path: str) -> list[UnreadableValue]:
     allowed, written = _values(reader), _values(writer)
+    if written is None:
+        written = _finite(writer)
     if written is None:
         return [UnreadableValue(path, "writer-not-enumerated", f"the reader allows only {allowed}")]
     unknown = [value for value in written if value not in (allowed or [])]

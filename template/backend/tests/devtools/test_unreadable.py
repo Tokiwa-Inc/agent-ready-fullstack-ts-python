@@ -225,6 +225,17 @@ def test_a_shared_definition_reports_its_gap_at_each_path_that_uses_it() -> None
     }
 
 
+def test_a_writer_of_null_writes_only_none() -> None:
+    assert unreadable_values({"enum": [None]}, {"type": "null"}) == []
+
+
+def test_a_writer_of_booleans_writes_both() -> None:
+    assert rules(unreadable_values({"enum": [True]}, {"type": "boolean"})) == {
+        ("enum-value-unknown-to-reader", "#")
+    }
+    assert unreadable_values({"enum": [True, False]}, {"type": "boolean"}) == []
+
+
 def test_a_reader_keyword_it_cannot_judge_raises() -> None:
     reader = {"type": "object", "not": {"required": ["a"]}}
     with pytest.raises(UnjudgedKeyword):
