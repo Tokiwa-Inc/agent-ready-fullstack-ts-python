@@ -11,7 +11,7 @@ from app.audit_events import acting_as
 from app.models import PAGE_MAX, CreateTaskBody
 from app.store import Database, TaskStore, paging
 from app.store.pg import Pool
-from app.store.units import Holder
+from app.units import Holder
 from tests.pages import every_event, every_task
 from tests.store_contract import A_REQUEST, ACTOR
 

@@ -3,6 +3,7 @@ runs beside the requests, and work beside the requests reports how it ended. Sha
 run at a time for each key, for the callers that await it, and each wait in a run has a bound
 under the budget."""
 
+import ast
 import asyncio
 import math
 
@@ -28,6 +29,7 @@ from app.waits import (
 )
 from tests.conftest import Logged
 from tests.routed import routed
+from tests.source import APP, Module, modules
 
 PAST_THE_BUDGET = REQUEST_BUDGET_SECONDS + 5
 UNDER_THE_BUDGET = REQUEST_BUDGET_SECONDS - 0.01
@@ -423,3 +425,47 @@ async def test_work_beside_the_requests_that_a_part_starts_is_not_a_part() -> No
         work = beside(waits_briefly(), name="beside a part", within=1.0)
 
     assert await work == "waited"
+
+
+def _name(module: Module) -> str:
+    parts = module.path.relative_to(APP.parent).with_suffix("").parts
+    return ".".join(parts[:-1] if parts[-1] == "__init__" else parts)
+
+
+def _package(module: Module) -> list[str]:
+    name = _name(module).split(".")
+    return name if module.path.name == "__init__.py" else name[:-1]
+
+
+def _imported(module: Module, known: set[str]) -> set[str]:
+    found: set[str] = set()
+    for node in ast.walk(module.tree):
+        if isinstance(node, ast.Import):
+            found |= {alias.name for alias in node.names}
+        elif isinstance(node, ast.ImportFrom):
+            package = _package(module)
+            base = package[: len(package) - node.level + 1] if node.level else []
+            source = ".".join([*base, *(node.module or "").split(".")]).strip(".")
+            found |= {source, *(f"{source}.{alias.name}" for alias in node.names)}
+    with_parents = {
+        ".".join(name.split(".")[:end]) for name in found for end in range(1, name.count(".") + 2)
+    }
+    return with_parents & known
+
+
+def _in_the_store(name: str) -> bool:
+    return name == "app.store" or name.startswith("app.store.")
+
+
+def test_the_waits_and_the_unit_of_work_reach_nothing_in_the_store() -> None:
+    """The waits, the unit of work and the snapshots import no module of the store, directly or
+    through another module of `app/`."""
+    known = {_name(module): module for module in modules()}
+    reached, todo = set[str](), ["app.waits", "app.units", "app.snapshots"]
+    while todo:
+        name = todo.pop()
+        if name not in reached:
+            reached.add(name)
+            todo.extend(_imported(known[name], set(known)))
+
+    assert sorted(name for name in reached if _in_the_store(name)) == []

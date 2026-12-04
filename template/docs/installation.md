@@ -1201,6 +1201,25 @@ What to expect, because it is not all free:
     `Unknown`.
   - A read that keeps an unknown value writes the INFO line `unknown value read`.
 
+- **From 0.119.0 the unit of work is not in the store.** `app/store/units.py` is now
+  `app/units.py`, and `app/store/snapshots.py` is now `app/snapshots.py`. The store imports
+  `app.waits`, and `app.waits` now imports nothing of the store. After the update:
+  - The update deletes `backend/app/store/units.py` and `backend/app/store/snapshots.py`. It
+    deletes them even when you changed them. Before you commit the update, compare each old file
+    with its new one, and move each line you added:
+
+    ```bash
+    git show HEAD:backend/app/store/units.py | diff - backend/app/units.py
+    git show HEAD:backend/app/store/snapshots.py | diff - backend/app/snapshots.py
+    ```
+  - If you have your own `backend/app/units.py` or `backend/app/snapshots.py`, rename yours
+    before the update.
+  - In each import of your own, change `app.store.units` to `app.units`, and
+    `from app.store import units` to `from app import units`. Do the same for `snapshots`. Split
+    an import that names `units` or `snapshots` with other names of `app.store`. Change each
+    string that names `app.store.units` or `app.store.snapshots`, such as a `monkeypatch` target.
+    A missed import fails, and names the module.
+
 **If you deleted an entry from `ddl.py`, read this before updating.** Deleting one used to be
 silent. It is not any more: every database that applied that entry reports a key your build no
 longer carries, so `check` refuses to serve it when it changes a table your build creates, and

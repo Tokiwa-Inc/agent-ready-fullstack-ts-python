@@ -39,13 +39,14 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app import log
 from app.loop_watch import is_own, qualified
-from app.store.snapshots import Kept
+from app.snapshots import Kept
 
 HOLDS: Final = 1
 """The most connections of one database that a unit of work holds at a time."""
 
-PASSED_THROUGH: Final = ("app.store.", "app.waits")
-"""The modules that a block or a wait passes through on its way from the code that asks for it."""
+PASSED_THROUGH: Final = ("app.store", "app.waits", "app.units", "app.snapshots")
+"""The modules and packages that a block or a wait passes through on its way from the code that
+asks for it. A package names each module in it."""
 
 type Opened = Callable[[Any], AbstractAsyncContextManager[Any]]
 """A transaction on a connection: what a block runs in, from its start to its end."""
@@ -281,12 +282,14 @@ def _code() -> tuple[str | None, int | None]:
     `PASSED_THROUGH`: the code that uses the database, or that waits."""
     frame: FrameType | None = inspect.currentframe()
     while frame is not None:
-        if is_own(frame) and not str(frame.f_globals.get("__name__", "")).startswith(
-            PASSED_THROUGH
-        ):
+        if is_own(frame) and not _passes_through(str(frame.f_globals.get("__name__", ""))):
             return qualified(frame), frame.f_lineno
         frame = frame.f_back
     return None, None
+
+
+def _passes_through(module: str) -> bool:
+    return any(module == held or module.startswith(f"{held}.") for held in PASSED_THROUGH)
 
 
 @dataclass

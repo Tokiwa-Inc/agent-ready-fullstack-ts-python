@@ -24,7 +24,7 @@ from app.deps import PrincipalDep, database_of
 from app.main import create_app
 from app.models import PAGE_MAX, TaskPage
 from app.store.pg import PostgresDatabase
-from app.store.units import HOLDS
+from app.units import HOLDS
 from app.waits import SharedWork, beside
 from tests.integration.conftest import Provisioned
 from tests.integration.filled import (

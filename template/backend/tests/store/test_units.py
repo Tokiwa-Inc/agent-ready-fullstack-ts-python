@@ -14,11 +14,10 @@ from fastapi.responses import StreamingResponse
 from fastapi.testclient import TestClient
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from app import log
+from app import log, units
 from app.pacing import yield_now
-from app.store import units
 from app.store.loads import loader_of, loading
-from app.store.units import BlockInsideABlock, HeldAcrossAWait, Holder, Need
+from app.units import BlockInsideABlock, HeldAcrossAWait, Holder, Need
 from app.waits import SharedWork, beside, waiting
 from tests.conftest import Logged
 

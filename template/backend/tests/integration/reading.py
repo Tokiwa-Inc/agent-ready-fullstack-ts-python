@@ -25,7 +25,7 @@ from app.store.acting import SET_ACTING, SET_TENANT_AND_ACTING
 from app.store.ddl import TENANT_TABLES
 from app.store.jobs import Kinds
 from app.store.pg import Pool, PostgresDatabase
-from app.store.units import Holder
+from app.units import Holder
 from tests.integration.conftest import ONE_PROCESS, Provisioned
 from tests.integration.filled import filled, reader, writes
 from tests.integration.sent import Sent

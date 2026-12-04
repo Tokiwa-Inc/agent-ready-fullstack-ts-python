@@ -5,7 +5,7 @@ from fastapi import APIRouter, FastAPI, Request
 from fastapi.responses import JSONResponse
 from starlette.types import Lifespan
 
-from app import admission, audit_events, log, reads, request_events, response_bound, waits
+from app import admission, audit_events, log, reads, request_events, response_bound, units, waits
 from app.identity.shared import Unauthenticated
 from app.lifespan import lifespan
 from app.models import ErrorBody
@@ -17,7 +17,7 @@ from app.refusal import (
     responses,
 )
 from app.routes import public, tenant
-from app.store import DatabaseUnavailable, loads, units
+from app.store import DatabaseUnavailable, loads
 from app.wiring import (
     TelemetrySettings,
     build_admission,

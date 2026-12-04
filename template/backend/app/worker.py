@@ -26,7 +26,7 @@ from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
 
-from app import log
+from app import log, units
 from app.audit_events import acting_as
 from app.environment import refuse_development_settings
 from app.failing import AttemptsSpent
@@ -34,7 +34,7 @@ from app.loop_watch import LoopWatch
 from app.loops import DatabaseGone, rounds
 from app.models import Failure
 from app.pacing import backoff, every
-from app.store import DatabaseUnavailable, units
+from app.store import DatabaseUnavailable
 from app.store.jobs import (
     MAX_ATTEMPTS,
     Asked,

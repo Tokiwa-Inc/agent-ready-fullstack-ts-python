@@ -59,14 +59,14 @@ In production one start sent about 790 statements and took 4.4 s to 6.3 s.
   not READ ONLY, because Postgres refuses the `FOR KEY SHARE` that holds the claim in a READ ONLY
   transaction.
 - **In an HTTP request, `reading` lends one snapshot, on the connection of the request's unit of
-  work.** A request that writes reads it too. `app/store/units.py` opens it at the first read: one
+  work.** A request that writes reads it too. `app/units.py` opens it at the first read: one
   transaction, READ ONLY and REPEATABLE READ, of the tenant that the read names. Each read of the
   snapshot sees the same data. A read of another tenant points the snapshot at that tenant
   ([0034](0034-a-unit-of-work-holds-one-connection.md)).
 - **Each read of a snapshot runs on its one connection, one at a time.** A read waits until the
   read before it ends. The items of a page in one `asyncio.TaskGroup` share the connection, so
   the reads of the snapshot hold one connection.
-- **A snapshot keeps each answer, for each tenant.** `Kept` in `app/store/snapshots.py` answers a
+- **A snapshot keeps each answer, for each tenant.** `Kept` in `app/snapshots.py` answers a
   `fetch`, `fetchrow` or `fetchval` that it already answered: the same method, statement text and
   arguments, each argument with its type. A list, tuple, set or dict is an argument by what it
   holds. An argument that cannot be kept, such as a `bytearray`, raises `TypeError`. The keep is at

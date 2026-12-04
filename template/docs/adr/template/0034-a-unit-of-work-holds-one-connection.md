@@ -37,12 +37,16 @@ start. No check sees such a wait.
 ## Decision
 
 - **A unit of work is what one request, one attempt of a job, one run of shared work, or one task
-  of work beside the requests does on the database.** `app/store/units.py` holds it. The boundary
+  of work beside the requests does on the database.** `app/units.py` holds it. The boundary
   opens it: `UnitPerRequest` for each HTTP request, `run` in `app/worker.py` for each attempt and
   `_renew` for each renewal of its lease, and `_started` in `app/waits.py` for each run and each
   task. A part of `GET /reads` is a request,
   so it is a unit of its own. A turn of a loader runs in the unit of its callers, through
   `SharedWork(..., in_the_callers_unit=True)`.
+- **The unit of work and the waits import nothing of the store.** The store imports both, so
+  `app/units.py`, `app/snapshots.py` and `app/waits.py` are below it, and none of them is in an
+  import cycle with the store. `test_the_waits_and_the_unit_of_work_reach_nothing_in_the_store` holds
+  this.
 - **A unit holds at most `HOLDS` connection of each database at a time.** `lent`, `connection`,
   `reading` and `scoped` of `PostgresDatabase` each run a block through `units.block`. `Pool` in
   `app/store/pg.py` is the one place that takes a connection from asyncpg and gives it back, and
@@ -67,7 +71,7 @@ start. No check sees such a wait.
   and `reading` one that is READ ONLY. A request that writes is not one transaction.
 - **Each block takes the connection from the pool when it starts, and gives it back when it
   ends.** So a unit that waits between two blocks holds no connection, whatever it waits on.
-  `Held._ended_a_block` in `app/store/units.py` gives it back.
+  `Held._ended_a_block` in `app/units.py` gives it back.
   `test_a_unit_that_waits_on_an_event_between_two_blocks_holds_no_connection` and
   `test_units_that_wait_between_two_blocks_share_one_connection_and_none_times_out` hold this.
 - **An HTTP request holds its connection between blocks, until it ends, its response starts, or
