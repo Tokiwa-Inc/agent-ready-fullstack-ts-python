@@ -2,15 +2,17 @@
 and how an attempt ends. `docs/adr/template/0027`."""
 
 import math
+from typing import get_args
 
 import pytest
 from pydantic import ValidationError
 
 from app.failing import AttemptsSpent
 from app.identity.shared import Actor
-from app.models import Job, JsonObject
+from app.models import Job, JobState, JsonObject
 from app.opened import Unknown
 from app.store import DatabaseUnavailable
+from app.store.job_lifecycle import JOB_MOVES, JOB_START, JobEvent, JobMoveRefused, job_moved
 from app.store.jobs import (
     Asked,
     Deferred,
@@ -123,3 +125,16 @@ def test_a_stored_failure_that_is_no_cause_and_no_class_name_raises(stored: str)
 
     with pytest.raises(ValidationError, match="is not a declared cause"):
         _ = JOBS.read({**row, "failure": {"cause": stored_cause(stored)}}, as_=Job)
+
+
+def test_the_moves_of_a_job_name_every_state_a_job_reads_as() -> None:
+    named = {JOB_START} | {move.arrives for move in JOB_MOVES.values()}
+
+    assert named == set(get_args(JobState))
+
+
+@pytest.mark.parametrize("ended", ["done", "dead"])
+@pytest.mark.parametrize("event", get_args(JobEvent))
+def test_an_ended_job_does_not_move_again(ended: JobState, event: JobEvent) -> None:
+    with pytest.raises(JobMoveRefused):
+        _ = job_moved(ended, event)

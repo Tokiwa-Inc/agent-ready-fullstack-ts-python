@@ -23,6 +23,7 @@ from app.audit_events import acting_as
 from app.failing import AttemptsSpent, Internal
 from app.identity.shared import SENTINEL_TENANT, Actor
 from app.models import CreateTaskBody, Failure, Job, JsonObject
+from app.store.job_lifecycle import JobMoveRefused
 from app.store.jobs import (
     MAX_ATTEMPTS,
     Claim,
@@ -333,6 +334,40 @@ async def test_an_end_whose_lease_ended_writes_nothing_after_another_worker_clai
     assert job is not None
     assert job.state == "pending"
     assert await claims.claim([A_KIND]) is None
+
+
+@pytest.mark.parametrize("ending", ["done", "dead"])
+async def test_an_end_of_a_job_that_is_no_longer_pending_is_refused_and_writes_nothing(
+    opened: Callable[[Run], PostgresDatabase], provisioned: Provisioned, ending: str
+) -> None:
+    database = opened(ends_at_once)
+    claims = JobClaims(database, LONG)
+    asked = await database.jobs(SENTINEL_TENANT).ask(A_KIND, {})
+    held = await claims.claim([A_KIND])
+    assert held is not None
+    conn: Any = await acting_on(await connect(provisioned.admin_dsn))
+    try:
+        await conn.execute(
+            f"UPDATE \"{provisioned.schema}\".jobs SET state = 'done', outcome = '{{}}'::jsonb"
+            " WHERE id = $1",
+            UUID(asked.id),
+        )
+    finally:
+        await conn.close()
+    ends: dict[str, Callable[[Claim], Awaitable[None]]] = {
+        "done": lambda claim: claims.done(claim, {"ended": True}),
+        "dead": lambda claim: claims.dead(claim, "TooLate", reported),
+    }
+
+    end = ends[ending]
+    with fenced(held), pytest.raises(JobMoveRefused):
+        await end(held)
+
+    job = await database.jobs(SENTINEL_TENANT).read(asked.id)
+    assert job is not None
+    assert (job.state, job.outcome, job.failure) == ("done", {}, None)
+    with fenced(held):
+        await claims.again(held)
 
 
 async def test_a_job_that_failed_is_tried_again_once_its_delay_has_passed(

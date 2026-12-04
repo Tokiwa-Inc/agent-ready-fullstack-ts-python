@@ -15,6 +15,16 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from app.models import JsonObject
+from app.store.job_lifecycle import (
+    CLAIM_ENDED,
+    CLAIM_READY,
+    CLAIM_RUNNING,
+    CLAIMED,
+    JOB_DIED,
+    JOB_DONE,
+    READY_AGAIN,
+    JobMoveRefused,
+)
 from app.store.jobs import LEASES, Asked, Claim, LeaseLost, Leases, encoded
 from app.store.locations import JOBS
 from app.store.pg import (
@@ -25,35 +35,52 @@ from app.store.pg import (
     wakes,
 )
 
+
+def _among(states: frozenset[str]) -> str:
+    return ", ".join(f"'{one}'" for one in sorted(states))
+
+
 _CLAIM = (
-    "UPDATE job_claims SET state = 'running', token = $1, "
+    f"UPDATE job_claims SET state = '{CLAIMED.arrives}', token = $1, "
     "lease_ends = now() + make_interval(secs => $2), attempts = attempts + 1, "
     "key_digest = NULL "
     "WHERE id = (SELECT id FROM job_claims WHERE kind = ANY($3::text[]) AND ("
-    "(state = 'ready' AND ready_at <= now()) OR (state = 'running' AND lease_ends <= now())) "
+    f"(state = '{CLAIM_READY}' AND ready_at <= now()) "
+    f"OR (state = '{CLAIM_RUNNING}' AND lease_ends <= now())) "
     "ORDER BY ready_at LIMIT 1 FOR UPDATE SKIP LOCKED) "
     "RETURNING id, tenant_id, kind, attempts"
 )
 _RENEW = (
     "UPDATE job_claims SET lease_ends = now() + make_interval(secs => $3) "
-    "WHERE id = $1 AND token = $2 AND state = 'running' AND lease_ends > now() RETURNING id"
+    f"WHERE id = $1 AND token = $2 AND state = '{CLAIM_RUNNING}' AND lease_ends > now() "
+    "RETURNING id"
 )
 _ASKED = (
     "SELECT input, actor_issuer, actor_subject, actor_name, on_behalf_of_issuer, "
     "on_behalf_of_subject, on_behalf_of_name FROM jobs WHERE id = $1"
 )
-_DONE = "UPDATE jobs SET state = 'done', outcome = $2::jsonb WHERE id = $1"
-_DEAD = "UPDATE jobs SET state = 'dead', failure = $2 WHERE id = $1"
-_ENDED = "UPDATE job_claims SET state = 'ended', token = NULL, lease_ends = NULL WHERE id = $1"
+_DONE = (
+    f"UPDATE jobs SET state = '{JOB_DONE.arrives}', outcome = $2::jsonb "
+    f"WHERE id = $1 AND state IN ({_among(JOB_DONE.leaves)})"
+)
+_DEAD = (
+    f"UPDATE jobs SET state = '{JOB_DIED.arrives}', failure = $2 "
+    f"WHERE id = $1 AND state IN ({_among(JOB_DIED.leaves)})"
+)
+_ENDED = (
+    f"UPDATE job_claims SET state = '{CLAIM_ENDED.arrives}', token = NULL, lease_ends = NULL "
+    f"WHERE id = $1 AND state IN ({_among(CLAIM_ENDED.leaves)})"
+)
 _AGAIN = (
-    "UPDATE job_claims SET state = 'ready', token = NULL, lease_ends = NULL, "
-    "ready_at = now() + make_interval(secs => $2), attempts = attempts - $3 WHERE id = $1"
+    f"UPDATE job_claims SET state = '{READY_AGAIN.arrives}', token = NULL, lease_ends = NULL, "
+    "ready_at = now() + make_interval(secs => $2), attempts = attempts - $3 "
+    f"WHERE id = $1 AND state IN ({_among(READY_AGAIN.leaves)})"
 )
 _NEXT = (
     "SELECT extract(epoch FROM min(next) - now()) FROM ("
-    "SELECT ready_at AS next FROM job_claims WHERE state = 'ready' "
+    f"SELECT ready_at AS next FROM job_claims WHERE state = '{CLAIM_READY}' "
     "AND kind = ANY($1::text[]) UNION ALL "
-    "SELECT lease_ends FROM job_claims WHERE state = 'running' AND lease_ends > now() "
+    f"SELECT lease_ends FROM job_claims WHERE state = '{CLAIM_RUNNING}' AND lease_ends > now() "
     "AND kind = ANY($1::text[])) AS later"
 )
 
@@ -106,27 +133,27 @@ class JobClaims:
     async def done(self, claim: Claim, outcome: JsonObject) -> None:
         """End the job of `claim` with `outcome`."""
         async with self.database.scoped(claim.tenant_id) as conn:
-            await conn.execute(_DONE, UUID(claim.id), encoded(outcome))
-            await conn.execute(_ENDED, UUID(claim.id))
+            await _moved(conn, _DONE, claim, encoded(outcome))
+            await _moved(conn, _ENDED, claim)
 
     async def dead(self, claim: Claim, cause: str, report: Callable[[], Awaitable[None]]) -> None:
         """End the job of `claim` as dead, for `cause`, and await `report` in the same transaction.
         When `report` raises, the transaction rolls back and the job is not dead."""
         async with self.database.scoped(claim.tenant_id) as conn:
-            await conn.execute(_DEAD, UUID(claim.id), cause)
-            await conn.execute(_ENDED, UUID(claim.id))
+            await _moved(conn, _DEAD, claim, cause)
+            await _moved(conn, _ENDED, claim)
             await report()
 
     async def again(self, claim: Claim) -> None:
         """Make the job of `claim` ready again, after `Leases.retry_in` its attempts."""
         async with self.database.scoped(claim.tenant_id) as conn:
-            await conn.execute(_AGAIN, UUID(claim.id), self.leases.retry_in(claim.attempts), 0)
+            await _moved(conn, _AGAIN, claim, self.leases.retry_in(claim.attempts), 0)
 
     async def deferred(self, claim: Claim, after: float) -> None:
         """Make the job of `claim` ready again after `after` seconds, and do not count the
         attempt."""
         async with self.database.scoped(claim.tenant_id) as conn:
-            await conn.execute(_AGAIN, UUID(claim.id), after, 1)
+            await _moved(conn, _AGAIN, claim, after, 1)
 
     async def next_claim_within(self, kinds: Iterable[str]) -> float | None:
         """The seconds until a job of one of `kinds` is ready, or a lease of one ends: the next
@@ -173,3 +200,10 @@ class JobClaims:
 
     def _lost(self, how: str) -> ConnectionLost:
         return ConnectionLost(f"the LISTEN connection {how}", retry_after=self.database.retry_after)
+
+
+async def _moved(conn: Any, statement: str, claim: Claim, *values: object) -> None:
+    """Run the move `statement` on the job of `claim`. Raises `JobMoveRefused` where the job or
+    its claim is in no state the move leaves, so the statement wrote no row."""
+    if await conn.execute(statement, UUID(claim.id), *values) != "UPDATE 1":
+        raise JobMoveRefused(f"job {claim.id} or its claim is in no state the move leaves")
