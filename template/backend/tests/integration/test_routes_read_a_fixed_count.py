@@ -34,6 +34,8 @@ from tests.integration.filled import (
     NOT_WRITTEN_YET,
     REPEATS_A_STATEMENT,
     ROWS,
+    WRITES_GROW_WITH_ROWS,
+    WRITES_REPEAT_A_STATEMENT,
 )
 from tests.integration.reading import (
     Count,
@@ -240,22 +242,35 @@ async def writes_inside_a_read(request: Request, principal: PrincipalDep) -> int
 
 
 @dataclass(frozen=True)
-class Kind:
-    """A kind of route that a test sends requests to: its name in a failure, and whether each is a
-    GET route."""
+class Listed:
+    """A list of `tests/integration/filled.py`: its name, and each route it names, with the
+    reason."""
 
     name: str
-    gets: bool
-
-    def of(self, listed: Mapping[str, str]) -> dict[str, str]:
-        """Each entry of `listed` that names a route of this kind."""
-        return {
-            route: why for route, why in listed.items() if (method_of(route) == "GET") == self.gets
-        }
+    routes: Mapping[str, str]
 
 
-GET_ROUTES: Final = Kind("GET route", gets=True)
-WRITE_ROUTES: Final = Kind("write route", gets=False)
+@dataclass(frozen=True)
+class Kind:
+    """A kind of route that a test sends requests to. `name` names the kind in a failure. `grows`
+    names each route whose reads may grow with its rows. `repeats` names each route that may send
+    one statement more than once."""
+
+    name: str
+    grows: Listed
+    repeats: Listed
+
+
+GET_ROUTES: Final = Kind(
+    "GET route",
+    Listed("GROWS_WITH_ROWS", GROWS_WITH_ROWS),
+    Listed("REPEATS_A_STATEMENT", REPEATS_A_STATEMENT),
+)
+WRITE_ROUTES: Final = Kind(
+    "write route",
+    Listed("WRITES_GROW_WITH_ROWS", WRITES_GROW_WITH_ROWS),
+    Listed("WRITES_REPEAT_A_STATEMENT", WRITES_REPEAT_A_STATEMENT),
+)
 
 
 @dataclass(frozen=True)
@@ -279,24 +294,18 @@ def assert_a_fixed_count(
     a page. Fail on a route that reads more past a page than at one row, holds more than `HOLDS`
     connection at once, or sends a statement twice, unless its list names it. Fail on a list entry
     of `kind` that names no route of `one`, or a route that does not need it."""
-    lists = {
-        "GROWS_WITH_ROWS": kind.of(GROWS_WITH_ROWS),
-        "REPEATS_A_STATEMENT": kind.of(REPEATS_A_STATEMENT),
-    }
-    for named, listed in lists.items():
-        unsent = sorted(set(listed) - set(one.requests))
+    for listed in (kind.grows, kind.repeats):
+        unsent = sorted(set(listed.routes) - set(one.requests))
         assert unsent == [], (
-            f"{named} in tests/integration/filled.py names {unsent}, which is no {kind.name} that "
-            f"this test sends a request to"
+            f"{listed.name} in tests/integration/filled.py names {unsent}, "
+            f"which is no {kind.name} that this test sends a request to"
         )
     at_one = reads_of(where, one.id, monkeypatch, app, one.requests, count)
     past_a_page = reads_of(where, page.id, monkeypatch, app, page.requests, count)
 
-    grew, grew_in_vain = against_the_list(grown(at_one, past_a_page), lists["GROWS_WITH_ROWS"])
+    grew, grew_in_vain = against_the_list(grown(at_one, past_a_page), kind.grows.routes)
     held = held_at_once(at_one, past_a_page)
-    repeats, repeats_in_vain = against_the_list(
-        repeated(at_one, past_a_page), lists["REPEATS_A_STATEMENT"]
-    )
+    repeats, repeats_in_vain = against_the_list(repeated(at_one, past_a_page), kind.repeats.routes)
 
     assert grew == {}, (
         f"Each of these {kind.name}s made more statements or took more connections at {ROWS} rows "
@@ -316,12 +325,12 @@ def assert_a_fixed_count(
         f"PostgresDatabase.loader."
     )
     assert grew_in_vain == [], (
-        f"GROWS_WITH_ROWS in tests/integration/filled.py names {grew_in_vain}. Each read no more "
-        f"at {ROWS} rows than at one. Remove each from the list."
+        f"{kind.grows.name} in tests/integration/filled.py names {grew_in_vain}. Each read no "
+        f"more at {ROWS} rows than at one. Remove each from the list."
     )
     assert repeats_in_vain == [], (
-        f"REPEATS_A_STATEMENT in tests/integration/filled.py names {repeats_in_vain}. Each "
-        f"sent each statement once. Remove each from the list."
+        f"{kind.repeats.name} in tests/integration/filled.py names {repeats_in_vain}. Each sent "
+        f"each statement once. Remove each from the list."
     )
 
 
@@ -412,6 +421,8 @@ def test_each_disagreement_of_writes_with_the_app_is_named() -> None:
     [
         ("GROWS_WITH_ROWS", GROWS_WITH_ROWS),
         ("REPEATS_A_STATEMENT", REPEATS_A_STATEMENT),
+        ("WRITES_GROW_WITH_ROWS", WRITES_GROW_WITH_ROWS),
+        ("WRITES_REPEAT_A_STATEMENT", WRITES_REPEAT_A_STATEMENT),
         ("NOT_WRITTEN_YET", NOT_WRITTEN_YET),
     ],
 )

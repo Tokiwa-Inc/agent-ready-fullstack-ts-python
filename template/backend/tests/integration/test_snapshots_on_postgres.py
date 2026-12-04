@@ -1,5 +1,5 @@
 """A snapshot on Postgres: one transaction, READ ONLY and REPEATABLE READ, on the one connection
-of a GET request's unit of work, that sees no write committed after it opened, except one the
+of an HTTP request's unit of work, that sees no write committed after it opened, except one the
 request made itself. `docs/adr/template/0033` and `0034`."""
 
 import asyncio

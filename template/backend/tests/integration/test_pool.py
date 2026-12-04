@@ -418,7 +418,7 @@ async def test_units_that_wait_between_two_blocks_share_one_connection_and_none_
     each_read = asyncio.Barrier(at_once)
 
     async def reads_waits_then_writes(n: int) -> None:
-        async with a_unit("POST /screenshot", reads_a_snapshot=False):
+        async with a_unit("job screenshot", reads_a_snapshot=False):
             async with database.reading(TENANT) as conn:
                 _ = await conn.fetchval("SELECT count(*) FROM tasks")
             _ = await each_read.wait()

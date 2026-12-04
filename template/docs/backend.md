@@ -244,32 +244,34 @@ backend/
   route what `writes` in `tests/integration/filled.py` names, at one row and past a page. It fails
   on a route that makes more statements or takes more connections past a page, and on one that
   holds more than one connection at once. Give each new write route a request in `writes`.
-  `GROWS_WITH_ROWS` in `tests/integration/filled.py` names each route whose reads grew when the
-  project recorded it, and only shrinks. No list names a route that holds more than one connection.
+  `GROWS_WITH_ROWS` and `WRITES_GROW_WITH_ROWS` in `tests/integration/filled.py` name each route
+  whose reads grew when the project recorded it, and only shrink. No list names a route that holds
+  more than one connection.
   [adr/template/0032](adr/template/0032-a-request-s-reads-do-not-grow-with-its-rows.md) says why.
 - **A unit of work holds one connection.** Each request, attempt of a job, run of shared work and
   task of work beside the requests is a unit of work. It holds at most one connection, and only
-  while a block runs: each store call is a block. A GET or HEAD request holds its connection until
-  its response starts. Call a system outside the process only inside `app.waits.waiting`, which
+  while a block runs: each store call is a block. An HTTP request holds its connection until its
+  response starts. Call a system outside the process only inside `app.waits.waiting`, which
   gives that connection back first. `tests/waits/test_the_only_door.py` holds this for each
   client of a module that it names. A block that cannot share the transaction of the block it is
   inside raises `BlockInsideABlock`, and `UNIT_OF_WORK_MODE=evaluate` reports it in place of the
   refusal. Never take a connection from asyncpg: only `Pool` in `app/store/pg.py` does.
   [adr/template/0034](adr/template/0034-a-unit-of-work-holds-one-connection.md)
   says why.
-- **A GET request reads one snapshot, and sends each statement once.** A Postgres store method
-  that only reads takes `self._database.reading(self._tenant_id)`, and one that writes takes
-  `scoped`. `reading` is READ ONLY, so a write through it fails. In a GET request, every read
-  runs on the request's snapshot, one at a time, and points it at the tenant that the read names.
-  A repeated statement with the same arguments answers from what the snapshot kept. Change no
-  value that a read answers. A write in a GET request ends the snapshot first, and the next read
-  sees it. Take `scoped` only to write. Start no task that reads, and wait for no loader, inside
-  a `reading` block: `BlockInsideABlock` refuses it.
+- **A request reads one snapshot until it writes, and sends each statement once.** A Postgres store
+  method that only reads takes `self._database.reading(self._tenant_id)`, and one that writes takes
+  `scoped`. `reading` is READ ONLY, so a write through it fails. In a request of any method, every
+  read runs on the request's snapshot, one at a time, and points it at the tenant that the read
+  names. A repeated statement with the same arguments answers from what the snapshot kept. Change no
+  value that a read answers. A write ends the snapshot first, and the next read sees it. A read
+  before the write sees the data as it was at the first read, so a write that must act on the
+  current value checks it in its own statement. Take `scoped` only to write. Start no task that
+  reads, and wait for no loader, inside a `reading` block: `BlockInsideABlock` refuses it.
   `tests/integration/test_routes_read_a_fixed_count.py` fails on a route that sends one statement
-  text more than once in a request, and names the code that sent it. `REPEATS_A_STATEMENT` in
-  `tests/integration/filled.py` names each route that did so when the project recorded it, and
-  only shrinks.
-  [adr/template/0033](adr/template/0033-a-get-request-reads-one-snapshot-and-sends-each-statement-once.md)
+  text more than once in a request, and names the code that sent it. `REPEATS_A_STATEMENT` and
+  `WRITES_REPEAT_A_STATEMENT` in `tests/integration/filled.py` name each route that did so when the
+  project recorded it, and only shrink.
+  [adr/template/0033](adr/template/0033-a-request-reads-one-snapshot-until-it-writes-and-sends-each-statement-once.md)
   says why.
 - A policy compares `tenant_id` to `current_setting`, as `app/store/ddl.py` writes it. A join or a function that reads
   the row makes Postgres evaluate it for every row, and the index cannot help.

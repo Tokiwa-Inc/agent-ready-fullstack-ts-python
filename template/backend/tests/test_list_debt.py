@@ -25,6 +25,8 @@ from tests.integration.filled import (
     OVER_A_PAGE,
     REPEATS_A_STATEMENT,
     UNBOUNDED_ANSWERS,
+    WRITES_GROW_WITH_ROWS,
+    WRITES_REPEAT_A_STATEMENT,
 )
 
 LIST_DEBT: Final = ".list-debt.json"
@@ -41,6 +43,8 @@ NAMED: Final[Mapping[str, Collection[str]]] = {
     "NOT_WRITTEN_YET": NOT_WRITTEN_YET,
     "UNBOUNDED_ANSWERS": UNBOUNDED_ANSWERS,
     "NOT_LOCATED_YET": NOT_LOCATED_YET,
+    "WRITES_GROW_WITH_ROWS": WRITES_GROW_WITH_ROWS,
+    "WRITES_REPEAT_A_STATEMENT": WRITES_REPEAT_A_STATEMENT,
 }
 """Each list that names its entries. The list debt holds each as a list of entries."""
 

@@ -143,8 +143,8 @@ def a_get() -> AbstractAsyncContextManager[units.Unit]:
     return units.unit(lambda: "GET /things", reads_a_snapshot=True)
 
 
-def a_post() -> AbstractAsyncContextManager[units.Unit]:
-    return units.unit(lambda: "POST /things", reads_a_snapshot=False)
+def an_attempt() -> AbstractAsyncContextManager[units.Unit]:
+    return units.unit(lambda: "job things", reads_a_snapshot=False)
 
 
 async def test_a_get_reads_one_snapshot_on_one_connection_and_sends_each_statement_once() -> None:
@@ -170,7 +170,7 @@ async def test_a_kept_list_of_rows_is_handed_out_as_a_copy() -> None:
 
 async def test_blocks_at_once_take_turns_and_the_unit_holds_one_connection_at_a_time() -> None:
     pool = Pool()
-    async with a_post(), asyncio.TaskGroup() as group:
+    async with an_attempt(), asyncio.TaskGroup() as group:
         for n in range(5):
             _ = group.create_task(fetched(pool, "a", n))
 
@@ -247,7 +247,7 @@ async def test_a_failure_that_is_not_the_database_s_keeps_the_snapshot() -> None
 
 async def test_a_unit_that_does_not_read_a_snapshot_takes_a_connection_for_each_block() -> None:
     pool = Pool()
-    async with a_post():
+    async with an_attempt():
         async with scoped(pool):
             pass
         assert pool.lent == 0
@@ -269,7 +269,7 @@ async def test_a_block_inside_a_block_of_the_same_task_shares_its_connection_and
     None
 ):
     pool = Pool()
-    async with a_post(), scoped(pool) as outer:
+    async with an_attempt(), scoped(pool) as outer:
         async with reading(pool) as inner:
             assert inner is outer
         async with scoped(pool) as again:
@@ -368,7 +368,7 @@ async def test_a_unit_that_waits_on_an_event_between_two_blocks_holds_no_connect
     waits, woken = asyncio.Event(), asyncio.Event()
 
     async def waits_between_blocks() -> None:
-        async with a_post():
+        async with an_attempt():
             async with scoped(pool):
                 pass
             waits.set()
@@ -564,12 +564,12 @@ def test_each_request_is_a_unit_that_gives_its_connection_back_before_its_respon
 
     with TestClient(app) as client:
         assert client.get("/read").json() == 1
-        assert client.post("/read").json() == 0
+        assert client.post("/read").json() == 1
 
     assert seen == [0, 0]
-    assert pool.takes == 3
-    assert pool.said == ["begin snapshot t", "commit", *["begin read t", "commit"] * 2]
-    assert [holder.unit() for holder in pool.holders] == ["GET /read", "POST /read", "POST /read"]
+    assert pool.takes == 2
+    assert pool.said == ["begin snapshot t", "commit"] * 2
+    assert [holder.unit() for holder in pool.holders] == ["GET /read", "POST /read"]
 
 
 def test_a_body_that_streams_reads_on_a_connection_of_its_own_for_each_block() -> None:
@@ -629,7 +629,7 @@ async def test_a_task_that_outlives_its_unit_reads_on_a_connection_of_its_own() 
         _ = await ended.wait()
         return await fetched(pool, "late")
 
-    async with a_post():
+    async with an_attempt():
         _ = await fetched(pool, "a")
         late = asyncio.get_running_loop().create_task(reads_after_the_unit())
     ended.set()
@@ -662,7 +662,7 @@ async def test_a_unit_that_is_done_reads_inside_its_open_block_on_the_connection
     None
 ):
     pool = Pool()
-    async with a_post() as unit, scoped(pool):
+    async with an_attempt() as unit, scoped(pool):
         await unit.finish()
         _ = await fetched(pool, "a")
         assert pool.lent == 1
