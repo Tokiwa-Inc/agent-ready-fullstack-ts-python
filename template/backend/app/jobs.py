@@ -12,6 +12,9 @@ records the failure on what the job was moving. `kinds` is the one place a job's
 becomes a store, as `deps.get_store` is for a request. A handler runs at least once, so a second
 run on the same input does what the first did. A handler that raises is tried again, up to
 `MAX_ATTEMPTS` attempts.
+
+To stop running a kind, put `Retired()` in place of its `Handler`, and keep it. A worker ends
+each job of it that waits.
 """
 
 from app.store import Database

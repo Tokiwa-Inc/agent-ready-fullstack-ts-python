@@ -73,6 +73,14 @@ class AttemptsSpent(Failing):
     said = "The work stopped before it could finish."
 
 
+@final
+class KindRetired(Failing):
+    """A job of a kind that the build no longer runs. A worker ends it, and does not run it."""
+
+    cause = "kind_retired"
+    said = "This work is no longer done."
+
+
 def cause_of(error: BaseException) -> str:
     """The cause `error` declares, or `Internal`'s for an error that declares none."""
     return error.cause if isinstance(error, Failing) else Internal.cause

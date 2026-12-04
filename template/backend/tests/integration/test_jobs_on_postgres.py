@@ -20,7 +20,7 @@ import pytest
 
 from app import log
 from app.audit_events import acting_as
-from app.failing import AttemptsSpent, Internal
+from app.failing import AttemptsSpent, Internal, KindRetired
 from app.identity.shared import SENTINEL_TENANT, Actor
 from app.models import CreateTaskBody, Failure, Job, JsonObject
 from app.store.job_lifecycle import JobMoveRefused
@@ -31,6 +31,7 @@ from app.store.jobs import (
     Kinds,
     LeaseLost,
     Leases,
+    Retired,
     fenced,
 )
 from app.store.pg import ConnectionLost, PostgresDatabase
@@ -276,6 +277,31 @@ async def test_a_job_whose_attempts_are_spent_with_no_outcome_is_dead(
     job = await database.jobs(SENTINEL_TENANT).read(asked.id)
     assert job is not None
     assert (job.state, job.failure) == ("dead", Failure(cause=AttemptsSpent.cause))
+
+
+async def test_a_job_of_a_kind_that_a_later_build_retires_is_dead_and_does_not_run(
+    opened: Callable[[Run], PostgresDatabase], provisioned: Provisioned
+) -> None:
+    key = "its kind is retired"
+    asked = await opened(starts_and_waits).jobs(SENTINEL_TENANT).ask(A_KIND, {"key": key})
+    retiring = PostgresDatabase(
+        dsn=provisioned.app_dsn,
+        schema=provisioned.schema,
+        draws=ONE_PROCESS,
+        kinds=lambda _: {A_KIND: Retired()},
+    )
+    try:
+        claims = JobClaims(retiring, LONG)
+        claim = await claims.claim([A_KIND])
+        assert claim is not None
+        await run(claims, claim)
+        job = await retiring.jobs(SENTINEL_TENANT).read(asked.id)
+    finally:
+        await retiring.close()
+
+    assert job is not None
+    assert (job.state, job.failure) == ("dead", Failure(cause=KindRetired.cause))
+    assert key not in STARTED
 
 
 async def _working(database: PostgresDatabase, leases: Leases = SHORT) -> asyncio.Task[None]:

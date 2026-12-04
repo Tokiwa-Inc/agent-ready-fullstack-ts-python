@@ -98,11 +98,12 @@ More CPU for the same process does not help. One event loop uses one core.
 - **A dead job reaches the work of its kind in the transaction that marks it dead.** The `failed`
   of `Handler` gets the job's tenant, its input and its `Failure`, so the work records the
   failure on what the job was moving. A record does not then wait for ever for a job that is
-  dead. Its writes through the store of the job's tenant join the transaction
+  dead. The writes of `failed` through the store of the job's tenant join the transaction
   ([0034](0034-a-unit-of-work-holds-one-connection.md)), so the death and the record commit
   together. When `failed` raises, both roll back: the worker logs `job failed` and makes the job
   ready again, and the next claim finds its attempts spent and runs `failed` again. On the
-  memory substrate, the error ends the job's task.
+  memory substrate, the error ends the job's task. A job of a retired kind has no handler, so it
+  dies with no `failed`, and the project clears what the job was moving.
 - **A job runs at least once.** A handler is idempotent, and so is its `failed`.
 - **An ask `once_per` a key joins the job of that key that waits for its first claim.**
   `Jobs.ask(kind, input, once_per=key)` writes the digest of the key in `job_claims`. A unique

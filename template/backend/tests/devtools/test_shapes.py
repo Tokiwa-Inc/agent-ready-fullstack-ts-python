@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field, field_serializer
 from app.models import JsonObject
 from app.opened import Open
 from app.shapes import Location
-from app.store.jobs import JOB_INPUTS, Handler
+from app.store.jobs import JOB_INPUTS, Handler, Retired
 from devtools.shapes import (
     FORMAT,
     UnjudgedReader,
@@ -33,8 +33,8 @@ async def painted(_tenant_id: str, _input: Painting) -> JsonObject:
     return {}
 
 
-def jobs(**handlers: Handler) -> dict[str, dict[str, Any]]:
-    return {JOB_INPUTS: jobs_shape(handlers)}
+def jobs(**kinds: Handler | Retired) -> dict[str, dict[str, Any]]:
+    return {JOB_INPUTS: jobs_shape(kinds)}
 
 
 def test_a_kind_of_job_that_this_tree_adds_waits_for_it_and_is_readable() -> None:
@@ -51,6 +51,39 @@ def test_a_kind_of_job_that_this_tree_removes_is_unreadable_to_this_tree() -> No
     assert unreadable(committed, candidate) == [
         "jobs.input: this tree refuses it as jobs.input: variant-unknown-to-reader kind='varnish'"
     ]
+
+
+def test_a_kind_of_job_that_this_tree_retires_is_readable_to_this_tree() -> None:
+    committed = jobs(paint=Handler(Painting, painted), varnish=Handler(Painting, painted))
+    candidate = jobs(paint=Handler(Painting, painted), varnish=Retired())
+
+    assert unreadable(committed, candidate) == []
+
+
+def test_a_retired_kind_of_job_that_this_tree_drops_is_refused() -> None:
+    committed = jobs(paint=Handler(Painting, painted), varnish=Retired())
+
+    assert unreadable(committed, jobs(paint=Handler(Painting, painted))) == [
+        "jobs.input: this tree drops the retired kind 'varnish', or runs it again: keep "
+        "Retired() for it, and give new work a new kind"
+    ]
+
+
+def test_a_retired_kind_of_job_that_this_tree_runs_again_is_refused() -> None:
+    committed = jobs(paint=Handler(Painting, painted), varnish=Retired())
+    candidate = jobs(paint=Handler(Painting, painted), varnish=Handler(Painting, painted))
+
+    assert unreadable(committed, candidate) == [
+        "jobs.input: this tree drops the retired kind 'varnish', or runs it again: keep "
+        "Retired() for it, and give new work a new kind"
+    ]
+
+
+def test_a_jobs_shape_before_retired_kinds_retires_none() -> None:
+    committed = jobs(paint=Handler(Painting, painted))
+    del committed[JOB_INPUTS]["retired"]
+
+    assert unreadable(committed, jobs(paint=Handler(Painting, painted))) == []
 
 
 def test_a_first_kind_of_job_is_readable_to_a_build_that_runs_none() -> None:
@@ -200,5 +233,6 @@ def test_a_shapes_json_of_no_known_format_is_refused() -> None:
 
 def test_a_shapes_json_of_locations_with_no_format_holds_its_locations() -> None:
     located = jobs(paint=Handler(Painting, painted))
+    del located[JOB_INPUTS]["retired"]
 
     assert held_shapes(json.dumps(located), "a commit") == located

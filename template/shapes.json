@@ -441,7 +441,8 @@
                 "cause": {
                   "enum": [
                     "internal",
-                    "attempts_spent"
+                    "attempts_spent",
+                    "kind_retired"
                   ],
                   "title": "Cause",
                   "type": "string",
@@ -450,7 +451,8 @@
                 "said": {
                   "enum": [
                     "Something went wrong in this service.",
-                    "The work stopped before it could finish."
+                    "The work stopped before it could finish.",
+                    "This work is no longer done."
                   ],
                   "readOnly": true,
                   "title": "Said",
@@ -566,7 +568,8 @@
                 "cause": {
                   "enum": [
                     "internal",
-                    "attempts_spent"
+                    "attempts_spent",
+                    "kind_retired"
                   ],
                   "title": "Cause",
                   "type": "string",
@@ -575,7 +578,8 @@
                 "said": {
                   "enum": [
                     "Something went wrong in this service.",
-                    "The work stopped before it could finish."
+                    "The work stopped before it could finish.",
+                    "This work is no longer done."
                   ],
                   "readOnly": true,
                   "title": "Said",
@@ -705,7 +709,8 @@
               "cause": {
                 "enum": [
                   "internal",
-                  "attempts_spent"
+                  "attempts_spent",
+                  "kind_retired"
                 ],
                 "title": "Cause",
                 "type": "string",
@@ -714,7 +719,8 @@
               "said": {
                 "enum": [
                   "Something went wrong in this service.",
-                  "The work stopped before it could finish."
+                  "The work stopped before it could finish.",
+                  "This work is no longer done."
                 ],
                 "readOnly": true,
                 "title": "Said",
@@ -840,6 +846,7 @@
           "x-open": true
         }
       },
+      "retired": [],
       "table": false,
       "writer": {
         "$defs": {
