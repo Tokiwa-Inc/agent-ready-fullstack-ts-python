@@ -113,8 +113,9 @@ async def _no_report(_tenant_id: str, _input: JsonObject, _failure: Failure) -> 
 class Retired:
     """A kind of job that this build no longer runs, in place of its `Handler` in `app/jobs.py`.
     A worker claims each job of the kind, and ends it dead with the cause `kind_retired` without
-    running it. An ask of the kind raises `UnknownKind`. `make shapes-check` refuses a tree that
-    drops a retired kind, so a job of it never waits for ever."""
+    running it. The `failed` of its old handler does not run. An ask of the kind raises
+    `UnknownKind`. `make shapes-check` refuses a tree that drops a retired kind, or runs it
+    again."""
 
 
 Kinds = Mapping[str, Handler | Retired]

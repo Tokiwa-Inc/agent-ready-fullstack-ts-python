@@ -1228,9 +1228,11 @@ What to expect, because it is not all free:
 
 - **From 0.121.0 a kind of job that you stop running is `Retired()`.** Put `Retired()`, from
   `app.store.jobs`, in place of its `Handler` in `app/jobs.py`, and keep it. A worker ends each
-  job of it dead with the cause `kind_retired`, and does not run it. An ask of it raises
-  `UnknownKind`. `make shapes-check` refuses a tree that drops a kind or a retired kind, so a job
-  of it never waits for ever. Code that reads `app.store.jobs.Kinds` gets `Handler | Retired`.
+  job of it dead with the cause `kind_retired`, and does not run it. Its `failed` does not run, so
+  clear each record that such a job was moving. An ask of it raises `UnknownKind`.
+  `make shapes-check` refuses a tree that drops a kind or a retired kind, or runs a retired kind
+  again: give new work a new kind. Code that reads `app.store.jobs.Kinds` gets
+  `Handler | Retired`.
 
 **If you deleted an entry from `ddl.py`, read this before updating.** Deleting one used to be
 silent. It is not any more: every database that applied that entry reports a key your build no

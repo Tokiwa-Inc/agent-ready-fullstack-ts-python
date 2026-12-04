@@ -30,8 +30,8 @@ It can name another tenant's data. It changes whenever the engine changes.
   and `said`. Work raises it where it fails. A port to another system raises one for each failure
   of that system that a person must read. The project's causes are in `app/failures.py`, as
   [0015](0015-the-template-owns-the-mechanism-and-the-project-owns-its-list.md) says. The
-  template declares two: `internal`, for any error that declares no cause, and `attempts_spent`,
-  for a job whose last attempt ended with no outcome.
+  template declares its own: `internal`, for any error that declares no cause, and the causes of
+  the job mechanism, such as `attempts_spent`.
 - **`Failing` refuses a declaration it cannot read.** A subclass outside `app/failing.py` and
   `app/failures.py`, a cause that is not snake_case, a cause declared twice, and an empty sentence
   each raise `UndeclarableFailure` at import.

@@ -236,7 +236,7 @@ class JobsContract:
             _ = await database.jobs(SENTINEL_TENANT).ask("no such kind", {})
 
     async def test_a_kind_that_is_retired_is_refused(self, database: Database) -> None:
-        with pytest.raises(UnknownKind, match="retired"):
+        with pytest.raises(UnknownKind, match="is retired"):
             _ = await database.jobs(SENTINEL_TENANT).ask("retired", {})
 
     async def test_a_job_that_no_actor_asks_for_is_refused(self, database: Database) -> None:

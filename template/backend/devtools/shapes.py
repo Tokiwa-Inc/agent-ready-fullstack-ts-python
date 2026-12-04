@@ -12,8 +12,7 @@ main branch of `origin`: the branch that `origin/HEAD` names, or else `origin/ma
 commit with no `shapes.json` predates the shapes, and is compared with nothing. It exits 1 and
 names each unreadable value. Each reader keeps a key that it does not name, as `Location.read`
 does, and the reader of the jobs keeps a kind that it does not run, as the claim does. A tree that
-drops a kind that the commit's build retires fails too, so a job of that kind never waits for
-ever.
+does not retire each kind that the commit's build retires fails too.
 `docs/adr/template/0036`.
 """
 
@@ -120,18 +119,21 @@ def jobs_shape(kinds: Mapping[str, Handler | Retired]) -> dict[str, Any]:
         "table": False,
         "writer": {"anyOf": variants, **definitions},
         "readers": {JOB_INPUTS: keeping_keys({"anyOf": read, OPEN: True, **definitions})},
+        "retired": retired,
     }
 
 
-def _kinds(schema: dict[str, Any]) -> set[str]:
-    return {variant["properties"]["kind"]["const"] for variant in schema["anyOf"]}
+def retired_kinds(shape: dict[str, Any]) -> set[str]:
+    """The kinds that the jobs shape `shape` retires. A shape that a release before 0.121.0 wrote
+    has no `retired`, and retires no kind."""
+    return set(shape["retired"]) if "retired" in shape else set()
 
 
-def _retired_kinds_dropped(committed: dict[str, Any], candidate: dict[str, Any]) -> list[str]:
-    retired = _kinds(committed["readers"][JOB_INPUTS]) - _kinds(committed["writer"])
+def _retired_kinds_kept(committed: dict[str, Any], candidate: dict[str, Any]) -> list[str]:
     return [
-        f"{JOB_INPUTS}: this tree drops the retired kind {kind!r}: keep Retired() for it"
-        for kind in sorted(retired - _kinds(candidate["readers"][JOB_INPUTS]))
+        f"{JOB_INPUTS}: this tree drops the retired kind {kind!r}, or runs it again: keep "
+        f"Retired() for it, and give new work a new kind"
+        for kind in sorted(retired_kinds(committed) - retired_kinds(candidate))
     ]
 
 
@@ -260,7 +262,7 @@ def unreadable(
                     for value in unreadable_values(judged, writer)
                 )
     if JOB_INPUTS in committed and JOB_INPUTS in candidate:
-        found.extend(_retired_kinds_dropped(committed[JOB_INPUTS], candidate[JOB_INPUTS]))
+        found.extend(_retired_kinds_kept(committed[JOB_INPUTS], candidate[JOB_INPUTS]))
     return found
 
 

@@ -45,8 +45,9 @@ does not know. Then a build reads every later value, and no check needs to know 
 - **A build reads any value, and writes only what it knows.** The write holds this, not the read.
   A write that moves an item names, in its own statement, the values that it moves from, so it
   refuses an item in a value that this build does not know. A worker claims only the kinds it
-  runs, as `kind = ANY(...)` in `app/store/pg_jobs.py`, so a job of another kind waits for a build
-  that runs it. A failure's cause is open, as `StoredCause` in `app/models/failures.py`, and a
+  declares, as `kind = ANY(...)` in `app/store/pg_jobs.py`, so a job of another kind waits for a
+  build that declares it. A kind that a build stops running stays declared as `Retired()`, and
+  its worker ends each job of it. A failure's cause is open, as `StoredCause` in `app/models/failures.py`, and a
   cause that this build does not know says `Internal`'s sentence.
 - **basedpyright also checks a branch.** A `match` on an open value that forgets `Unknown` fails
   `reportMatchNotExhaustive`. A lookup in a table keyed by the known values fails
@@ -62,7 +63,8 @@ does not know. Then a build reads every later value, and no check needs to know 
 - **This tree knows each value that main writes.** `knowing_each_value` in `devtools/shapes.py`
   removes `x-open` from this tree's readers before the check compares them with main's writer.
   Each build after this one would leave alone a value or a kind of job that this tree removes. So
-  a removal fails.
+  a removal fails. A kind of job leaves through `Retired()`, which the reader keeps, and a tree
+  that drops a retired kind or runs it again fails: an old worker would end the new jobs.
 
 ## Considered options
 

@@ -43,12 +43,10 @@ from app.store.jobs import (
     DeathRolledBack,
     Deferred,
     Failed,
-    Handler,
     LeaseLost,
     Retired,
     attempted,
     fenced,
-    handler_of,
 )
 from app.store.loads import loading
 from app.store.pg import PostgresDatabase
@@ -152,17 +150,17 @@ async def _served[T](held: _Held, step: Callable[[], Awaitable[T]]) -> T:
 
 
 async def _dead(
-    claims: JobClaims, claim: Claim, held: _Held, asked: Asked, *, cause: str, error: str
+    claims: JobClaims,
+    claim: Claim,
+    held: _Held,
+    *,
+    cause: str,
+    error: str,
+    report: Callable[[Failure], Awaitable[None]],
 ) -> None:
-    kind = claims.database.kinds[claim.kind]
     failure = Failure(cause=cause)
-
-    async def report() -> None:
-        if isinstance(kind, Handler):
-            await kind.dead(claim.tenant_id, asked.input, failure)
-
     try:
-        await _served(held, lambda: claims.dead(claim, cause, report))
+        await _served(held, lambda: claims.dead(claim, cause, lambda: report(failure)))
     except DeathRolledBack as rolled_back:
         log.job_failed(kind=claim.kind, job=claim.id, attempt=claim.attempts, error=rolled_back)
         await _served(held, lambda: claims.again(claim))
@@ -176,17 +174,38 @@ async def _dead(
     )
 
 
+async def _unreported(_failure: Failure) -> None:
+    return None
+
+
 async def _attempt(claims: JobClaims, claim: Claim, held: _Held, asked: Asked) -> None:
-    if isinstance(claims.database.kinds[claim.kind], Retired):
-        await _dead(claims, claim, held, asked, cause=KindRetired.cause, error=KindRetired.__name__)
+    handler = claims.database.kinds[claim.kind]
+    if isinstance(handler, Retired):
+        await _dead(
+            claims,
+            claim,
+            held,
+            cause=KindRetired.cause,
+            error=KindRetired.__name__,
+            report=_unreported,
+        )
         return
+
+    def report(failure: Failure) -> Awaitable[None]:
+        return handler.dead(claim.tenant_id, asked.input, failure)
+
     if claim.attempts > MAX_ATTEMPTS:
         await _dead(
-            claims, claim, held, asked, cause=AttemptsSpent.cause, error=AttemptsSpent.__name__
+            claims,
+            claim,
+            held,
+            cause=AttemptsSpent.cause,
+            error=AttemptsSpent.__name__,
+            report=report,
         )
         return
     attempt = attempted(
-        handler_of(claims.database.kinds, claim.kind),
+        handler,
         claim.tenant_id,
         asked,
         job=claim.id,
@@ -200,7 +219,7 @@ async def _attempt(claims: JobClaims, claim: Claim, held: _Held, asked: Asked) -
         await _served(held, lambda: claims.done(claim, result))
         log.job_done(kind=claim.kind, job=claim.id, attempt=claim.attempts)
     elif claim.attempts >= MAX_ATTEMPTS:
-        await _dead(claims, claim, held, asked, cause=result.cause, error=result.error)
+        await _dead(claims, claim, held, cause=result.cause, error=result.error, report=report)
     else:
         await _served(held, lambda: claims.again(claim))
 
