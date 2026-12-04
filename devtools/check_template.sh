@@ -1903,7 +1903,7 @@ from pathlib import Path
 jobs = Path("backend/app/models/jobs.py")
 held = 'JobState = Literal["pending", "done", "dead"]'
 text = jobs.read_text().replace(held, 'JobState = Open[Literal["pending", "done", "dead"]]')
-jobs.write_text("from app.shapes import Open\n" + text)
+jobs.write_text("from app.opened import Open\n" + text)
 PY
 run "make openapi with the job state open" make openapi
 git add -u

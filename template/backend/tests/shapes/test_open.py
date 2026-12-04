@@ -10,18 +10,9 @@ from typing import Annotated, Any, ClassVar, Literal
 import pytest
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
-from app import shapes
-from app.shapes import (
-    OPEN,
-    Location,
-    Open,
-    OpenUnion,
-    UndeclaredLocation,
-    UndeclaredReader,
-    Unknown,
-    UnknownVariant,
-    UnopenableType,
-)
+from app import log, shapes
+from app.opened import OPEN, Open, OpenUnion, Unknown, UnknownVariant, UnopenableType
+from app.shapes import Location, UndeclaredLocation, UndeclaredReader
 
 
 def placed(monkeypatch: pytest.MonkeyPatch, *locations: Location[Any]) -> None:
@@ -76,6 +67,27 @@ def test_an_older_reader_keeps_each_value_that_a_later_build_wrote_and_writes_it
     assert read.tool == UnknownVariant({"kind": "sprayer", "nozzle": 2})
     assert read.model_dump(mode="json") == LATER
     assert painted.read_json(json.dumps(LATER)).model_dump(mode="json") == LATER
+
+
+def test_each_unknown_read_writes_a_line_without_the_value(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    painted = Location("painted.held", Painted)
+    placed(monkeypatch, painted)
+    heard: list[tuple[str, str, str | None, str]] = []
+
+    def unknown_read(location: str, kind: str, field: str | None, known: str) -> None:
+        heard.append((location, kind, field, known))
+
+    monkeypatch.setattr(log, "unknown_read", unknown_read)
+
+    _ = painted.read(LATER)
+
+    assert heard == [
+        ("painted.held", "value", "state", "Literal"),
+        ("painted.held", "value", "shade", "Shade"),
+        ("painted.held", "variant", "tool", "Annotated"),
+    ]
 
 
 def test_a_known_value_reads_as_itself(monkeypatch: pytest.MonkeyPatch) -> None:

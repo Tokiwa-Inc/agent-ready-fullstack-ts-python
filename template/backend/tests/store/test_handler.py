@@ -8,7 +8,7 @@ from pydantic import BaseModel, ValidationError, model_serializer
 
 from app.failing import Internal
 from app.models import Failure, JsonObject
-from app.shapes import Open, Unknown
+from app.opened import Open, Unknown
 from app.store.jobs import DeathRolledBack, Handler
 
 

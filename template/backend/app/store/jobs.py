@@ -26,8 +26,12 @@ from app.audit_events import current_actor
 from app.failing import AttemptsSpent, Internal, cause_of
 from app.identity.shared import Actor
 from app.models import Failure, Id, JobState, JsonObject, Name
-from app.shapes import FROM_STORAGE
+from app.shapes import from_storage
 from app.store import DatabaseUnavailable
+
+JOB_INPUTS: Final = "jobs.input"
+"""The input of a job, read as the input type of its kind's `Handler`. `devtools/shapes.py` builds
+its shape from `app/jobs.py`."""
 
 MAX_ATTEMPTS: Final = 5
 """The most attempts a job gets. A job whose last attempt fails is dead."""
@@ -44,7 +48,7 @@ class Handler:
     tenant and its input as `input`, and returns the job's outcome.
 
     An ask validates the input outside storage, so it raises `ValidationError` on any input that
-    `input` refuses. A worker reads the input back from storage as `Location.read` reads, so it
+    `input` refuses. A worker reads the input back with `from_storage`, at `JOB_INPUTS`, so it
     keeps a key that `input` does not name and accepts `Unknown` and `UnknownVariant`. An input
     that is not a JSON object raises `ValidationError` at the ask.
 
@@ -69,7 +73,7 @@ class Handler:
             if failed is None
             else lambda tenant_id, value, failure: failed(
                 tenant_id,
-                adapter.validate_python(value, context=FROM_STORAGE, extra="allow"),
+                from_storage(adapter, value, JOB_INPUTS),
                 failure,
             )
         )
@@ -79,7 +83,7 @@ class Handler:
             adapter.dump_python(adapter.validate_python(value), mode="json")
         )
         self._run: Callable[[str, JsonObject], Awaitable[JsonObject]] = lambda tenant_id, value: (
-            run(tenant_id, adapter.validate_python(value, context=FROM_STORAGE, extra="allow"))
+            run(tenant_id, from_storage(adapter, value, JOB_INPUTS))
         )
 
     def written(self, input: JsonObject) -> JsonObject:

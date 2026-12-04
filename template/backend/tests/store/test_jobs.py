@@ -9,7 +9,7 @@ from pydantic import ValidationError
 from app.failing import AttemptsSpent
 from app.identity.shared import Actor
 from app.models import Job, JsonObject
-from app.shapes import Unknown
+from app.opened import Unknown
 from app.store import DatabaseUnavailable
 from app.store.jobs import (
     Asked,

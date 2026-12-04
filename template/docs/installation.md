@@ -1187,7 +1187,12 @@ What to expect, because it is not all free:
     `read_first` and `written` are gone. Remove each. Its value is now written.
   - `Location(..., extra=...)` is gone: every read keeps a key that its model does not name.
     Remove the argument. A model that must write such a key back declares `extra="allow"`.
-  - `Failure.cause` is `Open[Cause]`. Code that reads it handles `Unknown`.
+  - `Failure.cause` is a `StoredCause`, which is `Open[Cause]`. Code that reads it handles
+    `Unknown`.
+  - `FROM_STORAGE` is gone. To read a stored value outside a `Location`, call
+    `app.shapes.from_storage(adapter, value, where)`. `Open`, `OpenUnion` and `Unknown` are in
+    `app/opened.py`.
+  - A read that keeps an unknown value writes the INFO line `unknown value read`.
   - `make shapes-check` compares with the merge base on main only. Delete the refs under
     `refs/serving/`, and the step of your release that moves them.
   - When the check refuses a new value of a closed enum or union, open it with `Open` or

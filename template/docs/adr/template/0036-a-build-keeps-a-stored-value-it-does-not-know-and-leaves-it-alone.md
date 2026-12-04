@@ -33,8 +33,11 @@ does not know. Then a build reads every later value, and no check needs to know 
   reads an object whose tag `U` does not name as `UnknownVariant`, which holds the object as it was
   stored. An object with no tag, or a known tag and a body that its variant refuses, still fails.
 - **Only storage gives an unknown value.** A request, an ask for a job and code still refuse one,
-  because they validate outside the `FROM_STORAGE` context. Otherwise a client could store any
-  string in an open enum, and every build would leave it alone forever.
+  because only `from_storage` in `app/shapes.py` validates with a `StorageRead` context. Otherwise
+  a client could store any string in an open enum, and every build would leave it alone forever.
+- **Each unknown value read is reported.** `from_storage` writes the line `unknown value read`
+  for each one, with the location, the field and the type, and never the value. A later build
+  and a wrong row look the same to the reader, so the line makes the wrong row visible.
 - **A build reads any value, and writes only what it knows.** The write holds this, not the read.
   A write that moves an item names, in its own statement, the values that it moves from, so it
   refuses an item in a value that this build does not know. A worker claims only the kinds it runs,

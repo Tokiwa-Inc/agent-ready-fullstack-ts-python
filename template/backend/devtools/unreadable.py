@@ -7,7 +7,7 @@ emits. It raises `UnjudgedKeyword` on a reader keyword it cannot judge, so a nar
 see never passes as readable.
 
 An open object accepts a property the writer adds. A closed object refuses it. An enum or a union
-that `x-open` marks accepts a value or a variant that the writer adds, as `app.shapes.Open` and
+that `x-open` marks accepts a value or a variant that the writer adds, as `app.opened.Open` and
 `OpenUnion` read it. A union branch is matched by its discriminator, or by a property that has one
 value in every branch. A writer schema `{"not": {}}` writes no value, and so does an object that
 requires a property written so. `docs/adr/template/0036`.
@@ -17,7 +17,7 @@ import json
 from dataclasses import dataclass, field, replace
 from typing import Any, Final
 
-from app.shapes import OPEN
+from app.opened import OPEN
 
 Schema = dict[str, Any] | bool
 

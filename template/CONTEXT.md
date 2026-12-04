@@ -144,7 +144,7 @@ _Avoid_: incompatibility, breaking change, gap.
 **Open**:
 Of a stored enum or union: its reader keeps a value or a variant that it does not know, as
 `Unknown` or `UnknownVariant`, writes it back unchanged, and does not act on it. `Open[E]` and
-`OpenUnion[U]` in `app/shapes.py` make one. `docs/adr/template/0036`.
+`OpenUnion[U]` in `app/opened.py` make one. `docs/adr/template/0036`.
 _Avoid_: tolerant, lenient, forward-compatible.
 
 ## Routes

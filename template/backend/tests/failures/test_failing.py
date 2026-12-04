@@ -16,7 +16,7 @@ from app.failing import (
     cause_of,
 )
 from app.models import Failure
-from app.shapes import FROM_STORAGE, OPEN, Unknown
+from app.opened import OPEN, StorageRead, Unknown
 from tests.source import APP, nodes
 
 LIST = APP / "failures.py"
@@ -62,7 +62,7 @@ def test_reading_a_cause_that_no_class_declares_raises() -> None:
 
 
 def test_a_stored_cause_that_a_later_build_declares_says_internals_sentence() -> None:
-    read = Failure.model_validate({"cause": "a_later_cause"}, context=FROM_STORAGE)
+    read = Failure.model_validate({"cause": "a_later_cause"}, context=StorageRead())
 
     assert read.cause == Unknown("a_later_cause")
     assert read.model_dump() == {"cause": "a_later_cause", "said": Internal.said}

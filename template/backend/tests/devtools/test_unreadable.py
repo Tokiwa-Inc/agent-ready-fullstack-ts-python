@@ -8,7 +8,7 @@ from typing import Annotated, Any, ClassVar, Literal
 import pytest
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.shapes import Open, OpenUnion
+from app.opened import Open, OpenUnion
 from devtools.unreadable import UnjudgedKeyword, UnreadableValue, unreadable_values
 
 

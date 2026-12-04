@@ -9,9 +9,9 @@ import pytest
 from pydantic import BaseModel, Field, field_serializer
 
 from app.models import JsonObject
-from app.shapes import Location, Open
-from app.store.jobs import Handler
-from app.store.locations import JOB_INPUTS
+from app.opened import Open
+from app.shapes import Location
+from app.store.jobs import JOB_INPUTS, Handler
 from devtools.shapes import (
     FORMAT,
     UnjudgedReader,

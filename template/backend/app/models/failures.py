@@ -11,7 +11,7 @@ from typing import Annotated, ClassVar
 from pydantic import AfterValidator, BaseModel, ConfigDict, WithJsonSchema, computed_field
 
 from app.failing import CAUSE, Internal, declared
-from app.shapes import OPEN, Open, Unknown
+from app.opened import OPEN, Open, Unknown
 
 SAID = declared()
 """Each declared cause, and its sentence."""

@@ -10,6 +10,7 @@ from pydantic import TypeAdapter
 from app import locations as project
 from app.shapes import located
 from app.store import locations as template
+from app.store.jobs import JOB_INPUTS
 from tests.integration.conftest import Provisioned, connect
 
 _TABLES: Final = (
@@ -30,7 +31,7 @@ def _columns_of(table: str) -> set[str]:
 
 
 def _unnamed_of(tables: list[str], columns: list[tuple[str, str]]) -> list[str]:
-    named = {*located(), template.JOB_INPUTS}
+    named = {*located(), JOB_INPUTS}
     unread = template.READ_INTO_NO_MODEL | project.READ_INTO_NO_MODEL
     return sorted(
         [table for table in tables if table not in named | unread]

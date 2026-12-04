@@ -28,9 +28,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from pydantic import TypeAdapter
 
 from app.identity.shared import SENTINEL_TENANT
-from app.shapes import OPEN, Location, located
-from app.store.jobs import Handler, Kinds
-from app.store.locations import JOB_INPUTS
+from app.opened import OPEN
+from app.shapes import Location, located
+from app.store.jobs import JOB_INPUTS, Handler, Kinds
 from app.store.memory import MemoryDatabase
 from devtools.unreadable import unreadable_values
 
