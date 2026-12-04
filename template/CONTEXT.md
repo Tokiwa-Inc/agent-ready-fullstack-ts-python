@@ -341,9 +341,9 @@ ended, another worker claimed the job, or the transaction is for another tenant.
 _Avoid_: lock (a lease ends on its own), reservation.
 
 **Move**:
-A change of the state of a job or its claim, by name: the states it leaves, and the state it
-arrives at. A write that makes a move names the states it leaves, and raises `JobMoveRefused`
-when it changes no row.
+A change of the state of a job or its claim: the states it leaves, and the state it arrives at.
+A write that makes a move names the states it leaves, and raises `JobMoveRefused` when it
+changes no row.
 _Avoid_: transition.
 
 **Worker**:

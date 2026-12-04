@@ -372,7 +372,7 @@ async def test_an_end_of_a_job_that_is_no_longer_pending_is_refused_and_writes_n
     assert (job.state, job.outcome, job.failure) == ("done", {}, None)
 
 
-async def test_a_worker_whose_end_is_refused_names_the_job_and_runs_on(
+async def test_a_worker_whose_end_is_refused_names_the_job_and_returns(
     opened: Callable[[Run], PostgresDatabase], provisioned: Provisioned, logged: Logged
 ) -> None:
     log.configure(None)
