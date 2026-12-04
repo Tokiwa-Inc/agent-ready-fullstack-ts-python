@@ -247,6 +247,22 @@ def test_an_open_reader_reads_a_union_variant_the_writer_adds() -> None:
     assert unreadable_values(schema(OpenBodyBefore), schema(BodyAfter)) == []
 
 
+class Mixed(BaseModel):
+    opened: Open[CauseBefore]
+    closed: CauseBefore
+
+
+class MixedAfter(BaseModel):
+    opened: CauseAfter
+    closed: CauseAfter
+
+
+def test_an_open_field_does_not_open_a_closed_field_of_the_same_enum() -> None:
+    assert rules(unreadable_values(schema(Mixed), schema(MixedAfter))) == {
+        ("enum-value-unknown-to-reader", "#/properties/closed")
+    }
+
+
 class OpenNumbered(BaseModel):
     cause: Open[CauseBefore] | int
 

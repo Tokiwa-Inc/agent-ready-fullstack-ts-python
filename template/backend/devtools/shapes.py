@@ -32,7 +32,7 @@ from app.opened import OPEN
 from app.shapes import Location, located
 from app.store.jobs import JOB_INPUTS, Handler, Kinds
 from app.store.memory import MemoryDatabase
-from devtools.unreadable import unreadable_values
+from devtools.unreadable import UnreadableValue, unreadable_values
 
 BACKEND: Final = Path(__file__).resolve().parents[1]
 APP: Final = BACKEND / "app"
@@ -50,15 +50,15 @@ class NoMergeBase(RuntimeError):
     """The `origin` remote exists and HEAD shares no commit with its main branch here."""
 
 
-def opened(schema: Any) -> Any:
-    """`schema` with no object that refuses a property it does not name: a read from storage
-    keeps the property."""
+def keeping_keys(schema: Any) -> Any:
+    """`schema` with no object that refuses a property it does not name, as a read from storage
+    reads it."""
     if isinstance(schema, list):
-        return [opened(item) for item in schema]
+        return [keeping_keys(item) for item in schema]
     if not isinstance(schema, dict):
         return schema
     return {
-        key: opened(value)
+        key: keeping_keys(value)
         for key, value in schema.items()
         if not (key == "additionalProperties" and value is False)
     }
@@ -82,7 +82,7 @@ def location_shape(location: Location[Any]) -> dict[str, Any]:
     readers: dict[str, dict[str, Any]] = {}
     for model in (location.writer, *location.read_as):
         label = _label(location, model)
-        reader = opened(TypeAdapter(model).json_schema(mode="validation"))
+        reader = keeping_keys(TypeAdapter(model).json_schema(mode="validation"))
         if readers.setdefault(label, reader) is not reader:
             raise UnjudgedReader(f"{location.name!r} has two readers named {label}")
         if location.is_a_table and not set(reader.get("properties", {})) & set(
@@ -101,11 +101,9 @@ def _variant(kind: str, input: dict[str, Any]) -> dict[str, Any]:
 
 
 def jobs_shape(handlers: dict[str, Handler]) -> dict[str, Any]:
-    """The shape of the jobs that `handlers` run: a kind and its input. The reader is open: a
-    worker claims only the kinds it runs, so a job of another kind waits for a build that runs it.
-    The kinds are in order of name, whatever the order of `handlers`."""
-    if not handlers:
-        return {"table": False, "writer": {"not": {}}, "readers": {JOB_INPUTS: {}}}
+    """The shape of the jobs that `handlers` run: a kind and its input. The reader is open at the
+    kind, as the claim is: a worker claims only the kinds it runs. The kinds are in order of name,
+    whatever the order of `handlers`."""
     handlers = dict(sorted(handlers.items()))
     keyed, definitions = TypeAdapter.json_schemas(
         [(kind, "validation", TypeAdapter(handler.input)) for kind, handler in handlers.items()]
@@ -114,7 +112,7 @@ def jobs_shape(handlers: dict[str, Handler]) -> dict[str, Any]:
     return {
         "table": False,
         "writer": {"anyOf": variants, **definitions},
-        "readers": {JOB_INPUTS: opened({"anyOf": variants, OPEN: True, **definitions})},
+        "readers": {JOB_INPUTS: keeping_keys({"anyOf": variants, OPEN: True, **definitions})},
     }
 
 
@@ -206,22 +204,22 @@ def _within(reader: dict[str, Any], *writers: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def closed(schema: Any) -> Any:
-    """`schema` with no enum or union that `x-open` marks: a reader that must know each value."""
+def knowing_each_value(schema: Any) -> Any:
+    """`schema` with no `x-open`: a reader that knows each value of each enum and union."""
     if isinstance(schema, list):
-        return [closed(item) for item in schema]
+        return [knowing_each_value(item) for item in schema]
     if not isinstance(schema, dict):
         return schema
-    return {key: closed(value) for key, value in schema.items() if key != OPEN}
+    return {key: knowing_each_value(value) for key, value in schema.items() if key != OPEN}
 
 
 def unreadable(
     committed: dict[str, dict[str, Any]], candidate: dict[str, dict[str, Any]]
 ) -> list[str]:
     """Each value that one of the two builds writes and the other refuses, as a line that names
-    the location, the build and the model that refuses it, and where. The commit's build reads as
-    it is open, so it keeps a value that this tree adds. This tree must know each value that the
-    commit's build writes: a value that it read as unknown it would leave alone forever. A model
+    the location, the build and the model that refuses it, and where. The commit's build reads
+    with its open types open. This tree reads knowing each value. A line for a value or a variant
+    that a reader does not know names the field to open. A model
     that reads part of a table is judged on each column that the writer of either build names, so
     a column that one build stops writing is judged, and a column of a joined table is not."""
     found: list[str] = []
@@ -233,14 +231,21 @@ def unreadable(
         for refuses, (reading, writing, knows_all) in ways.items():
             writer = writing["writer"]
             for model, read in reading["readers"].items():
-                reader = closed(read) if knows_all else read
+                reader = knowing_each_value(read) if knows_all else read
                 judged = _within(reader, writer, reading["writer"]) if reading["table"] else reader
                 found.extend(
                     f"{name}{value.path.removeprefix('#')}: {refuses} refuses it as {model}: "
-                    f"{value.rule} {value.detail}"
+                    f"{value.rule} {value.detail}{'' if knows_all else _to_open(value)}"
                     for value in unreadable_values(judged, writer)
                 )
     return found
+
+
+def _to_open(value: UnreadableValue) -> str:
+    if value.rule not in ("enum-value-unknown-to-reader", "variant-unknown-to-reader"):
+        return ""
+    field = value.path.rpartition("/properties/")[2] if "/properties/" in value.path else None
+    return f": open the field {field!r}" if field else ": open the type at this path"
 
 
 def check(commits: list[str], tree: Path) -> int:
@@ -263,10 +268,10 @@ def check(commits: list[str], tree: Path) -> int:
         print(line, file=sys.stderr)
     if found:
         print(
-            "\nOne build writes a value that the other build refuses. A new value of a closed "
-            "enum, or a new variant of a closed union, needs a reader that keeps it: open the "
-            "type that the line names, with Open or OpenUnion, and release that first. Any other "
-            "line is a change that breaks the reader: keep the old value readable. If main "
+            "\nOne build writes a value that the other build refuses. For a new value or "
+            "variant that the commit's build refuses, open the field that the line names, with "
+            "Open or OpenUnion from app.opened, and release that before the value. Any other "
+            "line is a change that breaks a reader: keep the old value readable. If main "
             "already reads it, your copy of origin is old: fetch origin, and check again. "
             "docs/adr/template/0036.",
             file=sys.stderr,

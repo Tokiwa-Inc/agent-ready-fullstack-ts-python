@@ -9,9 +9,10 @@ for it. `docs/adr/template/0031` and `docs/adr/template/0036`.
 from typing import Annotated, ClassVar
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, WithJsonSchema, computed_field
+from pydantic_core import PydanticCustomError
 
 from app.failing import CAUSE, Internal, declared
-from app.opened import OPEN, Open, Unknown
+from app.opened import NOT_HELD, OPEN, Open, Unknown
 
 SAID = declared()
 """Each declared cause, and its sentence."""
@@ -19,7 +20,7 @@ SAID = declared()
 
 def _declared(cause: str) -> str:
     if cause not in SAID:
-        raise ValueError(f"{cause!r} is not a declared cause")
+        raise PydanticCustomError(NOT_HELD, "'{cause}' is not a declared cause", {"cause": cause})
     return cause
 
 
@@ -46,7 +47,7 @@ Said = Annotated[
     str,
     WithJsonSchema({"type": "string", "enum": sorted(set(SAID.values())), OPEN: True}),
 ]
-"""A sentence that a declared cause says. A later build declares more, so it is open."""
+"""A sentence that a declared cause says. It is open: a later build declares more."""
 
 
 class Failure(BaseModel):

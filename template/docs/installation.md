@@ -1061,7 +1061,7 @@ What to expect, because it is not all free:
 
 - **From 0.110.0 the gate refuses a value that a serving build cannot read.** `make openapi`
   writes `shapes.json`, and `make shapes-check` compares it with each serving commit.
-  [adr/template/0035](adr/template/0035-every-build-that-serves-reads-what-a-merge-writes.md)
+  [adr/template/0035](adr/template/0035-every-place-that-one-build-writes-and-another-reads-has-a-location-and-a-shape.md)
   says why. 0.118.0 replaced the serving commits and read-only values.
   After the update:
   - Wrap each handler in `app/jobs.py` in `Handler(InputType, run)`, from `app.store.jobs`.
@@ -1071,10 +1071,10 @@ What to expect, because it is not all free:
     `tests/shapes/test_stored.py` names each line that does not.
   - Run `make openapi`, and commit `shapes.json`. The first commit that holds it is the first
     that the check compares with.
-  - If your release deploys more than one build, push each serving commit to
+  - Until 0.118.0: if your release deploys more than one build, push each serving commit to
     `refs/serving/<deployment>`.
-  - A new enum value, union variant, kind of job or failure now takes two releases. Mark it
-    read only in the first, and write it in the second.
+  - Until 0.118.0: a new enum value, union variant, kind of job or failure takes two releases.
+    Mark it read only in the first, and write it in the second.
   - If the main branch of `origin` is not `main` or `master`, run
     `git remote set-head origin --auto` once, so `origin/HEAD` names it. In CI, run it before
     the gate.
@@ -1183,20 +1183,23 @@ What to expect, because it is not all free:
 - **From 0.118.0 a read from storage keeps what it does not know, and nothing is read only.**
   [adr/template/0036](adr/template/0036-a-build-keeps-a-stored-value-it-does-not-know-and-leaves-it-alone.md)
   says why. After the update:
-  - `ReadOnly`, `read_only` on a `Handler` or a failure, `AskedReadOnly`, `RaisedReadOnly`,
-    `read_first` and `written` are gone. Remove each. Its value is now written.
+  - These are gone: `ReadOnly`, `UnheldValue`, `READ_ONLY`, `Extra`, `app.shapes.read_first` and
+    `app.shapes.written`, `read_only` on a `Handler` or a failure, `AskedReadOnly`,
+    `RaisedReadOnly`, `read_only_causes` and `read_only_sentences`. Remove each use. A value that
+    you marked read only is now a value that the build writes.
   - `Location(..., extra=...)` is gone: every read keeps a key that its model does not name.
     Remove the argument. A model that must write such a key back declares `extra="allow"`.
+  - `FROM_STORAGE` moved from `app.shapes` to `app.opened`. `Open`, `OpenUnion` and `Unknown` are
+    there too.
+  - `JOB_INPUTS` moved from `app.store.locations` to `app.store.jobs`.
   - `Failure.cause` is a `StoredCause`, which is `Open[Cause]`. Code that reads it handles
     `Unknown`.
-  - `FROM_STORAGE` is gone. To read a stored value outside a `Location`, call
-    `app.shapes.from_storage(adapter, value, where)`. `Open`, `OpenUnion` and `Unknown` are in
-    `app/opened.py`.
-  - A read that keeps an unknown value writes the INFO line `unknown value read`.
   - `make shapes-check` compares with the merge base on main only. Delete the refs under
     `refs/serving/`, and the step of your release that moves them.
-  - When the check refuses a new value of a closed enum or union, open it with `Open` or
-    `OpenUnion` and release that first. Each `match` on it then handles `Unknown`.
+  - When the check refuses a new value of a closed enum or union, open the field that it names
+    with `Open` or `OpenUnion`, and release that first. Each `match` on it then handles
+    `Unknown`.
+  - A read that keeps an unknown value writes the INFO line `unknown value read`.
 
 **If you deleted an entry from `ddl.py`, read this before updating.** Deleting one used to be
 silent. It is not any more: every database that applied that entry reports a key your build no

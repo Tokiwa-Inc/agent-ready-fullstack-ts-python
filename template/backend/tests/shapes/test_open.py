@@ -4,6 +4,7 @@ anything but storage still refuses it. `docs/adr/template/0036`."""
 import json
 import sys
 import types
+from datetime import date
 from enum import StrEnum
 from typing import Annotated, Any, ClassVar, Literal
 
@@ -74,19 +75,19 @@ def test_each_unknown_read_writes_a_line_without_the_value(
 ) -> None:
     painted = Location("painted.held", Painted)
     placed(monkeypatch, painted)
-    heard: list[tuple[str, str, str | None, str]] = []
+    heard: list[tuple[str, str, str]] = []
 
-    def unknown_read(location: str, kind: str, field: str | None, known: str) -> None:
-        heard.append((location, kind, field, known))
+    def unknown_read(location: str, kind: str, path: str) -> None:
+        heard.append((location, kind, path))
 
     monkeypatch.setattr(log, "unknown_read", unknown_read)
 
     _ = painted.read(LATER)
 
     assert heard == [
-        ("painted.held", "value", "state", "Literal"),
-        ("painted.held", "value", "shade", "Shade"),
-        ("painted.held", "variant", "tool", "Annotated"),
+        ("painted.held", "value", "state"),
+        ("painted.held", "value", "shade"),
+        ("painted.held", "variant", "tool"),
     ]
 
 
@@ -162,6 +163,25 @@ def test_the_published_schema_marks_each_open_type_and_names_only_known_values()
 def test_open_takes_one_type() -> None:
     with pytest.raises(UnopenableType, match="Unknown opens one type"):
         _ = TypeAdapter(Open[Literal["a"] | int])
+
+
+def test_open_union_takes_only_a_union_with_a_discriminator() -> None:
+    with pytest.raises(UnopenableType, match="discriminator"):
+        _ = TypeAdapter(OpenUnion[Annotated[Brush | Roller, Field(title="Tool")]])
+
+
+class Dated(BaseModel):
+    on: Open[date]
+
+
+def test_storage_refuses_a_string_that_the_type_refuses_for_another_reason(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    dated = Location("dated.held", Dated)
+    placed(monkeypatch, dated)
+
+    with pytest.raises(ValidationError):
+        _ = dated.read({"on": "not a date"})
 
 
 class Sealed(BaseModel):

@@ -121,7 +121,9 @@ def _unreadable(sides: _Sides, reader: Schema, writer: Schema, path: str) -> lis
     writer, writer_ref = _resolved(sides.writer_root, writer)
     if reader_ref is None and writer_ref is None:
         return _judge(sides, reader, writer, path)
-    pair = (reader_ref or _named(reader), writer_ref or _named(writer))
+    opened = isinstance(reader, dict) and reader.get(OPEN) is True
+    reader_key = f"{reader_ref} {OPEN}" if reader_ref and opened else reader_ref or _named(reader)
+    pair = (reader_key, writer_ref or _named(writer))
     if pair in sides.judged:
         return _at(sides.judged[pair], path)
     if pair in sides.judging:

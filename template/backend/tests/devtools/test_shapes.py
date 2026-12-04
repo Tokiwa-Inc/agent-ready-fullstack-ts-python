@@ -18,8 +18,8 @@ from devtools.shapes import (
     UnknownFormat,
     held_shapes,
     jobs_shape,
+    keeping_keys,
     location_shape,
-    opened,
     shapes,
     unreadable,
 )
@@ -50,6 +50,12 @@ def test_a_kind_of_job_that_this_tree_removes_is_unreadable_to_this_tree() -> No
 
     assert unreadable(committed, candidate) == [
         "jobs.input: this tree refuses it as jobs.input: variant-unknown-to-reader kind='varnish'"
+    ]
+
+
+def test_the_last_kind_of_job_that_this_tree_removes_is_unreadable_to_this_tree() -> None:
+    assert unreadable(jobs(paint=Handler(Painting, painted)), jobs()) == [
+        "jobs.input: this tree refuses it as jobs.input: variant-unknown-to-reader kind='paint'"
     ]
 
 
@@ -85,9 +91,9 @@ def walls(
 def test_a_table_refuses_a_new_value_and_a_column_that_an_older_writer_leaves_out() -> None:
     assert unreadable(walls(Wall), walls(WallLater)) == [
         "walls/properties/state: the commit's build refuses it as Wall: "
-        "enum-value-unknown-to-reader ['papered']",
+        "enum-value-unknown-to-reader ['papered']: open the field 'state'",
         "walls/properties/state: the commit's build refuses it as ListedWall: "
-        "enum-value-unknown-to-reader ['papered']",
+        "enum-value-unknown-to-reader ['papered']: open the field 'state'",
         "walls: this tree refuses it as WallLater: required-field-writer-may-omit ['height']",
     ]
 
@@ -143,7 +149,7 @@ def test_a_reader_keeps_a_key_at_every_object() -> None:
         "$defs": {"Inner": {"additionalProperties": False, "type": "object"}},
     }
 
-    assert opened(reader) == {
+    assert keeping_keys(reader) == {
         "properties": {"inner": {"$ref": "#/$defs/Inner"}},
         "$defs": {"Inner": {"type": "object"}},
     }

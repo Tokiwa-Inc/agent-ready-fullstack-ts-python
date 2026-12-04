@@ -24,6 +24,7 @@ BUILDERS: Final = frozenset(
         "validate_python",
         "validate_json",
         "validate_strings",
+        "from_storage",
     }
 )
 """The calls that build a model from raw values, or skip its validation, whatever the model: a

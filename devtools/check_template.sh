@@ -1007,7 +1007,7 @@ need_only f docs/adr/template \
     0032-a-request-s-reads-do-not-grow-with-its-rows.md \
     0033-a-request-reads-one-snapshot-until-it-writes-and-sends-each-statement-once.md \
     0034-a-unit-of-work-holds-one-connection.md \
-    0035-every-build-that-serves-reads-what-a-merge-writes.md \
+    0035-every-place-that-one-build-writes-and-another-reads-has-a-location-and-a-shape.md \
     0036-a-build-keeps-a-stored-value-it-does-not-know-and-leaves-it-alone.md
 
 echo "==> assert tenant isolation is wired, not just described"
@@ -1880,6 +1880,7 @@ git diff --quiet || fail "make openapi did not give back parts.ts"
 
 echo "==> make shapes-check refuses a value that the committed build cannot read, and passes it once that build is open"
 run "make shapes-check" make shapes-check
+git diff --quiet HEAD || fail "the tree differs from HEAD before the shapes-check step, which resets to HEAD"
 cp backend/app/models/jobs.py "$WORK/jobs.py"
 BEFORE=$(git rev-parse HEAD)
 python3 - <<'PY'
@@ -1911,9 +1912,12 @@ git -c user.email=check@example.com -c user.name=check -c commit.gpgsign=false -
 python3 - <<'PY'
 from pathlib import Path
 jobs = Path("backend/app/models/jobs.py")
-jobs.write_text(jobs.read_text().replace('"dead"]]', '"dead", "paused"]]'))
+text = jobs.read_text()
+assert '"dead"]]' in text, "the open job state is not where this step put it"
+jobs.write_text(text.replace('"dead"]]', '"dead", "paused"]]'))
 PY
 run "make openapi with a new value of the open job state" make openapi
+grep -q '"paused"' shapes.json || fail "make openapi did not write the new job state into shapes.json"
 git add -u
 run "make shapes-check with the committed build open" make shapes-check
 git reset -q --hard "$BEFORE"

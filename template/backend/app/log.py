@@ -184,12 +184,12 @@ def part_left(*, route: str | None, reason: str, parts: int) -> None:
     _LOG.info("part left its group", route=route, reason=reason, parts=parts)
 
 
-def unknown_read(location: str, kind: str, field: str | None, known: str) -> None:
-    """A read from storage at `location` kept a value that this build does not know: a later build
-    wrote it, or the row is wrong. `kind` is `value` or `variant`, `field` names where it was
-    read, and `known` names the type that refused it. The line never holds the value.
+def unknown_read(location: str, kind: str, path: str) -> None:
+    """A read from storage at `location` kept a value of an open type that this build does not
+    know: a later build wrote it, or the row is wrong. `kind` is `value` or `variant`, and `path`
+    names where it is in the value read. The line never holds the value.
     `docs/adr/template/0036`."""
-    _LOG.info("unknown value read", location=location, kind=kind, field=field, known=known)
+    _LOG.info("unknown value read", location=location, kind=kind, path=path)
 
 
 def database_unavailable(refusal: str, cause: str | None) -> None:

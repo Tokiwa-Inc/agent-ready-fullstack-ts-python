@@ -327,8 +327,8 @@ async def attempted(
 def stored_cause(failure: str) -> str:
     """The cause of the failure that `jobs.failure` holds. A class name that a release before
     0.76.0 stored reads as `attempts_spent` for `AttemptsSpent`, and as `internal` for any other.
-    Any other text is the cause as it is, and a read of it as a `Failure` refuses a cause that no
-    class declares. `docs/adr/template/0031`."""
+    Any other text is the cause as it is. A read of it as a `Failure` keeps a cause that no class
+    declares as `Unknown`, and refuses text that `CAUSE` does not spell. `docs/adr/template/0031`."""
     if ERROR_CLASS.fullmatch(failure) is None:
         return failure
     return AttemptsSpent.cause if failure == AttemptsSpent.__name__ else Internal.cause

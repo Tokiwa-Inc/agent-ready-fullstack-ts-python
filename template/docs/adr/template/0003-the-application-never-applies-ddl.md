@@ -151,7 +151,7 @@ The difference is in the entry itself, so a reader of the SQL can decide it, and
 - `changed_tables` sees the schema and not the code. An older build that writes a row without naming
   its columns, or reads one with `SELECT *`, meets a column it does not know. A value that a newer
   build writes into a column that an older build reads is a shape:
-  [0035](0035-every-build-that-serves-reads-what-a-merge-writes.md).
+  [0035](0035-every-place-that-one-build-writes-and-another-reads-has-a-location-and-a-shape.md).
 - An index on a column that an older build writes can refuse a value too large for the index.
   `changed_tables` reads a new index that is not unique as one that changes no table.
 - A new column lands twice: in its table's `CREATE`, and as a repair entry for a database that

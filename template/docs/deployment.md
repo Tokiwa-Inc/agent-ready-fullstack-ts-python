@@ -40,13 +40,11 @@ and exercise writes that an old worker can still make. The runner does not infer
 ## A build keeps what it does not know
 
 A rollout, a rollback and an older worker each meet values that a newer build wrote. A read from
-storage keeps such a value and writes it back unchanged, so no release waits for another.
-`make shapes-check` compares only with the merge base on main, and refuses only a change that
-breaks an older reader.
+storage keeps a value of an open enum or union, and leaves the item alone. `make shapes-check`
+compares only with the merge base on main, and refuses only a change that breaks a reader.
 
-Open a stored enum or union in the release before the one that adds to it. The check refuses the
-addition to a closed one and names it. It cannot know which builds you serve, so release the
-opened reader before the value.
+Open a stored enum or union in a release before the one that adds to it. The check cannot know
+which builds you run, so it cannot hold you to this.
 [adr/template/0036](adr/template/0036-a-build-keeps-a-stored-value-it-does-not-know-and-leaves-it-alone.md)
 says why.
 

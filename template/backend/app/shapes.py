@@ -1,12 +1,13 @@
 """A shape is the JSON Schema of a value that one build writes and another build reads.
 
-Data outlives code, so a build reads values that a later build wrote. A read from storage keeps
-what it does not know. It keeps a key that its model does not name, and `app/opened.py` keeps a
-value of an open enum or union. `from_storage` is the one way to read, and it writes the line
-`unknown value read` for each value that it keeps, so a row that is wrong is seen too.
-`docs/adr/template/0035` and `docs/adr/template/0036`.
+A read from storage keeps what this build does not know: a key that its model does not name, and
+a value of an open enum or union, as `app/opened.py` says. `Location.read` and `from_storage` are
+the only ways to read. Each writes the line `unknown value read` for each value of an open type
+that it kept. `docs/adr/template/0035` and `docs/adr/template/0036`.
 """
 
+from collections.abc import Iterator
+from dataclasses import fields, is_dataclass
 from functools import cache
 from importlib import import_module
 from typing import Any, Final, final, overload
@@ -14,23 +15,44 @@ from typing import Any, Final, final, overload
 from pydantic import BaseModel, TypeAdapter
 
 from app import log
-from app.opened import StorageRead
+from app.opened import FROM_STORAGE, Unknown, UnknownVariant
 
 
 def from_storage[T](adapter: TypeAdapter[T], value: object, where: str) -> T:
-    """`value`, read from storage at `where` through `adapter`. It keeps a key that a model does not
-    name, even a model with `extra="forbid"`, and a value of an open type that it does not know.
-    It writes `unknown value read` for each such value. Raises `ValidationError` on a value that
-    the type does not read."""
-    read = StorageRead()
-    held = adapter.validate_python(value, context=read, extra="allow")
-    _reported(read, where)
-    return held
+    """`value`, read from storage through `adapter`, for a value that no `Location` names, such as
+    the input of a job. `where` names it in the log. It reads as `Location.read` reads. Raises
+    `ValidationError` on a value that the type does not read."""
+    return _reported(adapter.validate_python(value, context=FROM_STORAGE, extra="allow"), where)
 
 
-def _reported(read: StorageRead, where: str) -> None:
-    for kept in read.kept:
-        log.unknown_read(where, kept.kind, kept.field, kept.known)
+def _reported[T](read: T, where: str) -> T:
+    for path, kind in _kept(read, ""):
+        log.unknown_read(where, kind, path)
+    return read
+
+
+def _kept(value: object, path: str) -> Iterator[tuple[str, str]]:
+    if isinstance(value, Unknown):
+        yield path, "value"
+    elif isinstance(value, UnknownVariant):
+        yield path, "variant"
+    else:
+        for name, held in _held(value):
+            yield from _kept(held, f"{path}.{name}" if path else name)
+
+
+def _held(value: object) -> Iterator[tuple[str, object]]:
+    match value:
+        case BaseModel():
+            yield from value
+        case dict():
+            yield from ((str(key), held) for key, held in value.items())
+        case list() | tuple() | set() | frozenset():
+            yield from ((str(index), held) for index, held in enumerate(value))
+        case _ if is_dataclass(value) and not isinstance(value, type):
+            yield from ((field.name, getattr(value, field.name)) for field in fields(value))
+        case _:
+            return
 
 
 LOCATED_IN: Final = ("app.store.locations", "app.locations")
@@ -117,10 +139,10 @@ class Location[T]:
 
     def read_json(self, text: str | bytes, *, as_: object = None) -> Any:
         """`text`, JSON read from here, as `read` reads a value."""
-        read = StorageRead()
-        held = _adapter(self._reader(as_)).validate_json(text, context=read, extra="allow")
-        _reported(read, self.name)
-        return held
+        adapter = _adapter(self._reader(as_))
+        return _reported(
+            adapter.validate_json(text, context=FROM_STORAGE, extra="allow"), self.name
+        )
 
     def _reader(self, as_: object) -> object:
         if located().get(self.name) is not self:
