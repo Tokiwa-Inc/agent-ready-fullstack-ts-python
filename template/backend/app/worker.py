@@ -35,6 +35,7 @@ from app.loops import DatabaseGone, rounds
 from app.models import Failure
 from app.pacing import backoff, every
 from app.store import DatabaseUnavailable
+from app.store.job_lifecycle import JobMoveRefused
 from app.store.jobs import (
     MAX_ATTEMPTS,
     Asked,
@@ -116,10 +117,11 @@ async def run(claims: JobClaims, claim: Claim) -> None:
     """Run one attempt of the job `claim` holds, and end the job, or make it ready again. A lost
     lease stops the attempt, and `log.lease_lost` names it. A step the database does not serve
     before the lease would end stops it too, and `log.attempt_abandoned` names it: the lease ends,
-    and the next claim runs the job again. A step is the read of what the job asked, or a write
-    that ends the attempt. The attempt is one unit of work, named `job <kind>`, and its steps and
-    the store calls of its handler are blocks of it. Each renewal of the lease is a unit of work of its own,
-    which waits for no block of the attempt."""
+    and the next claim runs the job again. An end that finds the job or its claim in no state it
+    leaves stops it as well, and `log.job_move_refused` names it. A step is the read of what the
+    job asked, or a write that ends the attempt. The attempt is one unit of work, named
+    `job <kind>`, and its steps and the store calls of its handler are blocks of it. Each renewal
+    of the lease is a unit of work of its own, which waits for no block of the attempt."""
     held = _Held(claim.held_until)
     try:
         async with units.unit(lambda: f"job {claim.kind}", reads_a_snapshot=False):
@@ -131,6 +133,8 @@ async def run(claims: JobClaims, claim: Claim) -> None:
         log.lease_lost(kind=claim.kind, job=claim.id, attempt=claim.attempts)
     except AttemptAbandoned:
         log.attempt_abandoned(kind=claim.kind, job=claim.id, attempt=claim.attempts)
+    except JobMoveRefused as refused:
+        log.job_move_refused(kind=claim.kind, job=claim.id, attempt=claim.attempts, error=refused)
 
 
 async def _served[T](held: _Held, step: Callable[[], Awaitable[T]]) -> T:

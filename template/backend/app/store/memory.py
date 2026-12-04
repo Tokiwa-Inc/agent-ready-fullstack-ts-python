@@ -36,6 +36,7 @@ from app.store import (
     TenantUnset,
     numbered,
 )
+from app.store.job_lifecycle import JOB_START, job_moved
 from app.store.jobs import (
     MAX_ATTEMPTS,
     Asked,
@@ -234,7 +235,7 @@ class MemoryDatabase:
             refuse_another_input(kind, waiting, stored)
             return self._jobs[tenant_id][id].model_copy(deep=True)
         self._asked[0] += 1
-        job = Job(id=str(self._asked[0]), kind=kind, state="pending", outcome=None, failure=None)
+        job = Job(id=str(self._asked[0]), kind=kind, state=JOB_START, outcome=None, failure=None)
         self._jobs.setdefault(tenant_id, {})[job.id] = job
         if once is not None:
             self._waiting[once] = (job.id, stored)
@@ -274,7 +275,7 @@ class MemoryDatabase:
             if isinstance(result, Failed):
                 failure = Failure(cause=result.cause)
                 await handler.dead(tenant_id, asked.input, failure)
-                job.state, job.failure = "dead", failure
+                job.state, job.failure = job_moved(job.state, "died"), failure
                 log.job_dead(
                     kind=job.kind,
                     job=job.id,
@@ -283,7 +284,7 @@ class MemoryDatabase:
                     error=result.error,
                 )
             else:
-                job.state, job.outcome = "done", result
+                job.state, job.outcome = job_moved(job.state, "done"), result
                 log.job_done(kind=job.kind, job=job.id, attempt=attempt)
 
     async def _attempts(

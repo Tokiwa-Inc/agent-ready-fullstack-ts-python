@@ -444,6 +444,13 @@ def attempt_abandoned(*, kind: str, job: str, attempt: int) -> None:
     _LOG.warning("attempt abandoned", kind=kind, job=job, attempt=attempt)
 
 
+def job_move_refused(*, kind: str, job: str, attempt: int, error: BaseException) -> None:
+    """Attempt `attempt` of the job `job` of `kind` found the job or its claim in no state that its
+    end leaves, and wrote nothing. The lease ends, and the next claim runs the job again. A person
+    reads the row."""
+    _LOG.error("job move refused", kind=kind, job=job, attempt=attempt, exc_info=error)
+
+
 def lease_lost(*, kind: str, job: str, attempt: int) -> None:
     """Attempt `attempt` of the job `job` of `kind` stopped, because its lease ended or another
     worker claimed the job. It wrote nothing after that."""
