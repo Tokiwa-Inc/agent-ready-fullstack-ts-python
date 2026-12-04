@@ -47,8 +47,8 @@ does not know. Then a build reads every later value, and no check needs to know 
   refuses an item in a value that this build does not know. A worker claims only the kinds it
   declares, as `kind = ANY(...)` in `app/store/pg_jobs.py`, so a job of another kind waits for a
   build that declares it. A kind that a build stops running stays declared as `Retired()`, and
-  its worker ends each job of it. A failure's cause is open, as `StoredCause` in `app/models/failures.py`, and a
-  cause that this build does not know says `Internal`'s sentence.
+  its worker ends each job of it. A failure's cause is open, as `StoredCause` in
+  `app/models/failures.py`, and a cause that this build does not know says `Internal`'s sentence.
 - **basedpyright also checks a branch.** A `match` on an open value that forgets `Unknown` fails
   `reportMatchNotExhaustive`. A lookup in a table keyed by the known values fails
   `reportArgumentType`. An `==` or an `in` does not: `Unknown` fails it, and the code goes on to the next branch. So the write is
