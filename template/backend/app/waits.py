@@ -9,8 +9,8 @@ key, and each wait in a run has a bound under the budget. The lifespan cancels w
 running at shutdown. `docs/adr/template/0021` and `0027`.
 
 Each task of work beside the requests, and each run of shared work, is a unit of work of its own:
-`app/store/units.py`. A GET or HEAD request gives its connection back before each wait here, and
-any other unit holds none between blocks, so no unit holds a connection while it waits on
+`app/store/units.py`. An HTTP request gives its connection back before each wait here, and any
+other unit holds none between blocks, so no unit holds a connection while it waits on
 something else. A turn of a loader is the one run that a caller joins without giving its
 connection back: it runs in the caller's unit. `docs/adr/template/0034`.
 """
@@ -115,7 +115,7 @@ async def waiting(seconds: float, on: str) -> AsyncGenerator[None, None]:
     `on`: the system and the call, such as `"sqlserver.login"`. This is the one door to a system
     outside the process.
 
-    A GET or HEAD request gives its connection back first, through `units.return_the_connection`,
+    An HTTP request gives its connection back first, through `units.return_the_connection`,
     and a read after the wait opens a new snapshot, which sees what was committed during the wait.
     Any other unit of work holds no connection between blocks. Raises `HeldAcrossAWait` inside a
     block, in a unit or outside every unit, which would hold the connection for the whole wait.

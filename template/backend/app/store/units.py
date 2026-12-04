@@ -9,8 +9,8 @@ holds one, and a pool of any size cannot lock.
 
 A block takes a connection from the pool when it starts, and gives it back when it ends. So a
 unit that waits between two blocks holds no connection, whatever it waits on. The one exception
-is a GET or HEAD request, which reads one snapshot: it holds its connection between blocks,
-until it ends, its response starts, or `return_the_connection` runs before a wait.
+is an HTTP request, which reads one snapshot until it writes: it holds its connection between
+blocks, until it ends, its response starts, or `return_the_connection` runs before a wait.
 
 Each use is a block. The blocks of a unit run one at a time. A block inside a
 block of the same task runs on the connection of the outer block, in the transaction of the
@@ -43,9 +43,6 @@ from app.store.snapshots import Kept
 
 HOLDS: Final = 1
 """The most connections of one database that a unit of work holds at a time."""
-
-READ_METHODS: Final = frozenset({"GET", "HEAD"})
-"""The methods whose requests read through a snapshot. `docs/adr/template/0033`."""
 
 PASSED_THROUGH: Final = ("app.store.", "app.waits")
 """The modules that a block or a wait passes through on its way from the code that asks for it."""
@@ -232,7 +229,7 @@ def within[T](work: Awaitable[T], route: str) -> Coroutine[Any, Any, T]:
 
 
 async def return_the_connection(on: str) -> None:
-    """Give back the connection that a GET or HEAD request holds, and end its snapshot, before the
+    """Give back the connection that an HTTP request holds, and end its snapshot, before the
     request waits on `on`. A read after it opens a new snapshot. Any other unit of work holds no
     connection between blocks, so it gives back nothing.
 
@@ -564,7 +561,7 @@ class UnitPerRequest:
         def route() -> str:
             return f"{request.method} {log.route_answering(request)}"
 
-        async with unit(route, reads_a_snapshot=scope["method"] in READ_METHODS) as opened:
+        async with unit(route, reads_a_snapshot=True) as opened:
 
             async def giving_back(message: Message) -> None:
                 if message["type"] == "http.response.start":
@@ -577,8 +574,8 @@ class UnitPerRequest:
 def instrument(app: FastAPI) -> None:
     """Make each HTTP request that `app` serves one unit of work, which gives its connection
     back before its response starts. A block after that, as in a body that streams, runs on a
-    connection of its own. A GET or HEAD request reads through a snapshot. A part of
+    connection of its own. Each request reads through a snapshot until it writes. A part of
     `GET /reads` is a request of its own, so it is a unit of its own. Call it after
-    `request_events.instrument`, so the request event of a GET or HEAD request uses the
-    connection that the request holds."""
+    `request_events.instrument`, so the request event uses the connection that the request
+    holds."""
     app.add_middleware(UnitPerRequest)

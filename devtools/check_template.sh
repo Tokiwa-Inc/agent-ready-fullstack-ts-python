@@ -1005,7 +1005,7 @@ need_only f docs/adr/template \
     0030-server-events-merge-and-share-a-read-budget.md \
     0031-a-stored-failure-reaches-a-person-as-a-declared-cause.md \
     0032-a-request-s-reads-do-not-grow-with-its-rows.md \
-    0033-a-get-request-reads-one-snapshot-and-sends-each-statement-once.md \
+    0033-a-request-reads-one-snapshot-until-it-writes-and-sends-each-statement-once.md \
     0034-a-unit-of-work-holds-one-connection.md \
     0035-every-build-that-serves-reads-what-a-merge-writes.md
 

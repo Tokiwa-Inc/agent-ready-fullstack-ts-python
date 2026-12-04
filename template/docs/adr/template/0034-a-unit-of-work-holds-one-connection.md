@@ -4,10 +4,9 @@ Date: 2026-11-25
 
 ## Status
 
-Accepted. It takes the option that
-[0032](0032-a-request-s-reads-do-not-grow-with-its-rows.md) and
-[0033](0033-a-get-request-reads-one-snapshot-and-sends-each-statement-once.md) left to a decision
-of its own: one unit of work for the whole request.
+Accepted. It takes the option that [0032](0032-a-request-s-reads-do-not-grow-with-its-rows.md) and
+[0033](0033-a-request-reads-one-snapshot-until-it-writes-and-sends-each-statement-once.md) left to a
+decision of its own: one unit of work for the whole request.
 
 ## Context
 
@@ -56,13 +55,14 @@ start. No check sees such a wait.
   inside a write. Any other block inside a block raises `BlockInsideABlock`, and
   so does a block in a task that a block started. Each would wait for ever for the outer block.
   `tests/store/test_units.py` holds each rule.
-- **A GET or HEAD request reads one snapshot on its connection.**
-  [0033](0033-a-get-request-reads-one-snapshot-and-sends-each-statement-once.md) says what a
-  snapshot is and what it keeps. A read of another tenant points the snapshot at that tenant with
-  one statement, `SET_TENANT_AND_ACTING`, in the same transaction. The snapshot keeps the answers of
-  each tenant apart. A block that does not read the snapshot, such as a write, ends it first.
-- **Outside a GET request, each `reading` and each `scoped` block opens a transaction of its
-  own.** `scoped` opens one that
+- **An HTTP request reads one snapshot on its connection until it writes.**
+  [0033](0033-a-request-reads-one-snapshot-until-it-writes-and-sends-each-statement-once.md) says
+  what a snapshot is and what it keeps. A read of another tenant points the snapshot at that tenant
+  with one statement, `SET_TENANT_AND_ACTING`, in the same transaction. The snapshot keeps the
+  answers of each tenant apart. A block that does not read the snapshot, such as a write, ends it
+  first.
+- **Each `scoped` block opens a transaction of its own, and so does each `reading` block outside
+  an HTTP request.** `scoped` opens one that
   [0017](0017-the-database-records-every-write-and-the-request-layer-every-request.md) records,
   and `reading` one that is READ ONLY. A request that writes is not one transaction.
 - **Each block takes the connection from the pool when it starts, and gives it back when it
@@ -70,8 +70,8 @@ start. No check sees such a wait.
   `Held._ended_a_block` in `app/store/units.py` gives it back.
   `test_a_unit_that_waits_on_an_event_between_two_blocks_holds_no_connection` and
   `test_units_that_wait_between_two_blocks_share_one_connection_and_none_times_out` hold this.
-- **A GET or HEAD request holds its connection between blocks, until it ends, its response
-  starts, or it calls `units.return_the_connection`.** Its snapshot lives on that connection,
+- **An HTTP request holds its connection between blocks, until it ends, its response starts, or
+  it calls `units.return_the_connection`.** Its snapshot lives on that connection,
   and its session check, snapshot and request event share one reset. `UnitPerRequest` gives it
   back at `http.response.start`, after the request event. A block that is still open then, as in a
   dependency with `yield`, gives it back when it ends. After the start, each block takes a
@@ -81,7 +81,7 @@ start. No check sees such a wait.
   a new snapshot.
 - **A wait through `waits.waiting` inside a block raises `HeldAcrossAWait`**, in a unit and
   outside every unit, because the block holds the connection until it ends.
-- **In a GET or HEAD request, the session check and the request event use the connection of the
+- **In an HTTP request, the session check and the request event use the connection of the
   unit.** The identity seam runs before the tenant is known, so it reads in a bare block. The
   first read of the snapshot then sets the tenant and the actor on the same connection.
   `RecordsRequests` records the request event in a write block, which ends the snapshot first.
@@ -139,25 +139,25 @@ start. No check sees such a wait.
 
 - A `GET /tasks` makes 9 round trips where it made 10: `BEGIN`, `SET_TENANT_AND_ACTING`, the page
   and `COMMIT` for the snapshot; `BEGIN`, `SET_TENANT_AND_ACTING`, the insert and `COMMIT` for the
-  request event; and one reset. A session check that reads saves its reset in a GET.
-- A unit other than a GET or HEAD request holds a connection only while a block runs. Each block
-  costs one reset. A `POST /tasks` takes a connection for the write and one for the request event,
-  and makes 10 round trips.
-- A GET or HEAD request holds its connection from its first block until its response starts or
-  it calls `units.return_the_connection`. Another wait between its blocks, such as on an
+  request event; and one reset. A session check that reads saves its reset in a request.
+- A unit other than an HTTP request holds a connection only while a block runs. Each block costs
+  one reset.
+- An HTTP request holds its connection from its first block until its response starts or it
+  calls `units.return_the_connection`. A `POST /tasks` writes and records its request event on
+  one connection, with one reset. Another wait between its blocks, such as on an
   `asyncio.Event`, holds it, and nothing bounds that hold before the response starts.
 - A wait inside a block that does not go through `waits.waiting` holds the connection, and no
   check sees it. `connection held` names it, and `idle_in_transaction_session_timeout` ends an
   open transaction that waits too long.
 - The blocks of the items of an `asyncio.TaskGroup` run one at a time, where their writes ran at
-  once on several connections. Outside a GET or HEAD request, each block takes a connection of
-  its own.
+  once on several connections. Outside an HTTP request, each block takes a connection of its
+  own.
 - Each renewal of a lease is a unit of work of its own, so a job can take a second connection for
   a moment while a block of its attempt holds one. The attempt never waits for the renewal, so the
   two cannot lock the pool.
 - A session setting on the connection lasts until the connection goes back: the actor that
-  `connection()` names, a `SET` of the project's, and a session advisory lock. Outside a GET or
-  HEAD request, that is the end of the block. The pool's reset clears it then.
+  `connection()` names, a `SET` of the project's, and a session advisory lock. Outside an HTTP
+  request, that is the end of the block. The pool's reset clears it then.
 - A block that took a second connection inside a block now raises `BlockInsideABlock`. A project
   runs `UNIT_OF_WORK_MODE=evaluate` until `unit of work would refuse` names no line.
 - Two reads with a wait between them read two snapshots, which may see different data.
@@ -169,7 +169,7 @@ start. No check sees such a wait.
   holds a connection across it.
 - Outside every unit, as in the lifespan, a loop or a test, each block takes a connection of its
   own, as before.
-- A unit holds at most one connection of each database it uses. Outside a GET or HEAD request,
+- A unit holds at most one connection of each database it uses. Outside an HTTP request,
   `db.client.connection.use_time` measures one block.
 - A reset that fails when a block gives its connection back raises from that block, after its
   transaction committed.

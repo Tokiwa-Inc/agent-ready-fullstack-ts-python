@@ -2,7 +2,7 @@
 the database once in it. `docs/adr/template/0033`.
 
 A snapshot is one transaction, READ ONLY and REPEATABLE READ, on the connection of a unit of work
-that reads through one: a GET or HEAD request. `app/store/units.py` opens it at the first read of
+that reads through one: an HTTP request. `app/store/units.py` opens it at the first read of
 a tenant, points it at each tenant that a read names, and ends it before a block that does not
 read the snapshot, when a read in it fails in the database, and when the unit gives its
 connection back. The next read then opens a new one, which keeps nothing of the old one.

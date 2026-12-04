@@ -25,7 +25,7 @@ from app.store.acting import SET_ACTING, SET_TENANT_AND_ACTING
 from app.store.ddl import TENANT_TABLES
 from app.store.jobs import Kinds
 from app.store.pg import Pool, PostgresDatabase
-from app.store.units import READ_METHODS, Holder
+from app.store.units import Holder
 from tests.integration.conftest import ONE_PROCESS, Provisioned
 from tests.integration.filled import filled, reader, writes
 from tests.integration.sent import Sent
@@ -202,13 +202,13 @@ def read_by_get(app: FastAPI) -> frozenset[str]:
 
 
 def write_routes(app: FastAPI) -> frozenset[str]:
-    """Each route in `openapi.json` whose method is not in `READ_METHODS`, as `METHOD /path`."""
+    """Each route in `openapi.json` whose method is not GET or HEAD, as `METHOD /path`."""
     paths: dict[str, dict[str, Any]] = app.openapi()["paths"]
     return frozenset(
         f"{method.upper()} {path}"
         for path, methods in paths.items()
         for method in methods
-        if method.upper() not in READ_METHODS
+        if method not in ("get", "head")
     )
 
 

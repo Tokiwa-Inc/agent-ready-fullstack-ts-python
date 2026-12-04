@@ -10,9 +10,10 @@ that answers `200` as the value. The tests fill one tenant with `ROWS` and one w
 A table or a route that it does not cover fails the test, and the failure names it. `reader`
 answers the principal of each request. `writes` answers what the tests send to each write route
 in `openapi.json`, in each tenant after `filled`. `OVER_A_PAGE` names each GET route whose read may
-fetch more than a page until it reads a page. `GROWS_WITH_ROWS` names each route whose reads may
-grow with its rows, and `REPEATS_A_STATEMENT` each that may send one statement more than once in a
-request: a GET route by its template, and any other route as `METHOD /path`.
+fetch more than a page until it reads a page. `GROWS_WITH_ROWS` names each GET route whose reads
+may grow with its rows, and `REPEATS_A_STATEMENT` each that may send one statement more than once
+in a request. `WRITES_GROW_WITH_ROWS` and `WRITES_REPEAT_A_STATEMENT` do the same for write
+routes.
 `NOT_FILLED_YET` names each tenant table that `filled` does not fill past a page yet,
 `NOT_READ_YET` each GET route that it answers no path for yet, and `NOT_WRITTEN_YET` each write
 route that `writes` sends nothing yet. `UNBOUNDED_ANSWERS` names each route whose answer has no
@@ -42,16 +43,16 @@ test fails on a route that the list names and that reads a page, and on a reason
 Remove a route when it reads a page."""
 
 GROWS_WITH_ROWS: dict[str, str] = {}
-"""Each GET route template, or other route as `METHOD /path`, whose statements or connections at
-`ROWS` rows are more than at one row, and the reason. The test fails on a route that the list
-names and that reads no more past a page than at one row, and on a reason that is empty. Remove a
-route when its reads do not grow with its rows."""
+"""Each GET route template whose statements or connections at `ROWS` rows are more than at one
+row, and the reason. The test fails on a route that the list names and that reads no more past a
+page than at one row, and on a reason that is empty. Remove a route when its reads do not grow
+with its rows."""
 
 REPEATS_A_STATEMENT: dict[str, str] = {}
-"""Each GET route template, or other route as `METHOD /path`, that sends the same statement text
-to the database more than once in one request, and the reason. The test fails on a route that
-the list names and that sends each statement once, and on a reason that is empty. Remove a route
-when it sends each statement once."""
+"""Each GET route template that sends the same statement text to the database more than once in
+one request, and the reason. The test fails on a route that the list names and that sends each
+statement once, and on a reason that is empty. Remove a route when it sends each statement once.
+"""
 
 NOT_FILLED_YET: dict[str, str] = {}
 """Each tenant table that `filled` leaves at one page or less, and the reason. The test fails on a
@@ -72,6 +73,14 @@ NOT_READ_YET: dict[str, str] = {}
 """Each GET route template that `filled` answers no path for, and the reason. The test reads no
 such route. It fails on a route that the list names and that `filled` answers a path for, and on
 a reason that is empty. Remove a route when `filled` answers its path."""
+
+WRITES_GROW_WITH_ROWS: dict[str, str] = {}
+"""Each write route, as `METHOD /path`, whose statements or connections at `ROWS` rows are more
+than at one row, and the reason. It has the rules of `GROWS_WITH_ROWS`."""
+
+WRITES_REPEAT_A_STATEMENT: dict[str, str] = {}
+"""Each write route, as `METHOD /path`, that sends the same statement text to the database more
+than once in one request, and the reason. It has the rules of `REPEATS_A_STATEMENT`."""
 
 NOT_WRITTEN_YET: dict[str, str] = {}
 """Each write route, as `METHOD /path`, that `writes` sends nothing, and the reason. The test sends

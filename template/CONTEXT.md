@@ -288,8 +288,8 @@ keeps nothing past the turn.
 _Avoid_: DataLoader, batcher, identity map, cache.
 
 **Snapshot**:
-A transaction, READ ONLY and REPEATABLE READ, on the connection of a GET request's unit of work. It
-opens at the first read, and each read points it at the tenant that the read names. It keeps each
+A transaction, READ ONLY and REPEATABLE READ, on the connection of an HTTP request's unit of work.
+It opens at the first read, and each read points it at the tenant that the read names. It keeps each
 answer of each tenant, so a statement with the same arguments reaches the database once in it. It
 ends before the response starts, before a block that does not read it, before a wait, and when a
 read in it fails in the database. The next read opens a new one.
@@ -299,8 +299,8 @@ _Avoid_: cache, identity map, read transaction, session.
 **Unit of work**:
 What one request, one attempt of a job, one run of shared work, or one task of work beside the
 requests does on the database. It holds at most one connection of each database at a time, and
-only while a block runs. A GET or HEAD request holds its connection between blocks, until it
-ends, its response starts, or it waits through `app.waits.waiting`, `SharedWork.joined` or
+only while a block runs. An HTTP request holds its connection between blocks, until it ends,
+its response starts, or it waits through `app.waits.waiting`, `SharedWork.joined` or
 `reads.answer`. Each store call is one block. `app/store/units.py` holds it.
 `docs/adr/template/0034`.
 _Avoid_: session, transaction (a block may open one), request scope.
@@ -308,7 +308,7 @@ _Avoid_: session, transaction (a block may open one), request scope.
 **Block**:
 One use of the database by a unit of work: `lent`, `connection`, `reading` or `scoped` of
 `PostgresDatabase`. The blocks of a unit run one at a time. A block takes a connection when it
-starts and gives it back when it ends, except in a GET or HEAD request.
+starts and gives it back when it ends, except in an HTTP request.
 _Avoid_: lend, checkout, unit.
 
 **Connection budget**:

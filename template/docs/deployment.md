@@ -454,11 +454,11 @@ because recording it would wait for a connection too.
 says why.
 
 **Each unit of work holds one connection.** A request, an attempt of a job, a run of shared work
-and a task beside the requests each hold at most one, and only while a block runs. A GET or HEAD
+and a task beside the requests each hold at most one, and only while a block runs. An HTTP
 request holds its connection from its first block until its response starts, or until it waits
-through `app.waits.waiting`. Its session check, snapshot and request event share it. So in a
-burst, each unit waits for a connection, and the burst never locks the pool. Size the pool for
-the blocks and the GET requests that run at once.
+through `app.waits.waiting`. Its session check, snapshot, writes and request event share it. So
+in a burst, each unit waits for a connection, and the burst never locks the pool. Size the pool
+for the requests and the blocks that run at once.
 [adr/template/0034](adr/template/0034-a-unit-of-work-holds-one-connection.md)
 says why.
 
@@ -667,8 +667,9 @@ backend spells its own way (`http_server_request_duration_seconds` in Prometheus
 `db.client.connection.max` reports the most it will open. Used near the maximum means requests
 are waiting for a connection, and `AcquireTimedOut` in the log follows.
 `db.client.connection.use_time` reports how long each connection was lent, in seconds: one block,
-or a GET or HEAD request from its first block until its response starts. A p99 near `DATABASE_ACQUIRE_TIMEOUT`
-names units that hold the pool while others wait. `connection held` names each one.
+or an HTTP request from its first block until its response starts. A p99 near
+`DATABASE_ACQUIRE_TIMEOUT` names units that hold the pool while others wait. `connection held`
+names each one.
 `db.client.connection.wait_time` reports how long each wait for a connection took, in seconds:
 the waits that ended in a connection, and the ones that ended in `AcquireTimedOut`. Each wait
 includes one round trip to Postgres. A p95 near that round trip means requests do not queue for

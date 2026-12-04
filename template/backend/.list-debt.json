@@ -12,5 +12,7 @@
     "GET /jobs/{id}",
     "GET /reads",
     "POST /tasks/{id}/close"
-  ]
+  ],
+  "WRITES_GROW_WITH_ROWS": [],
+  "WRITES_REPEAT_A_STATEMENT": []
 }

@@ -799,7 +799,7 @@ What to expect, because it is not all free:
     `.load(` inside a `reading` block, and end the block before the second read starts.
   - A test of your own that patches `PostgresDatabase.scoped` to count reads no longer sees
     them. Patch `lent`, as `tests/integration/reading.py` does.
-  [adr/template/0033](adr/template/0033-a-get-request-reads-one-snapshot-and-sends-each-statement-once.md)
+  [adr/template/0033](adr/template/0033-a-request-reads-one-snapshot-until-it-writes-and-sends-each-statement-once.md)
   says why.
 
 - **From 0.88.0 the startup gate holds the installed packages, and `app` grows freely.** `app`
@@ -1162,6 +1162,23 @@ What to expect, because it is not all free:
   Add `"NOT_WRITTEN_YET": []` to `backend/.list-debt.json` once it names all it needs to, as the
   test prints. A write route whose reads grow with its rows, or that sends one statement twice,
   goes in `GROWS_WITH_ROWS` or `REPEATS_A_STATEMENT` as `METHOD /path`, with its reason.
+
+- **From 0.117.0 every request reads one snapshot until it writes, as a GET request did.**
+  - A request of any method now holds its connection from its first read until its response
+    starts. Size the pool for every request that runs at once, not only the GET requests.
+  - A read before a write sees the data as it was at the first read of its snapshot. A write that
+    must act on the current value checks it in its own statement, as an `UPDATE … WHERE` does.
+    It can also read the value inside `scoped`.
+  - A wait in a write route that does not go through `app.waits.waiting` now holds the
+    connection. `connection held` names each one.
+  - Write routes have lists of their own. Add `WRITES_GROW_WITH_ROWS: dict[str, str] = {}` and
+    `WRITES_REPEAT_A_STATEMENT: dict[str, str] = {}` to `backend/tests/integration/filled.py`.
+    Move each `METHOD /path` entry of `GROWS_WITH_ROWS` and `REPEATS_A_STATEMENT` to them, and
+    remove it from `backend/.list-debt.json`.
+  - `app.store.units.READ_METHODS` is gone. Remove each import of it.
+  - Move each write route that `writes` can now send out of `NOT_WRITTEN_YET`. Name each one that
+    fails in the two lists, with its reason. Then record both lists in `backend/.list-debt.json`
+    once, as `make test` prints.
 
 **If you deleted an entry from `ddl.py`, read this before updating.** Deleting one used to be
 silent. It is not any more: every database that applied that entry reports a key your build no

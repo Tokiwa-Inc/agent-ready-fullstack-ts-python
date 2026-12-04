@@ -4,8 +4,9 @@ Date: 2026-11-14
 
 ## Status
 
-Accepted. [0033](0033-a-get-request-reads-one-snapshot-and-sends-each-statement-once.md) replaces
-one of its considered options, a cache for the request, for the reads of a GET request.
+Accepted.
+[0033](0033-a-request-reads-one-snapshot-until-it-writes-and-sends-each-statement-once.md)
+replaces one of its considered options, a cache for the request, for the reads of a request.
 [0034](0034-a-unit-of-work-holds-one-connection.md) takes another, one
 unit of work for the whole request.
 
@@ -43,10 +44,10 @@ page could hold every connection of a process.
   The items of a page start in one `asyncio.TaskGroup`, so each asks in the same turn.
 - **A turn is one block of `reading`, and a loader runs one turn at a time.** Each set read of
   the turn runs, one after another, in one block on the connection of the request's unit of work
-  ([0034](0034-a-unit-of-work-holds-one-connection.md)): in a GET
-  request, the request's snapshot
-  ([0033](0033-a-get-request-reads-one-snapshot-and-sends-each-statement-once.md)), and elsewhere
-  one transaction. A turn waits until the turn before it ends.
+  ([0034](0034-a-unit-of-work-holds-one-connection.md)): in an HTTP request, the request's
+  snapshot
+  ([0033](0033-a-request-reads-one-snapshot-until-it-writes-and-sends-each-statement-once.md)),
+  and elsewhere one transaction. A turn waits until the turn before it ends.
 - **A turn is shared work in the unit of work of its callers.** The loader runs each turn through
   `SharedWork(..., in_the_callers_unit=True)`
   ([0021](0021-each-wait-in-a-request-has-a-bound-under-the-request-budget.md)). A failure raises
@@ -75,9 +76,9 @@ page could hold every connection of a process.
   and `read` is SQL in `app/store/pg.py`. Its memory twin answers from its own rows. A route calls
   the store method for each item, and knows no loader.
 - **A loader keeps nothing past its turn.** A read in a later turn asks the database again. So
-  a write in the request needs nothing to clear. In a GET request, the snapshot of
-  [0033](0033-a-get-request-reads-one-snapshot-and-sends-each-statement-once.md) answers a
-  statement that it already answered.
+  a write in the request needs nothing to clear. In an HTTP request, the snapshot of
+  [0033](0033-a-request-reads-one-snapshot-until-it-writes-and-sends-each-statement-once.md)
+  answers a statement that it already answered.
 - **Every route reads no more past a page than at one row, on Postgres.**
   `tests/integration/test_routes_read_a_fixed_count.py` fills one tenant with one row in each
   table, and one with `ROWS`, past a page. It reads each GET route in `openapi.json` in each
@@ -93,18 +94,18 @@ page could hold every connection of a process.
   fails when a request holds more than one connection at once. It fails when a request sends one
   statement text twice, as 0033 says. The count is at the connection, as in 0026, so a new store
   method cannot escape it.
-- **A route whose reads grew when the project recorded the list stays named, with its reason,
-  until its reads do not grow.**
-  `GROWS_WITH_ROWS` in `tests/integration/filled.py` maps a GET route template, or another route
-  as `METHOD /path`, to its reason. The template ships it empty. It has the rules of
-  `OVER_A_PAGE`: the test fails on a route over the rule that the list does not name, on a listed
-  route that meets the rule, on an entry that is no route that the test sends a request to, and
-  on an empty reason. It only shrinks, by the list debt of 0026. `NOT_WRITTEN_YET` names each
-  write route that `writes` sends nothing yet, with its reason, and only shrinks. No list names a
-  route that holds more than one connection at once: a unit of work holds one (0034). `filled` is
-  the project's, as
-  [0015](0015-the-template-owns-the-mechanism-and-the-project-owns-its-list.md) says, and takes
-  the number of rows to write.
+- **A route whose reads grew when the project recorded the list stays named, with its reason, until
+  its reads do not grow.** `GROWS_WITH_ROWS` in `tests/integration/filled.py` maps a GET route
+  template to its reason, and `WRITES_GROW_WITH_ROWS` maps a write route, as `METHOD /path`. The
+  template ships both empty. Each kind of route has lists of its own, so a project records the lists
+  of write routes once, when an update brings them. Each has the rules of `OVER_A_PAGE`: the test
+  fails on a route over the rule that the list does not name, on a listed route that meets the rule,
+  on an entry that is no route that the test sends a request to, and on an empty reason. Each only
+  shrinks, by the list debt of 0026. `NOT_WRITTEN_YET` names each write route that `writes` sends
+  nothing yet, with its reason, and only shrinks. No list names a route that holds more than one
+  connection at once: a unit of work holds one (0034). `filled` is the project's, as
+  [0015](0015-the-template-owns-the-mechanism-and-the-project-owns-its-list.md) says, and takes the
+  number of rows to write.
 - **The test holds itself to its purpose.** A second test adds a route that reads the title of each
   task of a page alone, a route that starts those reads at once in a `TaskGroup`, and a route that
   reads them through the loader. It asserts that the first two grow with the rows, and that the
@@ -127,7 +128,7 @@ page could hold every connection of a process.
 - **A cache of each value for the whole request.** The rule of a constant count needs only the
   keys of one turn. A cache must forget what a write changes. A trigger, a job and another store
   also write, and nothing could check that each one clears the cache. 0033 keeps each answer of a
-  GET request in a READ ONLY snapshot, where nothing changes.
+  request in a READ ONLY snapshot, where nothing changes, and a write ends it.
 - **A refusal value for a key, which the caller checks.** A caller that does not check it passes
   the refusal on as a value. An exception for the key raises in its caller, and code that catches
   a failure at its item today catches it the same way behind a loader.
