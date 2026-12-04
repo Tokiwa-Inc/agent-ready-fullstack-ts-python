@@ -292,7 +292,7 @@ What one request, one attempt of a job, one run of shared work, or one task of w
 requests does on the database. It holds at most one connection of each database at a time, and
 only while a block runs. An HTTP request holds its connection between blocks, until it ends,
 its response starts, or it waits through `app.waits.waiting`, `SharedWork.joined` or
-`reads.answer`. Each store call is one block. `app/store/units.py` holds it.
+`reads.answer`. Each store call is one block. `app/units.py` holds it.
 `docs/adr/template/0034`.
 _Avoid_: session, transaction (a block may open one), request scope.
 

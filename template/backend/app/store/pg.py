@@ -48,7 +48,7 @@ from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from typing import Any, Final
 from uuid import UUID, uuid4
 
-from app import log
+from app import log, units
 from app.audit_events import AuditEventPage, RecordedAuditEvent, RequestEvent, current_actor
 from app.locations import TASKS
 from app.models import (
@@ -69,7 +69,6 @@ from app.store import (
     TaskStore,
     TenantUnset,
     numbered,
-    units,
 )
 from app.store.acting import SET_ACTING, SET_TENANT_AND_ACTING, acting
 from app.store.budget import ConnectionBudget, Draws, budgeted, server_limits
@@ -90,7 +89,7 @@ from app.store.locations import AUDIT_EVENTS, JOBS
 from app.store.migrate import check, schema_version
 from app.store.paging import fetch_page
 from app.store.timeouts import TIMEOUTS, Timeouts, milliseconds
-from app.store.units import HOLDS, Holder, Need, Opened, Switched
+from app.units import HOLDS, Holder, Need, Opened, Switched
 
 _TASKS = "SELECT id, title, done, seq FROM tasks"
 _TASKS_BEFORE = "SELECT id, title, done, seq FROM tasks WHERE seq < $1"
@@ -420,7 +419,7 @@ def _refuse_unset(tenant_id: str) -> None:
 
 class Pool:
     """The pool of one `PostgresDatabase`, and the one place that takes a connection from asyncpg
-    and gives it back. A unit of work of `app/store/units.py` holds what it lends.
+    and gives it back. A unit of work of `app/units.py` holds what it lends.
 
     It reports who holds each connection it lent. Past `Timeouts.held`, `log.connection_held`
     names the holder of a connection still lent. When no connection comes within
@@ -729,7 +728,7 @@ class PostgresDatabase:
         Raises `AcquireTimedOut` when no connection comes within `Timeouts.acquire`,
         `ConnectionRefused` when a new one does not open, and `ConnectionLost` when the block
         fails because the connection ended. Each tells the client to ask again after
-        `Timeouts.acquire`. Raises `BlockInsideABlock` as `app.store.units.Held.refusal` says."""
+        `Timeouts.acquire`. Raises `BlockInsideABlock` as `app.units.Held.refusal` says."""
         return self._block(Need("bare"))
 
     @asynccontextmanager

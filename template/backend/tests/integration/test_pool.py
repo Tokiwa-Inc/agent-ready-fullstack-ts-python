@@ -14,13 +14,13 @@ from uuid import uuid4
 
 import pytest
 
-from app import log
+from app import log, units
 from app.audit_events import acting_as
 from app.deployment import DATABASE_URL_ENV, IDLE_IN_TRANSACTION_TIMEOUT_ENV, STATEMENT_TIMEOUT_ENV
 from app.identity.shared import SENTINEL_TENANT
 from app.jobs import kinds
 from app.models import CreateTaskBody
-from app.store import Checked, Connections, units
+from app.store import Checked, Connections
 from app.store.acting import SET_ACTING, SET_TENANT_AND_ACTING
 from app.store.budget import Draws, OverBudget
 from app.store.conn import SCHEMA_ENV
@@ -33,7 +33,7 @@ from app.store.pg import (
     PostgresDatabase,
 )
 from app.store.timeouts import TIMEOUTS, Timeouts
-from app.store.units import Need
+from app.units import Need
 from app.wiring import build
 from tests.clock import elapse
 from tests.conftest import Logged
