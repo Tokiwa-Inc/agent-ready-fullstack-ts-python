@@ -1263,6 +1263,15 @@ What to expect, because it is not all free:
     empty array into it for every key, so such a build serves beside each entry that this version
     applied. Code of your own that writes `applied_once` writes the empty array too.
 
+- **From 0.124.0 each image runs the upgrade probe it carries.** `devtools/upgrade-check.sh`
+  runs `/app/upgrade/probe.py` in an image that holds it, and `FIXTURE/probe.py` in one that
+  does not. After the update:
+  - Copy the probe into the release image: `COPY backend/tests/fixtures/upgrade /app/upgrade`.
+  - Have the seed record each row it writes, and have `check` read those rows back rather than
+    a list of its own. A newer probe can know a value that an older seed never wrote.
+  - An image from before the copy runs `FIXTURE/probe.py`, and the runner names it. That ends
+    once every build that serves carries its probe.
+
 **If you deleted an entry from `ddl.py`, read this before updating.** Deleting one used to be
 silent. It is not any more: every database that applied that entry reports a key your build no
 longer carries. The `serving` log line names the key, and `make schema` refuses to forget it.

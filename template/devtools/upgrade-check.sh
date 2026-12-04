@@ -41,6 +41,24 @@ until docker exec "$name-db" pg_isready -U postgres -q; do
   sleep 0.2
 done
 
+probe_of() {
+  local which=$1 image=$2 status=0
+  docker run --rm --entrypoint test "$image" -f /app/upgrade/probe.py || status=$?
+  case "$status" in
+    0) echo /app/upgrade/probe.py ;;
+    1)
+      echo "upgrade: the $which image carries no probe, so it runs the one in $fixture" >&2
+      echo /upgrade/probe.py
+      ;;
+    *)
+      echo "upgrade: the $which image could not be asked for its probe" >&2
+      return 1
+      ;;
+  esac
+}
+before_probe=$(probe_of before "$before")
+after_probe=$(probe_of after "$after")
+
 start_reader() {
   local which=$1 image=$2
   docker run --detach --rm --network "$name" --read-only --tmpfs /tmp --name "$name-$which" \
@@ -54,10 +72,11 @@ start_reader before "$before"
 start_reader after "$after"
 
 phase() {
-  local which=$1 began=$SECONDS
+  local which=$1 began=$SECONDS probe
   shift
+  case "$which" in before) probe=$before_probe ;; *) probe=$after_probe ;; esac
   docker exec "$name-$which" python \
-    -c 'import os, runpy, sys; sys.path.insert(0, os.getcwd()); runpy.run_path("/upgrade/probe.py", run_name="__main__")' "$@"
+    -c 'import os, runpy, sys; sys.path.insert(0, os.getcwd()); runpy.run_path(sys.argv.pop(1), run_name="__main__")' "$probe" "$@"
   echo "upgrade: $which $1 took $((SECONDS - began)) seconds" >&2
 }
 

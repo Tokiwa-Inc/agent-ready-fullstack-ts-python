@@ -10,7 +10,12 @@ against one disposable Postgres. Set `UPGRADE_POSTGRES` to a pinned Postgres ima
 must expose `python` and use the backend directory as its working directory. The runner uses
 the dependencies in each image. It installs nothing and connects only to its private database.
 
-The project supplies `FIXTURE/probe.py`. The runner invokes these phases in new processes:
+The project supplies `FIXTURE/probe.py`, and each image can carry its own copy at
+`/app/upgrade/probe.py`. Each image then runs the probe it carries, so a probe never imports
+from another build's tree. An image that carries none runs `FIXTURE/probe.py`, and the runner
+says so. The phases of two probe versions meet only in the database: `upgrade_keys`, and what
+the seed records of the rows it wrote. So `check` reads back what the seed recorded, not a
+list of its own. The runner invokes these phases in new processes:
 
 - `seed`: the previous application creates its schema and representative historical records.
 - `check`: the application checks readiness, reads records and writes through its normal store
