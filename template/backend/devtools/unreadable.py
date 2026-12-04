@@ -10,7 +10,8 @@ An open object accepts a property the writer adds. A closed object refuses it. A
 that `x-open` marks accepts a value or a variant that the writer adds, as `app.opened.Open` and
 `OpenUnion` read it. A union branch is matched by its discriminator, or by a property that has one
 value in every branch. A writer schema `{"not": {}}` writes no value, and so does an object that
-requires a property written so. `docs/adr/template/0036`.
+requires a property written so. A writer of only `null` and `boolean` writes each value of those
+types. `docs/adr/template/0036`.
 """
 
 import json
@@ -284,8 +285,22 @@ def _type_of(value: Any) -> str:
             return "object"
 
 
+FINITE: Final = {"null": [None], "boolean": [True, False]}
+"""Each JSON type that has a short list of values, and that list. A writer schema with only these
+types writes only these values."""
+
+
+def _finite(writer: dict[str, Any]) -> list[Any] | None:
+    types = _types(writer)
+    if not types or not types <= FINITE.keys():
+        return None
+    return [value for kind in sorted(types) for value in FINITE[kind]]
+
+
 def _enumerated(reader: dict[str, Any], writer: dict[str, Any], path: str) -> list[UnreadableValue]:
     allowed, written = _values(reader), _values(writer)
+    if written is None:
+        written = _finite(writer)
     if written is None:
         return [UnreadableValue(path, "writer-not-enumerated", f"the reader allows only {allowed}")]
     unknown = [value for value in written if value not in (allowed or [])]
