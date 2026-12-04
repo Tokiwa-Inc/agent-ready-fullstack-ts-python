@@ -39,12 +39,12 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app import log
 from app.loop_watch import is_own, qualified
-from app.snapshots import Kept
+from app.read_snapshots import Kept
 
 HOLDS: Final = 1
 """The most connections of one database that a unit of work holds at a time."""
 
-PASSED_THROUGH: Final = ("app.store", "app.waits", "app.units", "app.snapshots")
+PASSED_THROUGH: Final = ("app.store", "app.waits", "app.units", "app.read_snapshots")
 """The modules and packages that a block or a wait passes through on its way from the code that
 asks for it. A package names each module in it."""
 
