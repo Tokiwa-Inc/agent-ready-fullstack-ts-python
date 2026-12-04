@@ -45,8 +45,7 @@ BIGINT_MAX: Final = 2**63 - 1
 @dataclass(frozen=True)
 class Checked:
     """What `check` found. `version` is the last key this build carries. `newer` holds each key
-    the ledger holds and this build does not carry, and none of them changes a table this build
-    creates."""
+    the ledger holds and this build does not carry."""
 
     version: str
     newer: tuple[str, ...]
@@ -211,8 +210,8 @@ class Database(Protocol):
         ...
 
     async def check(self) -> Checked:
-        """Verify that the schema holds every entry this build carries, and that no newer entry
-        changes a table this build creates. Returns the last entry key and the newer keys.
+        """Verify that the schema holds every entry this build carries. Returns the last entry key
+        and the newer keys.
 
         Never applies anything. This process holds no rights to, by design: DDL is a release
         step (`make migrate`), and the refusal here is what makes a release that skipped it

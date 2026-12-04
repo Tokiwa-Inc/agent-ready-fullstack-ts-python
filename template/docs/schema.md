@@ -11,17 +11,15 @@ a single SQL statement, every one idempotent and additive.
 - **`make migrate`** applies every entry, in key order, on every run, under one advisory lock.
   There is no "already current" shortcut, so an entry keyed anywhere runs. Each wait for a lock
   has a bound: [deployment.md](deployment.md#the-release-step).
-- **`applied_once`** records the key of each entry that ran, and the tables it changes. Once the
+- **`applied_once`** records the key of each entry that ran. Once the
   release step has run against a database that has its roles, the application role holds
   `SELECT` on that table and nothing else, so the process that verifies the schema cannot forge
   its own answer.
 - **The application never applies DDL.** It refuses to serve when `applied_once` lacks a key it
-  carries, or holds a newer key whose entry changes a table it creates —
-  [adr/template/0003](adr/template/0003-the-application-never-applies-ddl.md).
-- **An entry that only adds keeps the older build serving.** An entry that changes a table the
-  older build creates makes it refuse the database until the rollout replaces it. Ship such an
-  entry as a release of its own. `backend/app/store/changes.py` decides which is which, and says
-  what it reads.
+  carries — [adr/template/0003](adr/template/0003-the-application-never-applies-ddl.md).
+- **An older build serves beside a newer entry.** `make shapes-check` decides before the merge
+  whether it reads and writes what the newer build leaves:
+  [adr/template/0036](adr/template/0036-a-build-keeps-a-stored-value-it-does-not-know-and-leaves-it-alone.md).
 - **`deploy/schema.sql`** is the same statements as a script, for a deployment whose own tooling
   owns the DDL. It ends with the writes the application role is never granted, as `make
   migrate` does. Regenerate with `make schema`.

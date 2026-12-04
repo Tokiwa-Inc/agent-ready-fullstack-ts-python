@@ -314,15 +314,12 @@ step, gets none from the template either. Set them yourself, with
 step sets its own bounds, so a short default on its login does not stop it. A query with no
 bound can hold a lock for hours after its client is gone, and every migration then waits for it.
 
-**The database must have applied every entry the build carries, and no newer entry may change a
-table the build creates** ([adr/template/0003](adr/template/0003-the-application-never-applies-ddl.md)).
-An entry that only adds lets the previous version keep serving through the rollout. An entry that
-changes a table has a cost, worth knowing before you ship one: between the release step and the
-last old instance being replaced, any instance of the *previous* version that restarts will not
-come back up. An instance that is already running keeps answering, but its `GET /ready` fails, so
-a platform that probes it takes it out of rotation. Ship such an entry as a release of its own. If
-that window matters, make the migration and the rollout one step — scale down, migrate, scale
-up — and plan a rollback as a schema rollback.
+**The database must have applied every entry the build carries**
+([adr/template/0003](adr/template/0003-the-application-never-applies-ddl.md)). A newer entry does
+not stop the previous version: it keeps serving through the rollout, and a rollback of the
+application needs no rollback of the schema. `make shapes-check` decides before the merge whether
+the previous version reads and writes what the new one leaves
+([adr/template/0036](adr/template/0036-a-build-keeps-a-stored-value-it-does-not-know-and-leaves-it-alone.md)).
 
 `deploy/roles.sql` is committed, so it holds no password. `deploy/credentials.sh` gives
 `app_app` its password from `APP_DB_PASSWORD`, as the superuser. It passes the password as a

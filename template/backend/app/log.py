@@ -113,8 +113,8 @@ def instrument(app: FastAPI) -> None:
 
 
 def serving(substrate: str, schema: str, newer: Sequence[str]) -> None:
-    """The schema this build carries, and each newer entry the database holds that changes no
-    table this build creates. `docs/adr/template/0003`."""
+    """The schema this build carries, and each newer entry the database holds.
+    `docs/adr/template/0003`."""
     _LOG.info("serving", substrate=substrate, schema=schema, newer=list(newer))
 
 
