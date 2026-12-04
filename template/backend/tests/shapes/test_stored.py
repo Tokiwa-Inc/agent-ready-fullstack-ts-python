@@ -1,6 +1,7 @@
 """A module that reads stored values, through a call that `tests/shapes/reads.py` names, builds
-each model that a `Location` reads only through that location. So this build reads from storage
-each value that `ReadOnly` names, and each read has a shape. `docs/adr/template/0035`."""
+each model that a `Location` reads only through that location. So each read keeps what this
+build does not know, and each read has a shape. `docs/adr/template/0035` and
+`docs/adr/template/0036`."""
 
 import ast
 from importlib import import_module
@@ -23,6 +24,7 @@ BUILDERS: Final = frozenset(
         "validate_python",
         "validate_json",
         "validate_strings",
+        "from_storage",
     }
 )
 """The calls that build a model from raw values, or skip its validation, whatever the model: a
@@ -85,8 +87,8 @@ def test_a_module_that_reads_rows_builds_a_located_model_only_through_its_locati
 
     assert built == [], (
         f"{built} build a model that a Location reads, or build any model from raw values, in a "
-        f"module that reads rows. Read it through its location, as LOCATION.read(value), so this "
-        f"build reads each value that ReadOnly names."
+        f"module that reads rows. Read it through its location, as LOCATION.read(value), so the "
+        f"read keeps each value that a later build wrote."
     )
 
 
@@ -107,7 +109,17 @@ def test_each_way_to_build_a_located_model_is_found() -> None:
         "_TASKS.validate_json(row['body'])\n"
         "TASKS.read(row)\n"
         "Page(tasks=[])\n"
+        "from_storage(_TASKS, row, 'tasks')\n"
     )
     namespace: dict[str, object] = {"Task": Task, "models": models}
 
-    assert _built_outside_a_location(ast.parse(source), namespace, [Task]) == [1, 2, 3, 4, 5, 6, 7]
+    assert _built_outside_a_location(ast.parse(source), namespace, [Task]) == [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        10,
+    ]

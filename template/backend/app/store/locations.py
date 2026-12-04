@@ -14,9 +14,5 @@ from app.store.jobs import Asked, JobRow
 JOBS: Final = Location("jobs", JobRow, read_as=(Job, Asked))
 AUDIT_EVENTS: Final = Location("audit_events", RecordedAuditEvent)
 
-JOB_INPUTS: Final = "jobs.input"
-"""The input of a job, read as the input type of its kind's `Handler`. `devtools/shapes.py` builds
-its shape from `app/jobs.py`."""
-
 READ_INTO_NO_MODEL: Final = frozenset({"applied_once", "job_claims"})
 """The template's tables that no build reads into a model."""

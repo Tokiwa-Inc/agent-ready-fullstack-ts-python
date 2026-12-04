@@ -19,6 +19,7 @@ from app.models.failures import (
     Cause as Cause,
     Failure as Failure,
     Said as Said,
+    StoredCause as StoredCause,
 )
 from app.models.jobs import (
     Job as Job,

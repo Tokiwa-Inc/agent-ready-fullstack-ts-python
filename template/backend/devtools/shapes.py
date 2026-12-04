@@ -1,4 +1,4 @@
-"""Writes `shapes.json`, and compares it with the `shapes.json` of each commit that a build serves.
+"""Writes `shapes.json`, and compares it with the `shapes.json` of the merge base on main.
 
 `export <path>` writes one shape for each `Location` that `app.shapes.located` finds, and one
 for the inputs of the jobs that `app/jobs.py` runs: the schema that this build writes there, and
@@ -6,11 +6,13 @@ the schema that each model that reads it reads.
 
 `check [<commit> ...]` compares `shapes.json` in the working tree with the copy at each commit,
 both ways: the build of the commit reads what this tree writes, and this tree reads what the
-build of the commit wrote. With no commit named, it compares with each ref under `refs/serving/`
-and with the merge base of HEAD and the main branch of `origin`: the branch that
-`origin/HEAD` names, or else `origin/main` or `origin/master`. While `origin` has no branch, or
-there is no `origin`, the merge base is HEAD. A commit with no `shapes.json` predates the shapes,
-and is compared with nothing. It exits 1 and names each unreadable value. `docs/adr/template/0035`.
+build of the commit wrote. With no commit named, it compares with the merge base of HEAD and the
+main branch of `origin`: the branch that `origin/HEAD` names, or else `origin/main` or
+`origin/master`. While `origin` has no branch, or there is no `origin`, the merge base is HEAD. A
+commit with no `shapes.json` predates the shapes, and is compared with nothing. It exits 1 and
+names each unreadable value. Each reader keeps a key that it does not name, as `Location.read`
+does, and the reader of the jobs keeps a kind that it does not run, as the claim does.
+`docs/adr/template/0036`.
 """
 
 import json
@@ -26,16 +28,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from pydantic import TypeAdapter
 
 from app.identity.shared import SENTINEL_TENANT
-from app.shapes import Location, located, read_first, written
-from app.store.jobs import Handler, Kinds
-from app.store.locations import JOB_INPUTS
+from app.opened import OPEN
+from app.shapes import Location, located
+from app.store.jobs import JOB_INPUTS, Handler, Kinds
 from app.store.memory import MemoryDatabase
-from devtools.unreadable import unreadable_values
+from devtools.unreadable import UnreadableValue, unreadable_values
 
 BACKEND: Final = Path(__file__).resolve().parents[1]
 APP: Final = BACKEND / "app"
 SHAPES: Final = "shapes.json"
-SERVING: Final = "refs/serving/"
 MAINS: Final = ("origin/main", "origin/master")
 FORMAT: Final = 2
 """The format of `shapes.json` that this build writes: the shapes by location."""
@@ -49,26 +50,18 @@ class NoMergeBase(RuntimeError):
     """The `origin` remote exists and HEAD shares no commit with its main branch here."""
 
 
-def opened(schema: Any) -> Any:
-    """`schema` with no object that refuses a property it does not name."""
+def keeping_keys(schema: Any) -> Any:
+    """`schema` with no object that refuses a property it does not name, as a read from storage
+    reads it."""
     if isinstance(schema, list):
-        return [opened(item) for item in schema]
+        return [keeping_keys(item) for item in schema]
     if not isinstance(schema, dict):
         return schema
     return {
-        key: opened(value)
+        key: keeping_keys(value)
         for key, value in schema.items()
         if not (key == "additionalProperties" and value is False)
     }
-
-
-def _reader(location: Location[Any], model: object) -> dict[str, Any]:
-    reader = read_first(TypeAdapter(model).json_schema(mode="validation"))
-    if location.extra is not None:
-        return opened(reader)
-    if location.is_a_table:
-        return {key: value for key, value in reader.items() if key != "additionalProperties"}
-    return reader
 
 
 class UnjudgedReader(TypeError):
@@ -82,14 +75,14 @@ def _label(location: Location[Any], model: object) -> str:
 
 def location_shape(location: Location[Any]) -> dict[str, Any]:
     """The shape of `location`: whether it is a table, what this build writes there, and what each
-    model that reads it reads. What it writes is what the writer's type validates, less each
-    value that `ReadOnly` names: a stored value reads back through the same type, and a custom
-    serializer can hide that type's schema. Raises `UnjudgedReader` on a reader that nothing would
-    judge."""
-    writer = written(TypeAdapter(location.writer).json_schema(mode="validation"))
+    model that reads it reads. What it writes is what the writer's type validates: a stored value
+    reads back through the same type, and a custom serializer can hide that type's schema. Raises
+    `UnjudgedReader` on a reader that nothing would judge."""
+    writer = TypeAdapter(location.writer).json_schema(mode="validation")
     readers: dict[str, dict[str, Any]] = {}
     for model in (location.writer, *location.read_as):
-        label, reader = _label(location, model), _reader(location, model)
+        label = _label(location, model)
+        reader = keeping_keys(TypeAdapter(model).json_schema(mode="validation"))
         if readers.setdefault(label, reader) is not reader:
             raise UnjudgedReader(f"{location.name!r} has two readers named {label}")
         if location.is_a_table and not set(reader.get("properties", {})) & set(
@@ -99,33 +92,26 @@ def location_shape(location: Location[Any]) -> dict[str, Any]:
     return {"table": location.is_a_table, "writer": writer, "readers": readers}
 
 
-def _variant(kind: str, input: dict[str, Any], *, written: bool) -> dict[str, Any]:
-    tag = {"const": kind} if written else {"not": {}}
+def _variant(kind: str, input: dict[str, Any]) -> dict[str, Any]:
     return {
         "type": "object",
-        "properties": {"kind": tag, "input": input},
+        "properties": {"kind": {"const": kind}, "input": input},
         "required": ["kind", "input"],
     }
 
 
 def jobs_shape(handlers: dict[str, Handler]) -> dict[str, Any]:
-    """The shape of the jobs that `handlers` run: a kind and its input. A kind that is read only
-    is read, and not written. The kinds are in order of name, whatever the order of `handlers`."""
-    if not handlers:
-        return {"table": False, "writer": {"not": {}}, "readers": {JOB_INPUTS: {"enum": []}}}
+    """The shape of the jobs that `handlers` run: a kind and its input. The reader is open at the
+    kind. The kinds are in order of name, whatever the order of `handlers`."""
     handlers = dict(sorted(handlers.items()))
     keyed, definitions = TypeAdapter.json_schemas(
         [(kind, "validation", TypeAdapter(handler.input)) for kind, handler in handlers.items()]
     )
-    reader = [_variant(kind, keyed[kind, "validation"], written=True) for kind in handlers]
-    writer = [
-        _variant(kind, keyed[kind, "validation"], written=not handler.read_only)
-        for kind, handler in handlers.items()
-    ]
+    variants = [_variant(kind, keyed[kind, "validation"]) for kind in handlers]
     return {
         "table": False,
-        "writer": written({"anyOf": writer, **definitions}),
-        "readers": {JOB_INPUTS: read_first({"anyOf": reader, **definitions})},
+        "writer": {"anyOf": variants, **definitions},
+        "readers": {JOB_INPUTS: keeping_keys({"anyOf": variants, OPEN: True, **definitions})},
     }
 
 
@@ -145,22 +131,19 @@ def _git(*args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-def _served() -> list[str]:
-    serving = _git("for-each-ref", "--format=%(objectname)", SERVING)
-    serving.check_returncode()
-    commits = serving.stdout.split()
+def _base() -> list[str]:
     if _git("rev-parse", "--verify", "--quiet", "HEAD").returncode != 0:
-        return commits
+        return []
     main = _main()
     if main is None:
-        return [*commits, "HEAD"]
+        return ["HEAD"]
     base = _git("merge-base", "HEAD", main)
     if base.returncode != 0:
         raise NoMergeBase(
-            f"HEAD shares no commit with {main} here, so nothing says what main serves. Fetch "
+            f"HEAD shares no commit with {main} here, so nothing says what main wrote. Fetch "
             f"it from origin, with the history down to the merge base."
         )
-    return [*commits, base.stdout.strip()]
+    return [base.stdout.strip()]
 
 
 def _main() -> str | None:
@@ -220,29 +203,52 @@ def _within(reader: dict[str, Any], *writers: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def knowing_each_value(schema: Any) -> Any:
+    """`schema` with no `x-open`: a reader that knows each value of each enum and union."""
+    if isinstance(schema, list):
+        return [knowing_each_value(item) for item in schema]
+    if not isinstance(schema, dict):
+        return schema
+    return {key: knowing_each_value(value) for key, value in schema.items() if key != OPEN}
+
+
 def unreadable(
-    served: dict[str, dict[str, Any]], candidate: dict[str, dict[str, Any]]
+    committed: dict[str, dict[str, Any]], candidate: dict[str, dict[str, Any]]
 ) -> list[str]:
     """Each value that one of the two builds writes and the other refuses, as a line that names
-    the location, the build and the model that refuses it, and where. A model that reads part of
-    a table is judged on each column that the writer of either build names, so a column that one
-    build stops writing is judged, and a column of a joined table is not."""
+    the location, the build and the model that refuses it, and where. The commit's build reads
+    with its open types open. This tree reads knowing each value. A line for a value or a variant
+    that the commit's build does not know names the field to open. A model
+    that reads part of a table is judged on each column that the writer of either build names, so
+    a column that one build stops writing is judged, and a column of a joined table is not."""
     found: list[str] = []
-    for name in sorted(set(served) & set(candidate)):
+    for name in sorted(set(committed) & set(candidate)):
         ways = {
-            "the serving build": (served[name], candidate[name]),
-            "this tree": (candidate[name], served[name]),
+            "the commit's build": (committed[name], candidate[name], False),
+            "this tree": (candidate[name], committed[name], True),
         }
-        for refuses, (reading, writing) in ways.items():
+        for refuses, (reading, writing, knows_all) in ways.items():
             writer = writing["writer"]
-            for model, reader in reading["readers"].items():
+            for model, read in reading["readers"].items():
+                reader = knowing_each_value(read) if knows_all else read
                 judged = _within(reader, writer, reading["writer"]) if reading["table"] else reader
                 found.extend(
                     f"{name}{value.path.removeprefix('#')}: {refuses} refuses it as {model}: "
-                    f"{value.rule} {value.detail}"
+                    f"{value.rule} {value.detail}{'' if knows_all else _to_open(value)}"
                     for value in unreadable_values(judged, writer)
                 )
     return found
+
+
+def _to_open(value: UnreadableValue) -> str:
+    if value.rule not in ("enum-value-unknown-to-reader", "variant-unknown-to-reader"):
+        return ""
+    field = (
+        value.path.rpartition("/properties/")[2].split("/")[0]
+        if "/properties/" in value.path
+        else None
+    )
+    return f": open the field {field!r}" if field else ": open the type at this path"
 
 
 def check(commits: list[str], tree: Path) -> int:
@@ -252,24 +258,25 @@ def check(commits: list[str], tree: Path) -> int:
             f"this tree holds the {SHAPES} of a release before 0.114.0. Run make openapi."
         )
     found: list[str] = []
-    for commit in commits or _served():
-        served, why = _at(commit)
-        if served is None:
+    for commit in commits or _base():
+        committed, why = _at(commit)
+        if committed is None:
             print(f"shapes: {why}, so it is compared with nothing")
             continue
-        for name in sorted(set(served) ^ set(candidate)):
+        for name in sorted(set(committed) ^ set(candidate)):
             held = "only this tree" if name in candidate else f"only {commit[:12]}"
             print(f"shapes: {name} is a location of {held}, so it is compared with nothing")
-        found.extend(f"shapes: {commit[:12]}: {line}" for line in unreadable(served, candidate))
+        found.extend(f"shapes: {commit[:12]}: {line}" for line in unreadable(committed, candidate))
     for line in found:
         print(line, file=sys.stderr)
     if found:
         print(
-            "\nA value that a build which serves cannot read was written. Read it first: "
-            "release a build that reads it, with ReadOnly on the value or read_only on the "
-            "kind or failure. Write it in a later release, once every serving build reads it. "
-            "If main already reads it, your copy of origin is old: fetch origin, and check "
-            "again. docs/adr/template/0035.",
+            "\nOne build writes a value that the other build refuses. For a new value or "
+            "variant that the commit's build refuses, open the field that the line names, with "
+            "Open or OpenUnion from app.opened, and release that before the value. Any other "
+            "line is a change that breaks a reader: keep the old value readable. If main "
+            "already reads it, your copy of origin is old: fetch origin, and check again. "
+            "docs/adr/template/0036.",
             file=sys.stderr,
         )
     return 1 if found else 0

@@ -1,6 +1,6 @@
-"""`devtools/shapes.py` names each value that a build which serves cannot read, both ways, at each
-location, and passes a value or a kind of job that a build reads first.
-`docs/adr/template/0035`."""
+"""`devtools/shapes.py` names each value that one build writes and the other cannot read, both
+ways, at each location. The commit's build keeps a value or a kind of job that this tree adds,
+and this tree must know each one that the commit's build writes. `docs/adr/template/0036`."""
 
 import json
 from typing import Annotated, Any, Literal
@@ -9,17 +9,17 @@ import pytest
 from pydantic import BaseModel, Field, field_serializer
 
 from app.models import JsonObject
+from app.opened import Open
 from app.shapes import Location
-from app.store.jobs import Handler
-from app.store.locations import JOB_INPUTS
+from app.store.jobs import JOB_INPUTS, Handler
 from devtools.shapes import (
     FORMAT,
     UnjudgedReader,
     UnknownFormat,
     held_shapes,
     jobs_shape,
+    keeping_keys,
     location_shape,
-    opened,
     shapes,
     unreadable,
 )
@@ -37,35 +37,29 @@ def jobs(**handlers: Handler) -> dict[str, dict[str, Any]]:
     return {JOB_INPUTS: jobs_shape(handlers)}
 
 
-def test_a_kind_of_job_that_no_build_reads_first_is_unreadable_to_the_serving_build() -> None:
-    served = jobs(paint=Handler(Painting, painted))
+def test_a_kind_of_job_that_this_tree_adds_waits_for_it_and_is_readable() -> None:
+    committed = jobs(paint=Handler(Painting, painted))
     candidate = jobs(paint=Handler(Painting, painted), varnish=Handler(Painting, painted))
 
-    assert unreadable(served, candidate) == [
-        "jobs.input: the serving build refuses it as jobs.input: variant-unknown-to-reader "
-        "kind='varnish'"
-    ]
+    assert unreadable(committed, candidate) == []
 
 
-def test_a_kind_of_job_read_first_and_asked_for_later_is_readable_at_each_step() -> None:
-    steps = [
-        jobs(paint=Handler(Painting, painted)),
-        jobs(paint=Handler(Painting, painted), varnish=Handler(Painting, painted, read_only=True)),
-        jobs(paint=Handler(Painting, painted), varnish=Handler(Painting, painted)),
-    ]
-
-    for older, newer in zip(steps, steps[1:], strict=False):
-        assert unreadable(older, newer) == []
-
-
-def test_a_kind_of_job_removed_while_a_serving_build_asks_for_it_is_unreadable_to_this_tree() -> (
-    None
-):
-    served = jobs(paint=Handler(Painting, painted), varnish=Handler(Painting, painted))
+def test_a_kind_of_job_that_this_tree_removes_is_unreadable_to_this_tree() -> None:
+    committed = jobs(paint=Handler(Painting, painted), varnish=Handler(Painting, painted))
     candidate = jobs(paint=Handler(Painting, painted))
 
-    assert unreadable(served, candidate) == [
+    assert unreadable(committed, candidate) == [
         "jobs.input: this tree refuses it as jobs.input: variant-unknown-to-reader kind='varnish'"
+    ]
+
+
+def test_a_first_kind_of_job_is_readable_to_a_build_that_runs_none() -> None:
+    assert unreadable(jobs(), jobs(paint=Handler(Painting, painted))) == []
+
+
+def test_the_last_kind_of_job_that_this_tree_removes_is_unreadable_to_this_tree() -> None:
+    assert unreadable(jobs(paint=Handler(Painting, painted)), jobs()) == [
+        "jobs.input: this tree refuses it as jobs.input: variant-unknown-to-reader kind='paint'"
     ]
 
 
@@ -92,28 +86,50 @@ class ListedWall(BaseModel):
     rooms: int
 
 
-def walls(writer: type[BaseModel]) -> dict[str, dict[str, Any]]:
-    return {"walls": location_shape(Location("walls", writer, read_as=(ListedWall,)))}
+def walls(
+    writer: type[BaseModel], *, read_as: tuple[type[BaseModel], ...] = (ListedWall,)
+) -> dict[str, dict[str, Any]]:
+    return {"walls": location_shape(Location("walls", writer, read_as=read_as))}
 
 
 def test_a_table_refuses_a_new_value_and_a_column_that_an_older_writer_leaves_out() -> None:
     assert unreadable(walls(Wall), walls(WallLater)) == [
-        "walls/properties/state: the serving build refuses it as Wall: "
-        "enum-value-unknown-to-reader ['papered']",
-        "walls/properties/state: the serving build refuses it as ListedWall: "
-        "enum-value-unknown-to-reader ['papered']",
+        "walls/properties/state: the commit's build refuses it as Wall: "
+        "enum-value-unknown-to-reader ['papered']: open the field 'state'",
+        "walls/properties/state: the commit's build refuses it as ListedWall: "
+        "enum-value-unknown-to-reader ['papered']: open the field 'state'",
         "walls: this tree refuses it as WallLater: required-field-writer-may-omit ['height']",
     ]
 
 
 def test_a_column_that_a_newer_writer_stops_writing_is_refused() -> None:
     assert unreadable(walls(WallLater), walls(Wall)) == [
-        "walls: the serving build refuses it as WallLater: required-field-writer-may-omit "
+        "walls: the commit's build refuses it as WallLater: required-field-writer-may-omit "
         "['height']",
         "walls/properties/state: this tree refuses it as Wall: enum-value-unknown-to-reader "
         "['papered']",
         "walls/properties/state: this tree refuses it as ListedWall: "
         "enum-value-unknown-to-reader ['papered']",
+    ]
+
+
+class OpenWall(BaseModel):
+    id: str
+    state: Open[Literal["bare", "painted"]]
+
+
+class OpenWallLater(BaseModel):
+    id: str
+    state: Open[Literal["bare", "painted", "papered"]]
+
+
+def test_an_open_value_that_this_tree_adds_is_readable_and_one_it_removes_is_not() -> None:
+    older, newer = walls(OpenWall, read_as=()), walls(OpenWallLater, read_as=())
+
+    assert unreadable(older, newer) == []
+    assert unreadable(newer, older) == [
+        "walls/properties/state: this tree refuses it as OpenWall: enum-value-unknown-to-reader "
+        "['papered']"
     ]
 
 
@@ -130,14 +146,14 @@ def test_a_model_that_reads_part_of_a_table_is_judged_on_the_columns_the_writer_
     assert unreadable(walls(Wall), walls(Wall)) == []
 
 
-def test_a_shape_read_with_extra_opens_every_object_of_its_reader() -> None:
+def test_a_reader_keeps_a_key_at_every_object() -> None:
     reader = {
         "additionalProperties": False,
         "properties": {"inner": {"$ref": "#/$defs/Inner"}},
         "$defs": {"Inner": {"additionalProperties": False, "type": "object"}},
     }
 
-    assert opened(reader) == {
+    assert keeping_keys(reader) == {
         "properties": {"inner": {"$ref": "#/$defs/Inner"}},
         "$defs": {"Inner": {"type": "object"}},
     }

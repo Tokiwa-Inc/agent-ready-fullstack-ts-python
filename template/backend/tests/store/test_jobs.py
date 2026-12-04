@@ -9,6 +9,7 @@ from pydantic import ValidationError
 from app.failing import AttemptsSpent
 from app.identity.shared import Actor
 from app.models import Job, JsonObject
+from app.opened import Unknown
 from app.store import DatabaseUnavailable
 from app.store.jobs import (
     Asked,
@@ -107,7 +108,16 @@ def test_a_stored_failure_reads_as_its_cause(stored: str, cause: str) -> None:
     assert stored_cause(stored) == cause
 
 
-@pytest.mark.parametrize("stored", ["a_retired_cause", "ChildFailed: node 'review' failed", ""])
+def test_a_stored_cause_that_a_later_build_declares_reads_as_unknown() -> None:
+    row = {"id": "1", "kind": "a kind", "state": "dead", "outcome": None}
+
+    read = JOBS.read({**row, "failure": {"cause": "a_later_cause"}}, as_=Job)
+
+    assert read.failure is not None
+    assert read.failure.cause == Unknown("a_later_cause")
+
+
+@pytest.mark.parametrize("stored", ["ChildFailed: node 'review' failed", ""])
 def test_a_stored_failure_that_is_no_cause_and_no_class_name_raises(stored: str) -> None:
     row = {"id": "1", "kind": "a kind", "state": "dead", "outcome": None}
 

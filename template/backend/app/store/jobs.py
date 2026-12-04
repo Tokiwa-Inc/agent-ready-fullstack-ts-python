@@ -26,8 +26,12 @@ from app.audit_events import current_actor
 from app.failing import AttemptsSpent, Internal, cause_of
 from app.identity.shared import Actor
 from app.models import Failure, Id, JobState, JsonObject, Name
-from app.shapes import FROM_STORAGE
+from app.shapes import from_storage
 from app.store import DatabaseUnavailable
+
+JOB_INPUTS: Final = "jobs.input"
+"""The input of a job, read as the input type of its kind's `Handler`. `devtools/shapes.py` builds
+its shape from `app/jobs.py`."""
 
 MAX_ATTEMPTS: Final = 5
 """The most attempts a job gets. A job whose last attempt fails is dead."""
@@ -43,18 +47,15 @@ class Handler:
     """What runs a job of one kind: the type of its input, and `run`, the work. `run` gets the job's
     tenant and its input as `input`, and returns the job's outcome.
 
-    An ask validates the input outside storage, so it raises `ValidationError` on a value that
-    `ReadOnly` names, and on any input that `input` refuses. A worker reads the input back from
-    storage and accepts each such value. An input that is not a JSON object raises
-    `ValidationError` at the ask.
+    An ask validates the input outside storage, so it raises `ValidationError` on any input that
+    `input` refuses. A worker reads the input back with `from_storage`, at `JOB_INPUTS`, so it
+    keeps a key that `input` does not name and accepts `Unknown` and `UnknownVariant`. An input
+    that is not a JSON object raises `ValidationError` at the ask.
 
     `failed` gets the job's tenant, its input and its `Failure` when the job is dead, so the work
     can record the failure on what the job was moving. It runs in the transaction that marks the
     job dead, so it writes through the store of the job's tenant. It runs at least once, so a
     second run does what the first did.
-
-    With `read_only`, this build runs a job of this kind and does not ask for one: an ask raises
-    `AskedReadOnly`. A release before the one that asks for the kind declares it so.
 
     `input` and `run` are what the handler was given, for code that finds a handler by its work.
     """
@@ -65,31 +66,28 @@ class Handler:
         run: Callable[[str, I], Awaitable[JsonObject]],
         *,
         failed: Callable[[str, I, Failure], Awaitable[None]] | None = None,
-        read_only: bool = False,
     ) -> None:
         adapter = TypeAdapter(input)
         self._failed: Callable[[str, JsonObject, Failure], Awaitable[None]] = (
             _no_report
             if failed is None
             else lambda tenant_id, value, failure: failed(
-                tenant_id, adapter.validate_python(value, context=FROM_STORAGE), failure
+                tenant_id,
+                from_storage(adapter, value, JOB_INPUTS),
+                failure,
             )
         )
         self.input: object = input
         self.run: object = run
-        self.read_only: bool = read_only
         self._written: Callable[[JsonObject], JsonObject] = lambda value: _OBJECT.validate_python(
             adapter.dump_python(adapter.validate_python(value), mode="json")
         )
         self._run: Callable[[str, JsonObject], Awaitable[JsonObject]] = lambda tenant_id, value: (
-            run(tenant_id, adapter.validate_python(value, context=FROM_STORAGE))
+            run(tenant_id, from_storage(adapter, value, JOB_INPUTS))
         )
 
     def written(self, input: JsonObject) -> JsonObject:
-        """`input`, asked for outside storage, as a job of this kind stores it. Raises
-        `AskedReadOnly` when the kind is read only."""
-        if self.read_only:
-            raise AskedReadOnly("this build runs a job of this kind, and does not ask for one")
+        """`input`, asked for outside storage, as a job of this kind stores it."""
         return self._written(input)
 
     async def __call__(self, tenant_id: str, input: JsonObject) -> JsonObject:
@@ -117,11 +115,6 @@ Kinds = Mapping[str, Handler]
 
 class UnknownKind(LookupError):
     """A job was asked for with a kind that no handler runs."""
-
-
-class AskedReadOnly(ValueError):
-    """A job was asked for of a kind that is read only: this build runs it and does not ask for
-    it."""
 
 
 class DeathRolledBack(RuntimeError):
@@ -334,8 +327,8 @@ async def attempted(
 def stored_cause(failure: str) -> str:
     """The cause of the failure that `jobs.failure` holds. A class name that a release before
     0.76.0 stored reads as `attempts_spent` for `AttemptsSpent`, and as `internal` for any other.
-    Any other text is the cause as it is, and a read of it as a `Failure` refuses a cause that no
-    class declares. `docs/adr/template/0031`."""
+    Any other text is the cause as it is. A read of it as a `Failure` keeps a cause that no class
+    declares as `Unknown`, and refuses text that `CAUSE` does not spell. `docs/adr/template/0031`."""
     if ERROR_CLASS.fullmatch(failure) is None:
         return failure
     return AttemptsSpent.cause if failure == AttemptsSpent.__name__ else Internal.cause

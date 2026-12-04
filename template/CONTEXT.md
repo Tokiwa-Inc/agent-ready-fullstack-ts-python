@@ -127,7 +127,8 @@ _Avoid_: stale host, failed reload (the reload ran; the host answered with the o
 **Location**:
 A place where one build writes a value and another build reads it: a table, a JSON column, or a
 value outside the database. A `Location` in `app/locations.py` or `app/store/locations.py` names
-it, with the type written there and each model that reads it. `docs/adr/template/0035`.
+it, with the type written there and each model that reads it. A read keeps a key that the model
+does not name. `docs/adr/template/0035` and `docs/adr/template/0036`.
 _Avoid_: column registry, subject, channel.
 
 **Shape**:
@@ -135,26 +136,16 @@ The JSON Schema of what a build writes at one location, and of each way it reads
 of the jobs have one too. `shapes.json` holds them. `docs/adr/template/0035`.
 _Avoid_: contract (the contract is `openapi.json`), schema (the database schema is `ddl.py`).
 
-**Serving commit**:
-A commit of which a build still runs, or still has a job that waits for a worker: each ref under
-`refs/serving/`, and the merge base of HEAD and the main branch of `origin`.
-_Avoid_: deployed version, release (a release is a tag of the template).
-
 **Unreadable value**:
 A value that one build writes and another build refuses when it reads it. `make shapes-check`
-names each one between this tree and each serving commit, in both directions.
+names each one between this tree and the merge base on main, in both directions.
 _Avoid_: incompatibility, breaking change, gap.
 
-**Read only**:
-A value that this build reads from storage and does not write: a value that `ReadOnly` names, a
-failure with `read_only`, or a kind of job with `read_only`. Anywhere but a read of a
-`Location`, a read-only value is refused.
-_Avoid_: deprecated, reserved, pending.
-
-**Read first, write later**:
-How a release adds a value to a shape. One release reads it, as read only. A later release writes
-it, after every serving commit reads it.
-_Avoid_: expand and contract, two-phase deploy.
+**Open**:
+Of a stored enum or union: its reader keeps a value or a variant that it does not know, as
+`Unknown` or `UnknownVariant`, writes it back unchanged, and does not act on it. `Open[E]` and
+`OpenUnion[U]` in `app/opened.py` make one. `docs/adr/template/0036`.
+_Avoid_: tolerant, lenient, forward-compatible.
 
 ## Routes
 

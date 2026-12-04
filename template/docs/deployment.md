@@ -37,22 +37,17 @@ promotion rules; the template does not choose a cloud provider.
 Fixtures prove the cases they contain. Add historical values when narrowing a constraint,
 and exercise writes that an old worker can still make. The runner does not infer these cases.
 
-## The commits that serve
+## A build keeps what it does not know
 
-`make shapes-check` refuses a change that writes a value which a serving build cannot read. It
-compares with the merge base on the main branch of `origin`, and with each commit under
-`refs/serving/`. After a
-deployment serves a new build, the release moves that deployment's ref:
+A rollout, a rollback and an older worker each meet values that a newer build wrote. A read from
+storage keeps a key that its model does not name, and a value of an open enum or union. A write
+moves only an item in a value that the build knows. `make shapes-check`
+compares only with the merge base on main, and refuses only a change that breaks a reader.
 
-```bash
-git push origin "$COMMIT:refs/serving/$DEPLOYMENT"
-```
-
-Keep a ref while a build of its commit runs, or while a job that build asked for waits. Delete it
-after that. CI fetches the refs before the gate. To fetch them locally, run
-`git fetch origin '+refs/serving/*:refs/serving/*'`.
-[adr/template/0035](adr/template/0035-every-build-that-serves-reads-what-a-merge-writes.md)
-says how a release adds a value: read first, write later.
+Open a stored enum or union in a release before the one that adds to it. The check cannot know
+which builds you run, so it cannot hold you to this.
+[adr/template/0036](adr/template/0036-a-build-keeps-a-stored-value-it-does-not-know-and-leaves-it-alone.md)
+says why.
 
 ## The pieces
 

@@ -3,14 +3,14 @@ cause and sentence, and `cause_of`, which names the cause of any error.
 
 The template owns this module and updates it. The project's failures are in `app/failures.py`.
 A row stores the cause, and a response carries it as a `Failure` with its sentence. An error's
-message goes to the log and never to a row. A failure declared `read_only` is a cause that this
-build reads and does not write: a release before the one that raises it declares it.
-`docs/adr/template/0031`, `docs/adr/template/0035` and `docs/adr/template/0015`.
+message goes to the log and never to a row. A build reads a cause that a later build declares,
+and says `Internal`'s sentence for it. `docs/adr/template/0031`, `docs/adr/template/0036` and
+`docs/adr/template/0015`.
 """
 
 import re
 from importlib import import_module
-from typing import Any, ClassVar, Final, Self, final
+from typing import ClassVar, Final, final
 
 DECLARED_IN: Final = ("app.failing", "app.failures")
 """The only modules that may declare a failure."""
@@ -20,16 +20,11 @@ CAUSE: Final = re.compile(r"^[a-z][a-z0-9_]*$")
 as a cause."""
 
 _DECLARED: dict[str, str] = {}
-_READ_ONLY: set[str] = set()
 
 
 class UndeclarableFailure(TypeError):
     """A `Failing` subclass that cannot be a declaration: declared outside `DECLARED_IN`, with a
     cause spelled outside `CAUSE` or already declared, or with no sentence."""
-
-
-class RaisedReadOnly(TypeError):
-    """A `read_only` failure was raised. This build reads its cause and never writes it."""
 
 
 class Failing(Exception):
@@ -39,21 +34,10 @@ class Failing(Exception):
     words, and names no part of the system, no count and no instruction. Declaring a subclass
     outside `DECLARED_IN`, or with a cause that another class declares, raises
     `UndeclarableFailure`.
-
-    With `read_only`, this build reads the cause and does not write it, and raising the failure
-    raises `RaisedReadOnly` in its place.
     """
 
     cause: ClassVar[str]
     said: ClassVar[str]
-    read_only: ClassVar[bool] = False
-
-    def __new__(cls, *args: Any, **kwargs: Any) -> Self:
-        if cls.cause in _READ_ONLY:
-            raise RaisedReadOnly(
-                f"{cls.__name__} is read only: this build reads its cause and does not raise it"
-            )
-        return super().__new__(cls, *args, **kwargs)
 
     def __init_subclass__(cls) -> None:
         super().__init_subclass__()
@@ -70,8 +54,6 @@ class Failing(Exception):
         if cause in _DECLARED:
             raise UndeclarableFailure(f"{cls.__name__} declares {cause!r}, which is declared")
         _DECLARED[cause] = said
-        if cls.__dict__.get("read_only") is True:
-            _READ_ONLY.add(cause)
 
 
 @final
@@ -101,17 +83,3 @@ def declared() -> dict[str, str]:
     for module in DECLARED_IN:
         _ = import_module(module)
     return dict(_DECLARED)
-
-
-def read_only_causes() -> frozenset[str]:
-    """Each cause declared in `DECLARED_IN` that this build reads and does not write."""
-    _ = declared()
-    return frozenset(_READ_ONLY)
-
-
-def read_only_sentences() -> list[str]:
-    """Each sentence that only a `read_only` cause says. A sentence that a written cause says too
-    is written."""
-    said = declared()
-    written = {sentence for cause, sentence in said.items() if cause not in _READ_ONLY}
-    return sorted({said[cause] for cause in _READ_ONLY} - written)

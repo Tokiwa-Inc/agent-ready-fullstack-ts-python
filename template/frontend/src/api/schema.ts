@@ -174,7 +174,8 @@ export interface components {
         };
         /**
          * Failure
-         * @description Why some work failed. It holds no text but the sentence its cause declares.
+         * @description Why some work failed. It holds no text but the sentence its cause declares. A cause that
+         *     this build does not know, read from storage, is `Unknown`, and says `Internal`'s sentence.
          */
         Failure: {
             /**
