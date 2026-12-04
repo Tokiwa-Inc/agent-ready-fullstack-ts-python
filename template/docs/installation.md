@@ -1235,16 +1235,21 @@ What to expect, because it is not all free:
   `Handler | Retired`.
 
 - **From 0.122.0 `app/snapshots.py` is `app/read_snapshots.py`.** A project can then hold its own
-  `app/snapshots.py` or `app/snapshots/` for another kind of snapshot. After the update:
-  - The update deletes `backend/app/snapshots.py`. It deletes it even when you changed it. Before
-    you commit the update, compare it with its new file, and move each line you added:
+  `app/snapshots.py` or `app/snapshots/` for something else. After the update:
+  - The update deletes `backend/app/snapshots.py`, or `backend/app/store/snapshots.py` if you
+    update from before 0.119.0. It deletes the old file even when you changed it. Before you
+    commit the update, compare the old file with the new file, and move each line you added:
 
     ```bash
     git show HEAD:backend/app/snapshots.py | diff - backend/app/read_snapshots.py
+    git show HEAD:backend/app/store/snapshots.py | diff - backend/app/read_snapshots.py
     ```
-  - In each import of your own, change `app.snapshots` to `app.read_snapshots`, and each string
-    that names it. If you update from before 0.119.0, change `app.store.snapshots` to
-    `app.read_snapshots`, not to `app.snapshots`.
+  - If you update from before 0.119.0, do not rename your own `app/snapshots.py` or
+    `app/snapshots/`, as the 0.119.0 note says. Only `app/units.py` can collide.
+  - Change `from app import snapshots` and `from app.store import snapshots` to
+    `from app import read_snapshots`, and each `snapshots.` that uses it. Change `app.snapshots`
+    and `app.store.snapshots` to `app.read_snapshots`. Change each string that names one of them,
+    such as a `monkeypatch` target.
 
 **If you deleted an entry from `ddl.py`, read this before updating.** Deleting one used to be
 silent. It is not any more: every database that applied that entry reports a key your build no
