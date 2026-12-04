@@ -443,11 +443,12 @@ def _imported(module: Module, known: set[str]) -> set[str]:
         if isinstance(node, ast.Import):
             found |= {alias.name for alias in node.names}
         elif isinstance(node, ast.ImportFrom):
-            base = _package(module)[: len(_package(module)) - node.level + 1] if node.level else []
+            package = _package(module)
+            base = package[: len(package) - node.level + 1] if node.level else []
             source = ".".join([*base, *(node.module or "").split(".")]).strip(".")
             found |= {source, *(f"{source}.{alias.name}" for alias in node.names)}
     with_parents = {
-        ".".join(name.split(".")[:end]) for name in found for end in range(2, name.count(".") + 2)
+        ".".join(name.split(".")[:end]) for name in found for end in range(1, name.count(".") + 2)
     }
     return with_parents & known
 
@@ -457,7 +458,8 @@ def _in_the_store(name: str) -> bool:
 
 
 def test_the_waits_and_the_unit_of_work_reach_nothing_in_the_store() -> None:
-    """A component that imports the store and is imported by it makes one cycle of both."""
+    """The waits, the unit of work and the snapshots import no module of the store, directly or
+    through another module of `app/`."""
     known = {_name(module): module for module in modules()}
     reached, todo = set[str](), ["app.waits", "app.units", "app.snapshots"]
     while todo:

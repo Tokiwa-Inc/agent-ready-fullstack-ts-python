@@ -44,8 +44,8 @@ start. No check sees such a wait.
   so it is a unit of its own. A turn of a loader runs in the unit of its callers, through
   `SharedWork(..., in_the_callers_unit=True)`.
 - **The unit of work and the waits import nothing of the store.** The store imports both, so
-  `app/units.py`, `app/snapshots.py` and `app/waits.py` are below it, and no package is in a
-  cycle with the store. `test_the_waits_and_the_unit_of_work_reach_nothing_in_the_store` holds
+  `app/units.py`, `app/snapshots.py` and `app/waits.py` are below it, and none of them is in an
+  import cycle with the store. `test_the_waits_and_the_unit_of_work_reach_nothing_in_the_store` holds
   this.
 - **A unit holds at most `HOLDS` connection of each database at a time.** `lent`, `connection`,
   `reading` and `scoped` of `PostgresDatabase` each run a block through `units.block`. `Pool` in
