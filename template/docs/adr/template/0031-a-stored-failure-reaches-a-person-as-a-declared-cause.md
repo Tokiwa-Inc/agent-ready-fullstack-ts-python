@@ -39,12 +39,12 @@ It can name another tenant's data. It changes whenever the engine changes.
   `cause_of(error)`. The line `job failed` carries the error and its traceback. The line
   `job dead` names the cause and the class of the error.
 - **A cause that no class declares fails validation, except in a read from storage.** A read
-  from storage keeps a well-spelled cause as `Unknown`, which says `Internal`'s sentence, as
-  [0036](0036-a-build-keeps-a-stored-value-it-does-not-know-and-leaves-it-alone.md) says. To retire a
-  cause, stop raising it and keep its class for one release. In that release, rewrite its rows in
-  an entry of `ddl.py`. Each tenant table is under `FORCE ROW LEVEL SECURITY`, and the release
-  step runs as the table's owner, so the entry sets each tenant in turn, or it changes no row.
-  Delete the class in the next release.
+  from storage keeps a cause that `CAUSE` spells as `Unknown`, which says `Internal`'s sentence,
+  as [0036](0036-a-build-keeps-a-stored-value-it-does-not-know-and-leaves-it-alone.md) says.
+- **A declared cause stays declared.** `make shapes-check` refuses a merge that removes a cause
+  that main declares. To retire a cause, stop raising it, and rewrite its rows in an entry of
+  `ddl.py`. Each tenant table is under `FORCE ROW LEVEL SECURITY`, and the release step runs as
+  the table's owner, so the entry sets each tenant in turn, or it changes no row. Keep its class.
 - **A sentence says what happened in plain words.** It names no part of the system, no count and no
   instruction. The screen offers the action.
 - **A response field named for a failure is a `Failure`.** `error`, `failure`, their plurals, and a

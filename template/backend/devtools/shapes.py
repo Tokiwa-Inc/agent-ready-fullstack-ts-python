@@ -102,8 +102,7 @@ def _variant(kind: str, input: dict[str, Any]) -> dict[str, Any]:
 
 def jobs_shape(handlers: dict[str, Handler]) -> dict[str, Any]:
     """The shape of the jobs that `handlers` run: a kind and its input. The reader is open at the
-    kind, as the claim is: a worker claims only the kinds it runs. The kinds are in order of name,
-    whatever the order of `handlers`."""
+    kind. The kinds are in order of name, whatever the order of `handlers`."""
     handlers = dict(sorted(handlers.items()))
     keyed, definitions = TypeAdapter.json_schemas(
         [(kind, "validation", TypeAdapter(handler.input)) for kind, handler in handlers.items()]
@@ -219,7 +218,7 @@ def unreadable(
     """Each value that one of the two builds writes and the other refuses, as a line that names
     the location, the build and the model that refuses it, and where. The commit's build reads
     with its open types open. This tree reads knowing each value. A line for a value or a variant
-    that a reader does not know names the field to open. A model
+    that the commit's build does not know names the field to open. A model
     that reads part of a table is judged on each column that the writer of either build names, so
     a column that one build stops writing is judged, and a column of a joined table is not."""
     found: list[str] = []
@@ -244,7 +243,11 @@ def unreadable(
 def _to_open(value: UnreadableValue) -> str:
     if value.rule not in ("enum-value-unknown-to-reader", "variant-unknown-to-reader"):
         return ""
-    field = value.path.rpartition("/properties/")[2] if "/properties/" in value.path else None
+    field = (
+        value.path.rpartition("/properties/")[2].split("/")[0]
+        if "/properties/" in value.path
+        else None
+    )
     return f": open the field {field!r}" if field else ": open the type at this path"
 
 

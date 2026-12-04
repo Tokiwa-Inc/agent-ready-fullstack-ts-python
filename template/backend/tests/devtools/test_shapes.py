@@ -53,6 +53,10 @@ def test_a_kind_of_job_that_this_tree_removes_is_unreadable_to_this_tree() -> No
     ]
 
 
+def test_a_first_kind_of_job_is_readable_to_a_build_that_runs_none() -> None:
+    assert unreadable(jobs(), jobs(paint=Handler(Painting, painted))) == []
+
+
 def test_the_last_kind_of_job_that_this_tree_removes_is_unreadable_to_this_tree() -> None:
     assert unreadable(jobs(paint=Handler(Painting, painted)), jobs()) == [
         "jobs.input: this tree refuses it as jobs.input: variant-unknown-to-reader kind='paint'"

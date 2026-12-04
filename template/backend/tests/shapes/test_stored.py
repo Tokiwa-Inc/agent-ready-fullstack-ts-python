@@ -109,7 +109,17 @@ def test_each_way_to_build_a_located_model_is_found() -> None:
         "_TASKS.validate_json(row['body'])\n"
         "TASKS.read(row)\n"
         "Page(tasks=[])\n"
+        "from_storage(_TASKS, row, 'tasks')\n"
     )
     namespace: dict[str, object] = {"Task": Task, "models": models}
 
-    assert _built_outside_a_location(ast.parse(source), namespace, [Task]) == [1, 2, 3, 4, 5, 6, 7]
+    assert _built_outside_a_location(ast.parse(source), namespace, [Task]) == [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        10,
+    ]

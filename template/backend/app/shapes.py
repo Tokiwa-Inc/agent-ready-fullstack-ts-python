@@ -6,6 +6,7 @@ the only ways to read. Each writes the line `unknown value read` for each value 
 that it kept. `docs/adr/template/0035` and `docs/adr/template/0036`.
 """
 
+from collections import deque
 from collections.abc import Iterator
 from dataclasses import fields, is_dataclass
 from functools import cache
@@ -46,8 +47,9 @@ def _held(value: object) -> Iterator[tuple[str, object]]:
         case BaseModel():
             yield from value
         case dict():
+            yield from (("keys", key) for key in value)
             yield from ((str(key), held) for key, held in value.items())
-        case list() | tuple() | set() | frozenset():
+        case list() | tuple() | set() | frozenset() | deque():
             yield from ((str(index), held) for index, held in enumerate(value))
         case _ if is_dataclass(value) and not isinstance(value, type):
             yield from ((field.name, getattr(value, field.name)) for field in fields(value))

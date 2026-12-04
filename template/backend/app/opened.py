@@ -107,6 +107,7 @@ class _Opened:
 
 
 def _discriminated(known: object) -> bool:
+    known = getattr(known, "__value__", known)
     return any(
         isinstance(held, Discriminator)
         or (isinstance(held, FieldInfo) and held.discriminator is not None)

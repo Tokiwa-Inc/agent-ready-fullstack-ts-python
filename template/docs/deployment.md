@@ -40,7 +40,8 @@ and exercise writes that an old worker can still make. The runner does not infer
 ## A build keeps what it does not know
 
 A rollout, a rollback and an older worker each meet values that a newer build wrote. A read from
-storage keeps a value of an open enum or union, and leaves the item alone. `make shapes-check`
+storage keeps a key that its model does not name, and a value of an open enum or union. A write
+moves only an item in a value that the build knows. `make shapes-check`
 compares only with the merge base on main, and refuses only a change that breaks a reader.
 
 Open a stored enum or union in a release before the one that adds to it. The check cannot know

@@ -46,9 +46,10 @@ schema of each place that they share.
   schema is what the writer's type validates, not the database: a `CHECK` constraint is never
   the source of a shape. A stored value reads back through the same type, and a custom
   serializer can hide that type in its serialization schema. Each reader schema is a validation
-  schema, and keeps a key that it does not name, as a read from storage does. Each is judged on every column that the writer of either build names, so
-  a column that one build stops writing is judged, and a column of a joined table is not. A
-  reader that reads no column of the writer, or two readers with one name, fail the export.
+  schema, and keeps a key that it does not name, as a read from storage does. A table's reader
+  is judged on every column that the writer of either build names, so a column that one build
+  stops writing is judged, and a column of a joined table is not. A reader that reads no column
+  of the writer, or two readers with one name, fail the export.
 - **Every place that one build writes and another reads is named.**
   `tests/integration/test_locations.py` reads the catalog of a migrated database, and refuses a
   table or a JSON column that is not a location, not a column that a table's writer names, and

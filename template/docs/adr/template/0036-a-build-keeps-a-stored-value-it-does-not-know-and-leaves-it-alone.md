@@ -35,7 +35,8 @@ does not know. Then a build reads every later value, and no check needs to know 
   name as `UnknownVariant`, which holds the object as it was stored. An object with no tag, or a
   known tag and a body that its variant refuses, still fails.
 - **Only storage gives an unknown value.** A request, an ask for a job and code still refuse one,
-  because only `Location.read` and `from_storage` validate with the context `FROM_STORAGE`. A
+  because only `Location.read`, `Location.read_json` and `from_storage` validate with the
+  context `FROM_STORAGE`. A
   client cannot store a value that no build writes. Code can pass on an `Unknown` that it read.
 - **Each unknown value or variant that a read keeps is reported.** `Location.read` and
   `from_storage` write the line `unknown value read` for each one, with the location and the
@@ -48,8 +49,8 @@ does not know. Then a build reads every later value, and no check needs to know 
   that runs it. A failure's cause is open, as `StoredCause` in `app/models/failures.py`, and a
   cause that this build does not know says `Internal`'s sentence.
 - **basedpyright also checks a branch.** A `match` on an open value that forgets `Unknown` fails
-  `reportMatchNotExhaustive`, and so does a lookup table keyed by the known values. An `==` or an
-  `in` does not: `Unknown` fails it, and the code goes on to the next branch. So the write is
+  `reportMatchNotExhaustive`. A lookup in a table keyed by the known values fails
+  `reportArgumentType`. An `==` or an `in` does not: `Unknown` fails it, and the code goes on to the next branch. So the write is
   what refuses the value.
 - **A merge refuses only a breaking change.** `make shapes-check`, in `devtools/shapes.py`,
   compares `shapes.json` with the merge base of HEAD and main, both ways, with
