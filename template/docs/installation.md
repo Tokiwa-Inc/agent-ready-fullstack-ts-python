@@ -1223,8 +1223,8 @@ What to expect, because it is not all free:
 - **From 0.120.0 an end of a job that changes no row raises `JobMoveRefused`.** Each write of
   `jobs.state` and `job_claims.state` names the states it moves from, as
   `app/store/job_lifecycle.py` declares them. Before, a write that found the job in no such state
-  changed nothing and passed. If you edited `app/store/pg_jobs.py`, take its states from
-  `app.store.job_lifecycle`.
+  changed nothing and passed. The worker writes the ERROR line `job move refused`, and the lease
+  ends. If you edited `app/store/pg_jobs.py`, take its states from `app.store.job_lifecycle`.
 
 **If you deleted an entry from `ddl.py`, read this before updating.** Deleting one used to be
 silent. It is not any more: every database that applied that entry reports a key your build no

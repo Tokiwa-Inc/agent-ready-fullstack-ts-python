@@ -521,6 +521,8 @@ says why.
   error. Each attempt that
   fails writes the WARNING line `job failed`, with its traceback. An attempt whose lease ended
   writes `lease lost`.
+- **Read the row of each `job move refused`.** An end found the job or its claim in a state that
+  no move of this build leaves, and wrote nothing. The next claim runs the job again.
 
 ## Work beside the requests
 

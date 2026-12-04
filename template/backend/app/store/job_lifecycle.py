@@ -1,26 +1,7 @@
-"""Where a job and its claim can go from where they are. Each write of their states reads its move
-here. `docs/adr/template/0027`.
-
-A job:
-
-| event | from | to |
-|---|---|---|
-| done | pending | done |
-| died | pending | dead |
-
-Its claim:
-
-| event | from | to |
-|---|---|---|
-| claimed | ready, running | running |
-| ready_again | running | ready |
-| ended | running | ended |
-
-A job is asked `pending`, and its claim `ready`. A worker claims a `ready` claim once its
-`ready_at` passed, or a `running` claim once its lease ended. The attempt ends the job `done` or
-`dead` and its claim `ended` in one transaction, or makes the claim `ready` again for a retry or a
-deferral. `app/store/pg_jobs.py` takes the states of each write from these moves, and the
-in-memory store moves a job by `job_moved`.
+"""Each move of a job and of its claim: the states it leaves, and the state it arrives at. Each
+write of `jobs.state` and `job_claims.state` takes its states from a move here, so it names the
+states it leaves and changes no row in another state. `docs/adr/template/0027` and
+`docs/adr/template/0036`.
 """
 
 from collections.abc import Mapping
@@ -32,14 +13,14 @@ from app.models import JobState
 
 @dataclass(frozen=True)
 class Move:
-    """What an event does: the states it leaves, and the state it arrives at."""
+    """A change of state that a write makes: the states it leaves, and the state it arrives at."""
 
     leaves: frozenset[str]
     arrives: str
 
 
 JobEvent = Literal["done", "died"]
-"""What ended a job. `done` its attempt kept an outcome. `died` its last attempt failed."""
+"""The name of a move that ends a job. `done` keeps an outcome. `died` keeps a failure."""
 
 JOB_START: Final[JobState] = "pending"
 """The state a job is asked in."""

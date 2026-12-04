@@ -88,7 +88,8 @@ _NEXT = (
 class JobClaims:
     """The jobs of every tenant in one schema, as a worker claims them. `asked`, `done`, `dead`,
     `again` and `deferred` run inside `app.store.jobs.fenced`, and raise `LeaseLost` when the
-    claim is no longer this attempt's."""
+    claim is no longer this attempt's. They raise `JobMoveRefused` when the job or its claim is in
+    no state the move leaves, and write nothing."""
 
     def __init__(self, database: PostgresDatabase, leases: Leases = LEASES) -> None:
         self.database: PostgresDatabase = database

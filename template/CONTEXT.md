@@ -340,6 +340,12 @@ attempt. Each transaction of the job holds the claim, and fails with `LeaseLost`
 ended, another worker claimed the job, or the transaction is for another tenant.
 _Avoid_: lock (a lease ends on its own), reservation.
 
+**Move**:
+A change of the state of a job or its claim, by name: the states it leaves, and the state it
+arrives at. A write that makes a move names the states it leaves, and raises `JobMoveRefused`
+when it changes no row.
+_Avoid_: transition.
+
 **Worker**:
 The process that `python -m app.worker` starts. It claims jobs and serves no request. In
 `docs/frontend.md`, a worker is a process of vitest or the mock service worker, which are other
