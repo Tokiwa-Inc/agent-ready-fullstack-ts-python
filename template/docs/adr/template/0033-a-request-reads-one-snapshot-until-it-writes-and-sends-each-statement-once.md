@@ -66,7 +66,7 @@ In production one start sent about 790 statements and took 4.4 s to 6.3 s.
 - **Each read of a snapshot runs on its one connection, one at a time.** A read waits until the
   read before it ends. The items of a page in one `asyncio.TaskGroup` share the connection, so
   the reads of the snapshot hold one connection.
-- **A snapshot keeps each answer, for each tenant.** `Kept` in `app/snapshots.py` answers a
+- **A snapshot keeps each answer, for each tenant.** `Kept` in `app/read_snapshots.py` answers a
   `fetch`, `fetchrow` or `fetchval` that it already answered: the same method, statement text and
   arguments, each argument with its type. A list, tuple, set or dict is an argument by what it
   holds. An argument that cannot be kept, such as a `bytearray`, raises `TypeError`. The keep is at

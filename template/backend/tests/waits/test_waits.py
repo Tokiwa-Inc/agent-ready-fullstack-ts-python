@@ -461,7 +461,7 @@ def test_the_waits_and_the_unit_of_work_reach_nothing_in_the_store() -> None:
     """The waits, the unit of work and the snapshots import no module of the store, directly or
     through another module of `app/`."""
     known = {_name(module): module for module in modules()}
-    reached, todo = set[str](), ["app.waits", "app.units", "app.snapshots"]
+    reached, todo = set[str](), ["app.waits", "app.units", "app.read_snapshots"]
     while todo:
         name = todo.pop()
         if name not in reached:
