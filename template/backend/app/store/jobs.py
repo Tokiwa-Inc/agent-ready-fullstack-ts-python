@@ -109,8 +109,16 @@ async def _no_report(_tenant_id: str, _input: JsonObject, _failure: Failure) -> 
     return None
 
 
-Kinds = Mapping[str, Handler]
-"""Each kind of job, and its handler."""
+@final
+class Retired:
+    """A kind of job that this build no longer runs, in place of its `Handler` in `app/jobs.py`.
+    A worker claims each job of the kind, and ends it dead with the cause `kind_retired` without
+    running it. An ask of the kind raises `UnknownKind`. `make shapes-check` refuses a tree that
+    drops a retired kind, so a job of it never waits for ever."""
+
+
+Kinds = Mapping[str, Handler | Retired]
+"""Each kind of job, and its handler, or `Retired` for a kind that this build no longer runs."""
 
 
 class UnknownKind(LookupError):
@@ -240,8 +248,10 @@ def fence() -> Claim | None:
 
 
 def handler_of(kinds: Kinds, kind: str) -> Handler:
-    """The handler of `kind`. Raises `UnknownKind` when no handler runs it."""
+    """The handler of `kind`. Raises `UnknownKind` when no handler runs it, or it is retired."""
     handler = kinds.get(kind)
+    if isinstance(handler, Retired):
+        raise UnknownKind(f"the kind {kind!r} is retired, and no handler runs it")
     if handler is None:
         raise UnknownKind(f"no handler runs the kind {kind!r}. Name it in app/jobs.py.")
     return handler

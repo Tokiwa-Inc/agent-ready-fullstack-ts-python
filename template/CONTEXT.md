@@ -340,6 +340,12 @@ attempt. Each transaction of the job holds the claim, and fails with `LeaseLost`
 ended, another worker claimed the job, or the transaction is for another tenant.
 _Avoid_: lock (a lease ends on its own), reservation.
 
+**Retired kind**:
+A kind of job that the build no longer runs. `Retired()` stands in place of its handler, and
+stays. A worker ends each job of it dead with the cause `kind_retired`, and an ask of it is
+refused.
+_Avoid_: removed kind, deprecated kind.
+
 **Move**:
 A change of the state of a job or its claim: the states it leaves, and the state it arrives at.
 A write that makes a move names the states it leaves, and raises `JobMoveRefused` when it

@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING, Any, Final
 from app import log, units
 from app.audit_events import acting_as
 from app.environment import refuse_development_settings
-from app.failing import AttemptsSpent
+from app.failing import AttemptsSpent, KindRetired
 from app.loop_watch import LoopWatch
 from app.loops import DatabaseGone, rounds
 from app.models import Failure
@@ -43,7 +43,9 @@ from app.store.jobs import (
     DeathRolledBack,
     Deferred,
     Failed,
+    Handler,
     LeaseLost,
+    Retired,
     attempted,
     fenced,
     handler_of,
@@ -118,7 +120,8 @@ async def run(claims: JobClaims, claim: Claim) -> None:
     lease stops the attempt, and `log.lease_lost` names it. A step the database does not serve
     before the lease would end stops it too, and `log.attempt_abandoned` names it: the lease ends,
     and the next claim runs the job again. An end that finds the job or its claim in no state it
-    leaves stops it as well, and `log.job_move_refused` names it. A step is the read of what the
+    leaves stops it as well, and `log.job_move_refused` names it. A job of a kind that is `Retired`
+    ends dead with the cause `kind_retired`, and does not run. A step is the read of what the
     job asked, or a write that ends the attempt. The attempt is one unit of work, named
     `job <kind>`, and its steps and the store calls of its handler are blocks of it. Each renewal
     of the lease is a unit of work of its own, which waits for no block of the attempt."""
@@ -151,15 +154,15 @@ async def _served[T](held: _Held, step: Callable[[], Awaitable[T]]) -> T:
 async def _dead(
     claims: JobClaims, claim: Claim, held: _Held, asked: Asked, *, cause: str, error: str
 ) -> None:
-    handler = handler_of(claims.database.kinds, claim.kind)
+    kind = claims.database.kinds[claim.kind]
     failure = Failure(cause=cause)
+
+    async def report() -> None:
+        if isinstance(kind, Handler):
+            await kind.dead(claim.tenant_id, asked.input, failure)
+
     try:
-        await _served(
-            held,
-            lambda: claims.dead(
-                claim, cause, lambda: handler.dead(claim.tenant_id, asked.input, failure)
-            ),
-        )
+        await _served(held, lambda: claims.dead(claim, cause, report))
     except DeathRolledBack as rolled_back:
         log.job_failed(kind=claim.kind, job=claim.id, attempt=claim.attempts, error=rolled_back)
         await _served(held, lambda: claims.again(claim))
@@ -174,6 +177,9 @@ async def _dead(
 
 
 async def _attempt(claims: JobClaims, claim: Claim, held: _Held, asked: Asked) -> None:
+    if isinstance(claims.database.kinds[claim.kind], Retired):
+        await _dead(claims, claim, held, asked, cause=KindRetired.cause, error=KindRetired.__name__)
+        return
     if claim.attempts > MAX_ATTEMPTS:
         await _dead(
             claims, claim, held, asked, cause=AttemptsSpent.cause, error=AttemptsSpent.__name__

@@ -11,14 +11,16 @@ main branch of `origin`: the branch that `origin/HEAD` names, or else `origin/ma
 `origin/master`. While `origin` has no branch, or there is no `origin`, the merge base is HEAD. A
 commit with no `shapes.json` predates the shapes, and is compared with nothing. It exits 1 and
 names each unreadable value. Each reader keeps a key that it does not name, as `Location.read`
-does, and the reader of the jobs keeps a kind that it does not run, as the claim does.
+does, and the reader of the jobs keeps a kind that it does not run, as the claim does. A tree that
+drops a kind that the commit's build retires fails too, so a job of that kind never waits for
+ever.
 `docs/adr/template/0036`.
 """
 
 import json
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from importlib import import_module
 from pathlib import Path
 from typing import Any, Final
@@ -30,7 +32,7 @@ from pydantic import TypeAdapter
 from app.identity.shared import SENTINEL_TENANT
 from app.opened import OPEN
 from app.shapes import Location, located
-from app.store.jobs import JOB_INPUTS, Handler, Kinds
+from app.store.jobs import JOB_INPUTS, Handler, Kinds, Retired
 from app.store.memory import MemoryDatabase
 from devtools.unreadable import UnreadableValue, unreadable_values
 
@@ -100,19 +102,37 @@ def _variant(kind: str, input: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def jobs_shape(handlers: dict[str, Handler]) -> dict[str, Any]:
-    """The shape of the jobs that `handlers` run: a kind and its input. The reader is open at the
-    kind. The kinds are in order of name, whatever the order of `handlers`."""
-    handlers = dict(sorted(handlers.items()))
+def jobs_shape(kinds: Mapping[str, Handler | Retired]) -> dict[str, Any]:
+    """The shape of the jobs of `kinds`: a kind and its input. The writer holds each kind that a
+    handler runs. The reader holds each kind, retired ones too, with any input of a retired kind,
+    and is open at the kind. The kinds are in order of name, whatever the order of `kinds`."""
+    handlers = {kind: run for kind, run in sorted(kinds.items()) if isinstance(run, Handler)}
+    retired = sorted(kind for kind, run in kinds.items() if isinstance(run, Retired))
     keyed, definitions = TypeAdapter.json_schemas(
         [(kind, "validation", TypeAdapter(handler.input)) for kind, handler in handlers.items()]
     )
     variants = [_variant(kind, keyed[kind, "validation"]) for kind in handlers]
+    read = sorted(
+        [*variants, *(_variant(kind, {"type": "object"}) for kind in retired)],
+        key=lambda variant: variant["properties"]["kind"]["const"],
+    )
     return {
         "table": False,
         "writer": {"anyOf": variants, **definitions},
-        "readers": {JOB_INPUTS: keeping_keys({"anyOf": variants, OPEN: True, **definitions})},
+        "readers": {JOB_INPUTS: keeping_keys({"anyOf": read, OPEN: True, **definitions})},
     }
+
+
+def _kinds(schema: dict[str, Any]) -> set[str]:
+    return {variant["properties"]["kind"]["const"] for variant in schema["anyOf"]}
+
+
+def _retired_kinds_dropped(committed: dict[str, Any], candidate: dict[str, Any]) -> list[str]:
+    retired = _kinds(committed["readers"][JOB_INPUTS]) - _kinds(committed["writer"])
+    return [
+        f"{JOB_INPUTS}: this tree drops the retired kind {kind!r}: keep Retired() for it"
+        for kind in sorted(retired - _kinds(candidate["readers"][JOB_INPUTS]))
+    ]
 
 
 def shapes() -> dict[str, dict[str, Any]]:
@@ -120,9 +140,11 @@ def shapes() -> dict[str, dict[str, Any]]:
     `app.main` first, so the project's modules load in the order that the app loads them."""
     _ = import_module("app.main")
     kinds: Callable[[MemoryDatabase], Kinds] = import_module("app.jobs").kinds
-    handlers = dict(kinds(MemoryDatabase(SENTINEL_TENANT, kinds=lambda _: {})))
     found = {name: location_shape(location) for name, location in sorted(located().items())}
-    return {**found, JOB_INPUTS: jobs_shape(handlers)}
+    return {
+        **found,
+        JOB_INPUTS: jobs_shape(kinds(MemoryDatabase(SENTINEL_TENANT, kinds=lambda _: {}))),
+    }
 
 
 def _git(*args: str) -> subprocess.CompletedProcess[str]:
@@ -237,6 +259,8 @@ def unreadable(
                     f"{value.rule} {value.detail}{'' if knows_all else _to_open(value)}"
                     for value in unreadable_values(judged, writer)
                 )
+    if JOB_INPUTS in committed and JOB_INPUTS in candidate:
+        found.extend(_retired_kinds_dropped(committed[JOB_INPUTS], candidate[JOB_INPUTS]))
     return found
 
 

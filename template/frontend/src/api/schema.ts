@@ -182,12 +182,12 @@ export interface components {
              * Cause
              * @enum {string}
              */
-            cause: "internal" | "attempts_spent";
+            cause: "internal" | "attempts_spent" | "kind_retired";
             /**
              * Said
              * @enum {string}
              */
-            readonly said: "Something went wrong in this service." | "The work stopped before it could finish.";
+            readonly said: "Something went wrong in this service." | "The work stopped before it could finish." | "This work is no longer done.";
         };
         /** HTTPValidationError */
         HTTPValidationError: {
