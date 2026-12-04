@@ -1007,7 +1007,8 @@ need_only f docs/adr/template \
     0032-a-request-s-reads-do-not-grow-with-its-rows.md \
     0033-a-request-reads-one-snapshot-until-it-writes-and-sends-each-statement-once.md \
     0034-a-unit-of-work-holds-one-connection.md \
-    0035-every-build-that-serves-reads-what-a-merge-writes.md
+    0035-every-build-that-serves-reads-what-a-merge-writes.md \
+    0036-a-build-keeps-a-stored-value-it-does-not-know-and-leaves-it-alone.md
 
 echo "==> assert tenant isolation is wired, not just described"
 need_grep 'FORCE ROW LEVEL SECURITY' deploy/schema.sql "Under ENABLE alone, a table's owner bypasses its own policies and reads every row."
@@ -1877,9 +1878,10 @@ grep -q 'frontend/src/api/parts.ts' "$WORK/step.log" || { cat "$WORK/step.log" >
 git reset -q -- frontend/src/api/parts.ts
 git diff --quiet || fail "make openapi did not give back parts.ts"
 
-echo "==> make shapes-check refuses a value that the committed build cannot read, and passes it read first"
+echo "==> make shapes-check refuses a value that the committed build cannot read, and passes it once that build is open"
 run "make shapes-check" make shapes-check
 cp backend/app/models/jobs.py "$WORK/jobs.py"
+BEFORE=$(git rev-parse HEAD)
 python3 - <<'PY'
 from pathlib import Path
 jobs = Path("backend/app/models/jobs.py")
@@ -1893,21 +1895,28 @@ git add -u
 if make shapes-check >"$WORK/step.log" 2>&1; then
     fail "make shapes-check passed a job state that the committed build cannot read. A check that never fires passes forever."
 fi
-grep -q "jobs/properties/state: the serving build refuses it as Job" "$WORK/step.log" || { cat "$WORK/step.log" >&2; fail "make shapes-check failed without naming jobs/properties/state"; }
+grep -q "jobs/properties/state: the commit's build refuses it as Job" "$WORK/step.log" || { cat "$WORK/step.log" >&2; fail "make shapes-check failed without naming jobs/properties/state"; }
+git reset -q
+cp "$WORK/jobs.py" backend/app/models/jobs.py
 python3 - <<'PY'
 from pathlib import Path
 jobs = Path("backend/app/models/jobs.py")
-text = jobs.read_text().replace(
-    'JobState = Literal["pending", "done", "dead", "paused"]',
-    'JobState = Annotated[Literal["pending", "done", "dead", "paused"], ReadOnly("paused")]',
-)
-jobs.write_text("from typing import Annotated\n\nfrom app.shapes import ReadOnly\n" + text)
+held = 'JobState = Literal["pending", "done", "dead"]'
+text = jobs.read_text().replace(held, 'JobState = Open[Literal["pending", "done", "dead"]]')
+jobs.write_text("from app.shapes import Open\n" + text)
 PY
-run "make openapi with the job state read first" make openapi
+run "make openapi with the job state open" make openapi
 git add -u
-run "make shapes-check with the value read first" make shapes-check
-git reset -q
-cp "$WORK/jobs.py" backend/app/models/jobs.py
+git -c user.email=check@example.com -c user.name=check -c commit.gpgsign=false -c core.hooksPath=/dev/null commit -q --no-verify -m "open the job state"
+python3 - <<'PY'
+from pathlib import Path
+jobs = Path("backend/app/models/jobs.py")
+jobs.write_text(jobs.read_text().replace('"dead"]]', '"dead", "paused"]]'))
+PY
+run "make openapi with a new value of the open job state" make openapi
+git add -u
+run "make shapes-check with the committed build open" make shapes-check
+git reset -q --hard "$BEFORE"
 run "make openapi" make openapi
 git diff --quiet || fail "make openapi did not give back the contract artifacts"
 

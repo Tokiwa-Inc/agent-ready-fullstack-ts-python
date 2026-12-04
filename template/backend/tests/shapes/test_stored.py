@@ -1,6 +1,7 @@
 """A module that reads stored values, through a call that `tests/shapes/reads.py` names, builds
-each model that a `Location` reads only through that location. So this build reads from storage
-each value that `ReadOnly` names, and each read has a shape. `docs/adr/template/0035`."""
+each model that a `Location` reads only through that location. So each read keeps what this
+build does not know, and each read has a shape. `docs/adr/template/0035` and
+`docs/adr/template/0036`."""
 
 import ast
 from importlib import import_module
@@ -85,8 +86,8 @@ def test_a_module_that_reads_rows_builds_a_located_model_only_through_its_locati
 
     assert built == [], (
         f"{built} build a model that a Location reads, or build any model from raw values, in a "
-        f"module that reads rows. Read it through its location, as LOCATION.read(value), so this "
-        f"build reads each value that ReadOnly names."
+        f"module that reads rows. Read it through its location, as LOCATION.read(value), so the "
+        f"read keeps each value that a later build wrote."
     )
 
 

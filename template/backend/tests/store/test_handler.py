@@ -1,23 +1,27 @@
 """A job's input is validated twice: outside storage when it is asked for, and from storage when
-a worker runs it. `docs/adr/template/0035`."""
+a worker runs it. `docs/adr/template/0036`."""
 
-from typing import Annotated, Literal
+from typing import Literal
 
 import pytest
 from pydantic import BaseModel, ValidationError, model_serializer
 
 from app.failing import Internal
 from app.models import Failure, JsonObject
-from app.shapes import FROM_STORAGE, ReadOnly
-from app.store.jobs import AskedReadOnly, DeathRolledBack, Handler
+from app.shapes import Open, Unknown
+from app.store.jobs import DeathRolledBack, Handler
 
 
 class Mixing(BaseModel):
-    paint: Annotated[Literal["red", "blue", "violet"], ReadOnly("violet")]
+    paint: Open[Literal["red", "blue"]]
 
 
 async def mixed(_tenant_id: str, input: Mixing) -> JsonObject:
-    return {"mixed": input.paint}
+    match input.paint:
+        case Unknown(value):
+            return {"left": value}
+        case paint:
+            return {"mixed": paint}
 
 
 MIXES = Handler(Mixing, mixed)
@@ -27,20 +31,13 @@ def test_an_ask_writes_the_input_as_its_type_dumps_it() -> None:
     assert MIXES.written({"paint": "red"}) == {"paint": "red"}
 
 
-@pytest.mark.parametrize(
-    ("input", "refused"),
-    [({"paint": "violet"}, "is read only"), ({"paint": "green"}, "Input should be")],
-    ids=["read only", "not held"],
-)
-def test_an_ask_refuses_an_input_that_its_type_does_not_write(
-    input: JsonObject, refused: str
-) -> None:
-    with pytest.raises(ValidationError, match=refused):
-        _ = MIXES.written(input)
+def test_an_ask_refuses_a_value_that_its_type_does_not_hold() -> None:
+    with pytest.raises(ValidationError, match="Input should be"):
+        _ = MIXES.written({"paint": "violet"})
 
 
-async def test_a_worker_runs_a_stored_input_that_holds_a_read_only_value() -> None:
-    assert await MIXES("a-tenant", {"paint": "violet"}) == {"mixed": "violet"}
+async def test_a_worker_keeps_a_value_and_a_key_that_a_later_build_wrote() -> None:
+    assert await MIXES("a-tenant", {"paint": "violet", "thinned": True}) == {"left": "violet"}
 
 
 class Spoken(BaseModel):
@@ -60,14 +57,6 @@ def test_an_input_that_is_not_stored_as_a_json_object_is_refused_at_the_ask() ->
         _ = Handler(Spoken, spoken).written({"word": "hello"})
 
 
-async def test_a_read_only_kind_runs_and_is_not_asked_for() -> None:
-    read_only = Handler(Mixing, mixed, read_only=True)
-
-    with pytest.raises(AskedReadOnly):
-        _ = read_only.written({"paint": "red"})
-    assert await read_only("a-tenant", {"paint": "red"}) == {"mixed": "red"}
-
-
 async def test_a_dead_job_reaches_the_work_with_its_stored_input_and_failure() -> None:
     heard: list[tuple[str, Mixing, Failure]] = []
 
@@ -77,9 +66,7 @@ async def test_a_dead_job_reaches_the_work_with_its_stored_input_and_failure() -
     internal = Failure(cause=Internal.cause)
     await Handler(Mixing, mixed, failed=failed).dead("a-tenant", {"paint": "violet"}, internal)
 
-    assert heard == [
-        ("a-tenant", Mixing.model_validate({"paint": "violet"}, context=FROM_STORAGE), internal)
-    ]
+    assert heard == [("a-tenant", Mixing(paint=Unknown("violet")), internal)]
 
 
 async def test_work_that_raises_on_a_dead_job_rolls_the_death_back() -> None:

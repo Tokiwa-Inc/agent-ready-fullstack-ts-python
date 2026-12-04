@@ -1,25 +1,29 @@
 """A shape is the JSON Schema of a value that one build writes and another build reads.
 
-A release that adds a value to a shape reads it first and writes it later. `ReadOnly` names the
-values that this build reads and does not write. A model refuses each of them, unless a
-`Location` reads it from storage. The schema a model publishes for validation leaves them out, because a
-request must not send one. The schema it publishes for serialization keeps them, because a
-response can carry one that the build read. Both name them under `x-read-only`. `read_first` and
-`written` turn either into the schema that this build reads, and the one that it writes.
-`docs/adr/template/0035`.
+Data outlives code, so a build reads values that a later build wrote. A read from storage keeps
+what it does not know. It keeps a key that its model does not name. `Open` reads a value that an
+enum does not hold as `Unknown`, and `OpenUnion` reads a variant whose tag it does not know as
+`UnknownVariant`. A dump writes each one back unchanged. Only a read from storage makes one: a
+request, an ask for a job and code still refuse a value that they do not know. Code can pass on
+an `Unknown` or `UnknownVariant` that it read. A published schema marks an open enum or union with
+`x-open`. `docs/adr/template/0036`.
 """
 
-from enum import Enum
+from dataclasses import dataclass
 from functools import cache
 from importlib import import_module
-from typing import Any, Final, Literal, final, overload
+from typing import Annotated, Any, Final, TypeGuard, TypeVar, final, get_args, overload
 
 from pydantic import (
     BaseModel,
     GetCoreSchemaHandler,
     GetJsonSchemaHandler,
+    JsonValue,
+    SerializerFunctionWrapHandler,
     TypeAdapter,
+    ValidationError,
     ValidationInfo,
+    ValidatorFunctionWrapHandler,
 )
 from pydantic.json_schema import JsonSchemaValue
 from pydantic_core import CoreSchema, core_schema
@@ -27,55 +31,100 @@ from pydantic_core import CoreSchema, core_schema
 FROM_STORAGE: Final = "from storage"
 """The validation context of a value that this build reads from its own storage."""
 
-READ_ONLY: Final = "x-read-only"
-"""The keyword that names, in a published schema, the values that it leaves out."""
-
-
-class UnheldValue(TypeError):
-    """`ReadOnly` names a value that the type it annotates does not hold."""
+OPEN: Final = "x-open"
+"""The keyword that marks, in a published schema, an enum or a union whose reader keeps a value it
+does not know."""
 
 
 @final
-class ReadOnly:
-    """Annotates a type: `values` are values of it that this build reads and does not write.
+@dataclass(frozen=True)
+class Unknown:
+    """A value of an open enum that this build does not know, because a later build wrote it. A
+    dump writes `value` back unchanged."""
 
-    Validation outside a read of a `Location` raises `ValidationError` on each of them. The validation schema
-    leaves them out, and the serialization schema keeps them. Building either raises `UnheldValue`
-    when the type does not hold one.
-    """
+    value: str
 
-    def __init__(self, *values: object) -> None:
-        self.values = tuple(value.value if isinstance(value, Enum) else value for value in values)
+
+@final
+@dataclass(frozen=True)
+class UnknownVariant:
+    """A variant of an open union whose tag this build does not know, because a later build wrote
+    it. `stored` is the object as it was stored, and a dump writes it back unchanged."""
+
+    stored: dict[str, JsonValue]
+
+
+class UnopenableType(TypeError):
+    """`Open` or `OpenUnion` names no type, or more than one."""
+
+
+@final
+class _Opened:
+    def __init__(self, unknown: type[Unknown | UnknownVariant]) -> None:
+        self._unknown = unknown
 
     def __get_pydantic_core_schema__(
         self, source: Any, handler: GetCoreSchemaHandler
     ) -> CoreSchema:
-        return core_schema.with_info_after_validator_function(self._written, handler(source))
+        known = [held for held in get_args(source) if held is not self._unknown]
+        if len(known) != 1:
+            raise UnopenableType(f"{self._unknown.__name__} opens one type, and was given {known}")
+        schema = handler.generate_schema(known[0])
+        return core_schema.with_info_wrap_validator_function(
+            self._read,
+            schema,
+            serialization=core_schema.wrap_serializer_function_ser_schema(_written, schema=schema),
+        )
 
-    def _written(self, value: object, info: ValidationInfo) -> object:
-        held = value.value if isinstance(value, Enum) else value
-        if held in self.values and info.context != FROM_STORAGE:
-            raise ValueError(f"{held!r} is read only: this build reads it from storage only")
-        return value
+    def _read(
+        self, value: object, validate: ValidatorFunctionWrapHandler, info: ValidationInfo
+    ) -> object:
+        if isinstance(value, self._unknown):
+            return value
+        try:
+            return validate(value)
+        except ValidationError as refused:
+            if info.context != FROM_STORAGE:
+                raise
+            if self._unknown is Unknown and isinstance(value, str):
+                return Unknown(value)
+            if self._unknown is UnknownVariant and _untagged(value, refused):
+                return UnknownVariant(value)
+            raise
 
     def __get_pydantic_json_schema__(
         self, schema: CoreSchema, handler: GetJsonSchemaHandler
     ) -> JsonSchemaValue:
-        if not self.values:
-            return handler(schema)
-        published = dict(handler.resolve_ref_schema(handler(schema)))
-        held = [published.pop("const")] if "const" in published else published.pop("enum", [])
-        unheld = [value for value in self.values if value not in held]
-        if unheld:
-            raise UnheldValue(f"ReadOnly names {unheld}, and the type holds only {held}")
-        if handler.mode == "validation":
-            held = [value for value in held if value not in self.values]
-        kept = {"enum": held} if held else {"not": {}}
-        return {**published, **kept, READ_ONLY: list(self.values)}
+        return {**handler(schema), OPEN: True}
 
 
-Extra = Literal["ignore", "allow"]
-"""How a read from storage treats a field that a closed model does not name."""
+def _untagged(value: object, refused: ValidationError) -> TypeGuard[dict[str, JsonValue]]:
+    return isinstance(value, dict) and all(
+        error["type"] == "union_tag_invalid" and error["loc"] == () for error in refused.errors()
+    )
+
+
+def _written(value: object, write: SerializerFunctionWrapHandler) -> object:
+    if isinstance(value, Unknown):
+        return value.value
+    if isinstance(value, UnknownVariant):
+        return value.stored
+    return write(value)
+
+
+_E = TypeVar("_E")
+_U = TypeVar("_U")
+
+Open = Annotated[_E | Unknown, _Opened(Unknown)]
+"""A stored enum that a later build may add a value to: `Open[E]` reads a string that `E` does not
+hold, from storage, as `Unknown`. A `match` on it handles `Unknown`, and most leave the item
+alone: a later build owns it."""
+
+OpenUnion = Annotated[_U | UnknownVariant, _Opened(UnknownVariant)]
+"""A stored union that a later build may add a variant to. `OpenUnion[U]` names a union with a
+discriminator, and reads an object whose tag `U` does not name, from storage, as
+`UnknownVariant`. An object with no tag, or a known tag and a body that its variant refuses, still
+raises `ValidationError`."""
 
 
 LOCATED_IN: Final = ("app.store.locations", "app.locations")
@@ -102,12 +151,12 @@ class Location[T]:
     `name` is a table, for a row that a model reads column by column; a column, as
     `table.column`, for one JSON value; or a name with a colon, for a value outside the database,
     such as `config:devcontainer`. `writer` is the type that this build writes there. `read_as`
-    are other models that read part of it, as a `SELECT` of some columns does. With `extra`, a
-    read accepts a field that a closed model does not name, as `extra` says. A closed model then
-    leaves that field out of its dump, so a write of the value back loses it.
+    are other models that read part of it, as a `SELECT` of some columns does.
 
-    `read` and `read_json` are the one way this build reads from storage, so a read accepts each
-    value that `ReadOnly` names. A read of a location that `LOCATED_IN` does not declare raises
+    `read` and `read_json` are the one way this build reads from storage. A read keeps a key that
+    a model does not name, even a model with `extra="forbid"`, and accepts `Unknown` and
+    `UnknownVariant`. A model with `extra="allow"` writes such a key back in its dump, and any other
+    model leaves it out. A read of a location that `LOCATED_IN` does not declare raises
     `UndeclaredLocation`, and a read as a model it does not declare raises `UndeclaredReader`.
     """
 
@@ -118,7 +167,6 @@ class Location[T]:
         writer: type[T],
         *,
         read_as: tuple[type[BaseModel], ...] = (),
-        extra: Extra | None = None,
     ) -> None: ...
 
     @overload
@@ -128,7 +176,6 @@ class Location[T]:
         writer: object,
         *,
         read_as: tuple[type[BaseModel], ...] = (),
-        extra: Extra | None = None,
     ) -> None: ...
 
     def __init__(
@@ -137,12 +184,10 @@ class Location[T]:
         writer: object,
         *,
         read_as: tuple[type[BaseModel], ...] = (),
-        extra: Extra | None = None,
     ) -> None:
         self.name = name
         self.writer = writer
         self.read_as = read_as
-        self.extra: Extra | None = extra
 
     @property
     def is_a_table(self) -> bool:
@@ -159,7 +204,7 @@ class Location[T]:
         """`value`, read from here, as the writer's type or as `as_`. Raises `ValidationError` on a
         value that the type does not read."""
         return _adapter(self._reader(as_)).validate_python(
-            value, context=FROM_STORAGE, extra=self.extra
+            value, context=FROM_STORAGE, extra="allow"
         )
 
     @overload
@@ -170,9 +215,7 @@ class Location[T]:
 
     def read_json(self, text: str | bytes, *, as_: object = None) -> Any:
         """`text`, JSON read from here, as `read` reads a value."""
-        return _adapter(self._reader(as_)).validate_json(
-            text, context=FROM_STORAGE, extra=self.extra
-        )
+        return _adapter(self._reader(as_)).validate_json(text, context=FROM_STORAGE, extra="allow")
 
     def _reader(self, as_: object) -> object:
         if located().get(self.name) is not self:
@@ -210,30 +253,3 @@ def _adapter(shape: object) -> TypeAdapter[Any]:
         held = (shape, TypeAdapter(shape))
         _ADAPTERS[id(shape)] = held
     return held[1]
-
-
-def read_first(schema: JsonSchemaValue) -> JsonSchemaValue:
-    """`schema`, a published schema, with each value that `ReadOnly` names: the schema of what this
-    build reads."""
-    return _projected(schema, writing=False)
-
-
-def written(schema: JsonSchemaValue) -> JsonSchemaValue:
-    """`schema`, a published schema, without any value that `ReadOnly` names: the schema of what
-    this build writes. A node left with no value is `{"not": {}}`."""
-    return _projected(schema, writing=True)
-
-
-def _projected(node: Any, *, writing: bool) -> Any:
-    if isinstance(node, list):
-        return [_projected(item, writing=writing) for item in node]
-    if not isinstance(node, dict):
-        return node
-    if READ_ONLY not in node:
-        return {key: _projected(value, writing=writing) for key, value in node.items()}
-    read_only = node[READ_ONLY]
-    kept = {key: value for key, value in node.items() if key not in (READ_ONLY, "not", "enum")}
-    held = [value for value in node.get("enum", []) if value not in read_only]
-    if not writing:
-        return {**kept, "enum": [*held, *read_only]}
-    return {**kept, "enum": held} if held else {**kept, "not": {}}

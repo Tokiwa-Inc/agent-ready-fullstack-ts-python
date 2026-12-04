@@ -6,15 +6,18 @@ the reader reads every value the writer allows. It judges the part of JSON Schem
 emits. It raises `UnjudgedKeyword` on a reader keyword it cannot judge, so a narrowing it cannot
 see never passes as readable.
 
-An open object accepts a property the writer adds. A closed object refuses it. A union branch is
-matched by its discriminator, or by a property that has one value in every branch. A writer
-schema `{"not": {}}` writes no value, and so does an object that requires a property written so.
-`docs/adr/template/0035`.
+An open object accepts a property the writer adds. A closed object refuses it. An enum or a union
+that `x-open` marks accepts a value or a variant that the writer adds, as `app.shapes.Open` and
+`OpenUnion` read it. A union branch is matched by its discriminator, or by a property that has one
+value in every branch. A writer schema `{"not": {}}` writes no value, and so does an object that
+requires a property written so. `docs/adr/template/0036`.
 """
 
 import json
 from dataclasses import dataclass, field, replace
 from typing import Any, Final
+
+from app.shapes import OPEN
 
 Schema = dict[str, Any] | bool
 
@@ -40,6 +43,7 @@ UNIONS: Final = ("anyOf", "oneOf")
 JUDGED: Final = frozenset(
     {
         "type",
+        OPEN,
         "enum",
         "const",
         "$ref",
@@ -209,14 +213,14 @@ def _implicit_tag(sides: _Sides, branches: list[Schema], writer: dict[str, Any])
 
 
 def _tagged(
-    sides: _Sides, branches: list[Schema], writer: dict[str, Any], tag: str | None
+    sides: _Sides, branches: list[Schema], writer: dict[str, Any], tag: str | None, *, open_: bool
 ) -> tuple[list[Schema], UnreadableValue | None]:
     tag = tag or _implicit_tag(sides, branches, writer)
     written = _tag_of(sides.writer_root, writer, tag) if tag else None
     if tag is None or written is None:
         return branches, None
     matching = [branch for branch in branches if _tag_of(sides.reader_root, branch, tag) == written]
-    if matching:
+    if matching or open_:
         return matching, None
     return [], UnreadableValue(HERE, "variant-unknown-to-reader", f"{tag}={written!r}")
 
@@ -224,9 +228,13 @@ def _tagged(
 def _reader_union(
     sides: _Sides, reader: dict[str, Any], writer: dict[str, Any], path: str, tag: str | None
 ) -> list[UnreadableValue]:
-    branches, unknown = _tagged(sides, _branches(sides.reader_root, reader), writer, tag)
+    branches, unknown = _tagged(
+        sides, _branches(sides.reader_root, reader), writer, tag, open_=reader.get(OPEN) is True
+    )
     if unknown is not None:
         return _at([unknown], path)
+    if not branches:
+        return []
     attempts: list[list[UnreadableValue]] = []
     for branch in branches:
         trial = _Sides(sides.reader_root, sides.writer_root, set(sides.judging), dict(sides.judged))
@@ -300,7 +308,7 @@ def _widened(reader: dict[str, Any], writer: dict[str, Any], path: str) -> list[
 def _single(
     sides: _Sides, reader: dict[str, Any], writer: dict[str, Any], path: str
 ) -> list[UnreadableValue]:
-    if _values(reader) is not None:
+    if _values(reader) is not None and reader.get(OPEN) is not True:
         return _enumerated(reader, writer, path)
     found = _widened(reader, writer, path)
     if found:

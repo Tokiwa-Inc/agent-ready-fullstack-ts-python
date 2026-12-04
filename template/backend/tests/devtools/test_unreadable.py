@@ -1,5 +1,6 @@
 """`unreadable_values` names each value that a writer's schema allows and a reader's schema
-refuses, on the shapes that pydantic emits. `docs/adr/template/0035`."""
+refuses, on the shapes that pydantic emits. An open reader reads an added value or variant.
+`docs/adr/template/0035` and `docs/adr/template/0036`."""
 
 from enum import StrEnum
 from typing import Annotated, Any, ClassVar, Literal
@@ -7,7 +8,7 @@ from typing import Annotated, Any, ClassVar, Literal
 import pytest
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.shapes import ReadOnly, read_first, written
+from app.shapes import Open, OpenUnion
 from devtools.unreadable import UnjudgedKeyword, UnreadableValue, unreadable_values
 
 
@@ -230,35 +231,29 @@ def test_a_reader_keyword_it_cannot_judge_raises() -> None:
         unreadable_values(reader, {"type": "object"})
 
 
-class Painting(BaseModel):
-    paint: Literal["red", "blue"]
+class OpenRepairBefore(BaseModel):
+    cause: Open[CauseBefore] | None = None
 
 
-class PaintingLater(BaseModel):
-    paint: Annotated[Literal["red", "blue", "violet"], ReadOnly("violet")]
+class OpenBodyBefore(BaseModel):
+    body: OpenUnion[Annotated[Page | Table, Field(discriminator="kind")]]
 
 
-class PaintingNow(BaseModel):
-    paint: Literal["red", "blue", "violet"]
+def test_an_open_reader_reads_an_enum_value_the_writer_adds() -> None:
+    assert unreadable_values(schema(OpenRepairBefore), schema(RepairAfter)) == []
 
 
-def test_a_value_read_first_and_written_later_is_readable_at_each_step() -> None:
-    def reads(model: type[BaseModel]) -> dict[str, Any]:
-        return read_first(model.model_json_schema(mode="validation"))
-
-    def writes(model: type[BaseModel]) -> dict[str, Any]:
-        return written(model.model_json_schema(mode="serialization"))
-
-    steps = [Painting, PaintingLater, PaintingNow]
-
-    for older, newer in zip(steps, steps[1:], strict=False):
-        assert unreadable_values(reads(older), writes(newer)) == []
-        assert unreadable_values(reads(newer), writes(older)) == []
+def test_an_open_reader_reads_a_union_variant_the_writer_adds() -> None:
+    assert unreadable_values(schema(OpenBodyBefore), schema(BodyAfter)) == []
 
 
-def test_a_value_written_with_no_build_that_reads_it_first_is_unreadable() -> None:
-    assert rules(unreadable_values(read_first(schema(Painting)), schema(PaintingNow))) == {
-        ("enum-value-unknown-to-reader", "#/properties/paint")
+class OpenNumbered(BaseModel):
+    cause: Open[CauseBefore] | int
+
+
+def test_an_open_reader_still_refuses_a_type_it_does_not_read() -> None:
+    assert rules(unreadable_values(schema(OpenRepairBefore), schema(OpenNumbered))) == {
+        ("type-unknown-to-reader", "#/properties/cause")
     }
 
 

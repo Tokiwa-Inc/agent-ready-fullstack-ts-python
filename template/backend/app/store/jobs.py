@@ -43,18 +43,15 @@ class Handler:
     """What runs a job of one kind: the type of its input, and `run`, the work. `run` gets the job's
     tenant and its input as `input`, and returns the job's outcome.
 
-    An ask validates the input outside storage, so it raises `ValidationError` on a value that
-    `ReadOnly` names, and on any input that `input` refuses. A worker reads the input back from
-    storage and accepts each such value. An input that is not a JSON object raises
-    `ValidationError` at the ask.
+    An ask validates the input outside storage, so it raises `ValidationError` on any input that
+    `input` refuses. A worker reads the input back from storage as `Location.read` reads, so it
+    keeps a key that `input` does not name and accepts `Unknown` and `UnknownVariant`. An input
+    that is not a JSON object raises `ValidationError` at the ask.
 
     `failed` gets the job's tenant, its input and its `Failure` when the job is dead, so the work
     can record the failure on what the job was moving. It runs in the transaction that marks the
     job dead, so it writes through the store of the job's tenant. It runs at least once, so a
     second run does what the first did.
-
-    With `read_only`, this build runs a job of this kind and does not ask for one: an ask raises
-    `AskedReadOnly`. A release before the one that asks for the kind declares it so.
 
     `input` and `run` are what the handler was given, for code that finds a handler by its work.
     """
@@ -65,31 +62,28 @@ class Handler:
         run: Callable[[str, I], Awaitable[JsonObject]],
         *,
         failed: Callable[[str, I, Failure], Awaitable[None]] | None = None,
-        read_only: bool = False,
     ) -> None:
         adapter = TypeAdapter(input)
         self._failed: Callable[[str, JsonObject, Failure], Awaitable[None]] = (
             _no_report
             if failed is None
             else lambda tenant_id, value, failure: failed(
-                tenant_id, adapter.validate_python(value, context=FROM_STORAGE), failure
+                tenant_id,
+                adapter.validate_python(value, context=FROM_STORAGE, extra="allow"),
+                failure,
             )
         )
         self.input: object = input
         self.run: object = run
-        self.read_only: bool = read_only
         self._written: Callable[[JsonObject], JsonObject] = lambda value: _OBJECT.validate_python(
             adapter.dump_python(adapter.validate_python(value), mode="json")
         )
         self._run: Callable[[str, JsonObject], Awaitable[JsonObject]] = lambda tenant_id, value: (
-            run(tenant_id, adapter.validate_python(value, context=FROM_STORAGE))
+            run(tenant_id, adapter.validate_python(value, context=FROM_STORAGE, extra="allow"))
         )
 
     def written(self, input: JsonObject) -> JsonObject:
-        """`input`, asked for outside storage, as a job of this kind stores it. Raises
-        `AskedReadOnly` when the kind is read only."""
-        if self.read_only:
-            raise AskedReadOnly("this build runs a job of this kind, and does not ask for one")
+        """`input`, asked for outside storage, as a job of this kind stores it."""
         return self._written(input)
 
     async def __call__(self, tenant_id: str, input: JsonObject) -> JsonObject:
@@ -117,11 +111,6 @@ Kinds = Mapping[str, Handler]
 
 class UnknownKind(LookupError):
     """A job was asked for with a kind that no handler runs."""
-
-
-class AskedReadOnly(ValueError):
-    """A job was asked for of a kind that is read only: this build runs it and does not ask for
-    it."""
 
 
 class DeathRolledBack(RuntimeError):

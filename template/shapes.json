@@ -436,7 +436,7 @@
         "Job": {
           "$defs": {
             "Failure": {
-              "description": "Why some work failed. It holds no text but the sentence its cause declares.",
+              "description": "Why some work failed. It holds no text but the sentence its cause declares. A cause that\nthis build does not know, read from storage, is `Unknown`, and says `Internal`'s sentence.",
               "properties": {
                 "cause": {
                   "enum": [
@@ -444,7 +444,8 @@
                     "attempts_spent"
                   ],
                   "title": "Cause",
-                  "type": "string"
+                  "type": "string",
+                  "x-open": true
                 },
                 "said": {
                   "enum": [
@@ -453,7 +454,8 @@
                   ],
                   "readOnly": true,
                   "title": "Said",
-                  "type": "string"
+                  "type": "string",
+                  "x-open": true
                 }
               },
               "required": [
@@ -559,7 +561,7 @@
               "type": "object"
             },
             "Failure": {
-              "description": "Why some work failed. It holds no text but the sentence its cause declares.",
+              "description": "Why some work failed. It holds no text but the sentence its cause declares. A cause that\nthis build does not know, read from storage, is `Unknown`, and says `Internal`'s sentence.",
               "properties": {
                 "cause": {
                   "enum": [
@@ -567,7 +569,8 @@
                     "attempts_spent"
                   ],
                   "title": "Cause",
-                  "type": "string"
+                  "type": "string",
+                  "x-open": true
                 },
                 "said": {
                   "enum": [
@@ -576,7 +579,8 @@
                   ],
                   "readOnly": true,
                   "title": "Said",
-                  "type": "string"
+                  "type": "string",
+                  "x-open": true
                 }
               },
               "required": [
@@ -696,7 +700,7 @@
             "type": "object"
           },
           "Failure": {
-            "description": "Why some work failed. It holds no text but the sentence its cause declares.",
+            "description": "Why some work failed. It holds no text but the sentence its cause declares. A cause that\nthis build does not know, read from storage, is `Unknown`, and says `Internal`'s sentence.",
             "properties": {
               "cause": {
                 "enum": [
@@ -704,7 +708,8 @@
                   "attempts_spent"
                 ],
                 "title": "Cause",
-                "type": "string"
+                "type": "string",
+                "x-open": true
               },
               "said": {
                 "enum": [
@@ -713,7 +718,8 @@
                 ],
                 "readOnly": true,
                 "title": "Said",
-                "type": "string"
+                "type": "string",
+                "x-open": true
               }
             },
             "required": [
@@ -830,7 +836,8 @@
               ],
               "type": "object"
             }
-          ]
+          ],
+          "x-open": true
         }
       },
       "table": false,

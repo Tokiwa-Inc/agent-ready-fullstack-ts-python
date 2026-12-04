@@ -1,0 +1,208 @@
+"""A read from storage keeps what this build does not know, a dump writes it back unchanged, and
+anything but storage still refuses it. `docs/adr/template/0036`."""
+
+import json
+import sys
+import types
+from enum import StrEnum
+from typing import Annotated, Any, ClassVar, Literal
+
+import pytest
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
+
+from app import shapes
+from app.shapes import (
+    OPEN,
+    Location,
+    Open,
+    OpenUnion,
+    UndeclaredLocation,
+    UndeclaredReader,
+    Unknown,
+    UnknownVariant,
+    UnopenableType,
+)
+
+
+def placed(monkeypatch: pytest.MonkeyPatch, *locations: Location[Any]) -> None:
+    """Declare `locations`, for this test only, as `app/locations.py` would."""
+    monkeypatch.setattr(shapes, "located", lambda: {held.name: held for held in locations})
+
+
+class Shade(StrEnum):
+    LIGHT = "light"
+    DARK = "dark"
+
+
+class Brush(BaseModel):
+    kind: Literal["brush"]
+    width: int
+
+
+class Roller(BaseModel):
+    kind: Literal["roller"]
+
+
+Tool = Annotated[Brush | Roller, Field(discriminator="kind")]
+
+
+class Painted(BaseModel):
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="allow")
+
+    state: Open[Literal["open", "closed"]]
+    shade: Open[Shade] = Shade.LIGHT
+    tool: OpenUnion[Tool] | None = None
+
+
+LATER: Any = {
+    "state": "paused",
+    "shade": "matte",
+    "tool": {"kind": "sprayer", "nozzle": 2},
+    "varnished": True,
+}
+"""What a later build writes: a new state, shade and tool, and a key that `Painted` does not
+name."""
+
+
+def test_an_older_reader_keeps_each_value_that_a_later_build_wrote_and_writes_it_back(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    painted = Location("painted.held", Painted)
+    placed(monkeypatch, painted)
+
+    read = painted.read(LATER)
+
+    assert (read.state, read.shade) == (Unknown("paused"), Unknown("matte"))
+    assert read.tool == UnknownVariant({"kind": "sprayer", "nozzle": 2})
+    assert read.model_dump(mode="json") == LATER
+    assert painted.read_json(json.dumps(LATER)).model_dump(mode="json") == LATER
+
+
+def test_a_known_value_reads_as_itself(monkeypatch: pytest.MonkeyPatch) -> None:
+    painted = Location("painted.held", Painted)
+    placed(monkeypatch, painted)
+
+    read = painted.read({"state": "open", "shade": "dark", "tool": {"kind": "roller"}})
+
+    assert (read.state, read.shade, read.tool) == ("open", Shade.DARK, Roller(kind="roller"))
+
+
+@pytest.mark.parametrize(
+    "value",
+    [{"state": "paused"}, {"state": "open", "tool": {"kind": "sprayer"}}],
+    ids=["enum", "union"],
+)
+def test_a_value_that_this_build_does_not_know_is_refused_outside_storage(
+    value: dict[str, Any],
+) -> None:
+    with pytest.raises(ValidationError):
+        _ = Painted.model_validate(value)
+
+
+def test_code_passes_on_a_value_that_it_read_and_a_dump_writes_it_back() -> None:
+    copied = Painted(state=Unknown("paused"), tool=UnknownVariant({"kind": "sprayer"}))
+
+    assert copied.model_dump(mode="json") == {
+        "state": "paused",
+        "shade": "light",
+        "tool": {"kind": "sprayer"},
+    }
+
+
+@pytest.mark.parametrize(
+    "tool",
+    [{"width": 2}, {"kind": "brush", "width": "wide"}],
+    ids=["no tag", "known tag"],
+)
+def test_storage_refuses_a_variant_that_is_not_an_unknown_tag(
+    monkeypatch: pytest.MonkeyPatch, tool: dict[str, Any]
+) -> None:
+    painted = Location("painted.held", Painted)
+    placed(monkeypatch, painted)
+
+    with pytest.raises(ValidationError):
+        _ = painted.read({"state": "open", "tool": tool})
+
+
+def test_storage_refuses_an_unknown_value_that_is_not_a_string(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    painted = Location("painted.held", Painted)
+    placed(monkeypatch, painted)
+
+    with pytest.raises(ValidationError):
+        _ = painted.read({"state": 3})
+
+
+def test_the_published_schema_marks_each_open_type_and_names_only_known_values() -> None:
+    properties = Painted.model_json_schema()["properties"]
+
+    assert properties["state"] == {
+        "enum": ["open", "closed"],
+        "title": "State",
+        "type": "string",
+        OPEN: True,
+    }
+    assert properties["shade"][OPEN] is True
+    assert properties["tool"]["anyOf"][0][OPEN] is True
+
+
+def test_open_takes_one_type() -> None:
+    with pytest.raises(UnopenableType, match="Unknown opens one type"):
+        _ = TypeAdapter(Open[Literal["a"] | int])
+
+
+class Sealed(BaseModel):
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
+
+    paint: str
+
+
+def test_a_read_keeps_a_key_that_a_closed_model_does_not_name_and_its_dump_leaves_it_out(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sealed = Location("sealed.held", Sealed)
+    placed(monkeypatch, sealed)
+    row = {"paint": "red", "added_later": 1}
+
+    assert sealed.read(row).model_dump() == {"paint": "red"}
+    assert sealed.read_json(json.dumps(row)).model_dump() == {"paint": "red"}
+    with pytest.raises(ValidationError, match="added_later"):
+        _ = Sealed.model_validate(row)
+
+
+class Swatch(BaseModel):
+    paint: str
+
+
+def test_a_location_reads_as_a_model_it_declares_and_refuses_another(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sealed = Location("sealed", Sealed, read_as=(Swatch,))
+    placed(monkeypatch, sealed)
+
+    assert sealed.read({"paint": "red"}, as_=Swatch) == Swatch(paint="red")
+    with pytest.raises(UndeclaredReader, match="Painted"):
+        _ = sealed.read({"state": "open"}, as_=Painted)
+
+
+def test_a_location_that_no_module_declares_reads_nothing() -> None:
+    with pytest.raises(UndeclaredLocation, match="app/locations.py"):
+        _ = Location("nowhere", Sealed).read({"paint": "red"})
+
+
+def test_a_location_of_a_module_that_a_located_module_includes_counts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    walls = Location("walls", Swatch)
+    generated = types.ModuleType("generated")
+    vars(generated).update(WALLS=walls)
+    declaring = types.ModuleType("declaring")
+    vars(declaring).update(INCLUDES=(generated,))
+    monkeypatch.setattr(shapes, "LOCATED_IN", ("declaring",))
+    monkeypatch.setitem(sys.modules, "declaring", declaring)
+    shapes.located.cache_clear()
+    try:
+        assert shapes.located() == {"walls": walls}
+    finally:
+        shapes.located.cache_clear()

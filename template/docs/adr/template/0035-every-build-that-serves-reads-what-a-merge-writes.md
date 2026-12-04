@@ -8,6 +8,11 @@ Accepted. [0003](0003-the-application-never-applies-ddl.md) keeps each migration
 releases can use one database schema. This decision does the same for the values in the rows and
 in the jobs.
 
+Superseded in part by
+[0036](0036-a-build-keeps-a-stored-value-it-does-not-know-and-leaves-it-alone.md). A reader now keeps
+what it does not know. `ReadOnly`, the read-only kinds and failures, `refs/serving/` and the two
+releases for each value are gone. Locations, shapes, the catalog test and the one door stay.
+
 ## Context
 
 Two builds run at once. A deployment replaces its processes one at a time. A worker of the old

@@ -1062,7 +1062,7 @@ What to expect, because it is not all free:
 - **From 0.110.0 the gate refuses a value that a serving build cannot read.** `make openapi`
   writes `shapes.json`, and `make shapes-check` compares it with each serving commit.
   [adr/template/0035](adr/template/0035-every-build-that-serves-reads-what-a-merge-writes.md)
-  says why, and [deployment.md](deployment.md#the-commits-that-serve) says which commits serve.
+  says why. 0.118.0 replaced the serving commits and read-only values.
   After the update:
   - Wrap each handler in `app/jobs.py` in `Handler(InputType, run)`, from `app.store.jobs`.
     `run` gets the input as `InputType`. For an input you have not typed yet, the type is
@@ -1179,6 +1179,19 @@ What to expect, because it is not all free:
   - Move each write route that `writes` can now send out of `NOT_WRITTEN_YET`. Name each one that
     fails in the two lists, with its reason. Then record both lists in `backend/.list-debt.json`
     once, as `make test` prints.
+
+- **From 0.118.0 a read from storage keeps what it does not know, and nothing is read only.**
+  [adr/template/0036](adr/template/0036-a-build-keeps-a-stored-value-it-does-not-know-and-leaves-it-alone.md)
+  says why. After the update:
+  - `ReadOnly`, `read_only` on a `Handler` or a failure, `AskedReadOnly`, `RaisedReadOnly`,
+    `read_first` and `written` are gone. Remove each. Its value is now written.
+  - `Location(..., extra=...)` is gone: every read keeps a key that its model does not name.
+    Remove the argument. A model that must write such a key back declares `extra="allow"`.
+  - `Failure.cause` is `Open[Cause]`. Code that reads it handles `Unknown`.
+  - `make shapes-check` compares with the merge base on main only. Delete the refs under
+    `refs/serving/`, and the step of your release that moves them.
+  - When the check refuses a new value of a closed enum or union, open it with `Open` or
+    `OpenUnion` and release that first. Each `match` on it then handles `Unknown`.
 
 **If you deleted an entry from `ddl.py`, read this before updating.** Deleting one used to be
 silent. It is not any more: every database that applied that entry reports a key your build no
