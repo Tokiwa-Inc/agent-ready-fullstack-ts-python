@@ -728,6 +728,7 @@
               },
               {
                 "type": "string",
+                "maxLength": 256,
                 "x-unknown": true
               }
             ],
@@ -746,6 +747,7 @@
               },
               {
                 "type": "string",
+                "maxLength": 256,
                 "x-unknown": true
               }
             ],

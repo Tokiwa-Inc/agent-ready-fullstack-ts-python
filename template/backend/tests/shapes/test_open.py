@@ -17,6 +17,7 @@ from app.main import create_app
 from app.opened import (
     OPEN,
     UNKNOWN,
+    UNKNOWN_MAX,
     Open,
     OpenUnion,
     Unknown,
@@ -164,12 +165,16 @@ def test_the_published_schema_of_an_open_enum_admits_any_string_in_both_modes() 
     assert validated["state"] == {
         "anyOf": [
             {"enum": ["open", "closed"], "type": "string"},
-            {"type": "string", UNKNOWN: True},
+            {"type": "string", "maxLength": UNKNOWN_MAX, UNKNOWN: True},
         ],
         "title": "State",
         OPEN: True,
     }
-    assert validated["shade"]["anyOf"][1] == {"type": "string", UNKNOWN: True}
+    assert validated["shade"]["anyOf"][1] == {
+        "type": "string",
+        "maxLength": UNKNOWN_MAX,
+        UNKNOWN: True,
+    }
     assert serialized["state"] == validated["state"]
 
 
