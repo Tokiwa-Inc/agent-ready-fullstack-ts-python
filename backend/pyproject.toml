@@ -1,0 +1,326 @@
+# ---- Project Info and Dependencies ----
+
+[project]
+name = "smoke-test-backend"
+version = "0.0.0"
+description = "A smoke test project -- backend"
+authors = [
+    { name = "Test Author", email = "test@example.com" },
+]
+license = "MIT"
+# One version, not a range: this half is an application deployed on a runtime it
+# chooses, not a library that must span its users' runtimes. .python-version pins
+# the same number so uv and every laptop agree.
+requires-python = ">=3.12"
+
+# Bounded on both sides, which a bare floor is not. No lockfile ships with a new
+# project, so these ranges alone decide what a generation next month resolves --
+# and `openapi.json` is a committed artifact the gate diffs. FastAPI and pydantic
+# both emit part of that spec, so a minor bump of either can turn a green project
+# red with no change to any file in it. Each cap stops at the next breaking line --
+# a minor for the two 0.x packages, 2.14 for pydantic -- which makes an upgrade a
+# deliberate edit followed by `make openapi` rather than a surprise. uvicorn writes
+# no part of the contract but is the server this half is deployed on, which is
+# reason enough not to let it change under a project nobody touched.
+#
+# Dev dependencies below are deliberately left open. Nothing they do reaches a
+# committed artifact, and a new ruff release failing the lint is an alert worth
+# having rather than a break worth preventing.
+#
+# asyncpg is here rather than behind a template question because the Postgres store is
+# half of what makes `app/store/` a contract instead of a claim -- one suite runs against
+# both substrates, and a substrate you cannot import is a substrate nobody checks. It is
+# imported lazily (app/store/pg.py, app/store/migrate.py), so a project that never sets
+# DATABASE_URL never opens a connection. One that deletes this line still starts on the
+# in-memory substrate, but only while OTEL_EXPORTER_OTLP_ENDPOINT is unset: app/telemetry.py
+# imports the asyncpg instrumentation, and the instrumentation imports asyncpg.
+#
+# structlog and asgi-correlation-id are the log: one JSON line per record and an id per
+# request. Neither writes any part of the contract. docs/adr/template/0011 says why these two.
+#
+# The opentelemetry packages are traces and metrics, installed everywhere and switched on only
+# by OTEL_EXPORTER_OTLP_ENDPOINT (docs/adr/template/0012). The instrumentations are still 0.x betas
+# released in lockstep with the SDK, so both are capped at the next minor and move together.
+dependencies = [
+    "fastapi>=0.140.0,<0.142.0",
+    "uvicorn[standard]>=0.38.0,<0.53.0",
+    "pydantic>=2.12.0,<2.14.0",
+    "asyncpg>=0.30.0,<0.32.0",
+    "structlog>=26.1.0,<27",
+    "asgi-correlation-id>=5.0.1,<6",
+    "opentelemetry-api>=1.44.0,<1.45",
+    "opentelemetry-sdk>=1.44.0,<1.45",
+    "opentelemetry-exporter-otlp-proto-http>=1.44.0,<1.45",
+    "opentelemetry-instrumentation-fastapi>=0.65b0,<0.66",
+    "opentelemetry-instrumentation-asyncpg>=0.65b0,<0.66",
+]
+
+# There is deliberately no [build-system] table and no [project.scripts]. This half
+# is never built into a wheel or published, so a build backend and dynamic
+# versioning would be ceremony around an artifact nobody produces. `package = false`
+# below tells uv the same thing.
+
+
+# ---- Dev dependencies ----
+
+[dependency-groups]
+dev = [
+    "pytest>=9.1.1",
+    "pytest-asyncio>=1.3.0",
+    "pytest-sugar>=1.1.1",
+    "httpx>=0.28.1",
+    "ruff>=0.15.20",
+    "codespell>=2.4.2",
+    "rich>=15.0.0",
+    "basedpyright>=1.39.9",
+    "funlog>=0.2.1",
+]
+
+
+# ---- Settings ----
+
+[tool.uv]
+# Fail fast on old uv versions rather than misbehave. 0.11.25 is the floor where
+# exclude-newer accepts a relative duration rather than only an absolute date: 0.9.7
+# rejects "7 days" outright, and the failure names a date-parsing error rather than
+# the version, which is a bad afternoon.
+required-version = ">=0.11.25"
+# Safe project-level default for every uv command. The Makefile repeats it so copied
+# commands and tool execution outside project discovery retain the same policy.
+exclude-newer = "7 days"
+# This project does not declare starlette; fastapi does. Below 1.7.0 starlette types
+# TestClient.portal with a name anyio 4.15 keeps only at run time, so basedpyright sees the
+# portal as Unknown and checks no call a test makes through it.
+constraint-dependencies = ["starlette>=1.7.0"]
+# An application, not a package: nothing here is installed into the environment, so
+# `app` is importable from the project root rather than from site-packages. That is
+# why pytest sets pythonpath below and devtools/export_openapi.py adjusts sys.path.
+package = false
+
+# The cool-off delays a security fix exactly as long as it delays anything else. When a fix
+# cannot wait, let that one release through, in two parts. The floor is the fix:
+# `name>=1.2.3,<2` in dependencies, or `name>=1.2.3` in constraint-dependencies when another
+# package brings it in. The exclusion here is the moment just after the fix was uploaded, as an
+# RFC 3339 timestamp: `name = "2026-09-23T12:00:00Z"`. For that package it replaces the cool-off,
+# so it admits the fix and nothing published after it.
+#
+# uv cannot exclude one version, so the moment is what keeps the exclusion narrow. `false` or a
+# moment in the future admits every later release too, and a duration gives every later release
+# a shorter cool-off. Each is a permanent hole opened to close a temporary one. A moment older
+# than the cool-off holds the package at that moment for good, so delete the exclusion once the
+# fix has aged past the cool-off. tests/test_supply_chain.py refuses each of these.
+# frontend/pnpm-workspace.yaml describes the frontend's counterpart, minimumReleaseAgeExclude.
+[tool.uv.exclude-newer-package]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+# Without this, ruff infers a logger only where `logging.error(...)` is called on the root
+# logger directly, and the module-level handle every real project uses is invisible to it.
+# The TRY and LOG rules below would then pass on the one file that actually logs -- a green
+# check that inspected nothing. Name the handle here whenever you add one.
+logger-objects = ["app.log._LOG", "app.log_lines._LOG"]
+
+select = [
+    "E", # https://docs.astral.sh/ruff/rules/#error-e
+    "F", # https://docs.astral.sh/ruff/rules/#pyflakes-f
+    "UP", # https://docs.astral.sh/ruff/rules/#pyupgrade-up
+    "B", # https://docs.astral.sh/ruff/rules/#flake8-bugbear-b
+    "I", # https://docs.astral.sh/ruff/rules/#isort-i
+    "C90", # https://docs.astral.sh/ruff/rules/#mccabe-c90
+    # Verbosity: these catch the mechanical half of what makes agent-written code
+    # bloat -- if/else ladders, needless nesting, single-use temporaries, rebuilt
+    # comprehensions, commented-out code.
+    "SIM", # https://docs.astral.sh/ruff/rules/#flake8-simplify-sim
+    "RET", # https://docs.astral.sh/ruff/rules/#flake8-return-ret
+    "PIE", # https://docs.astral.sh/ruff/rules/#flake8-pie-pie
+    "C4", # https://docs.astral.sh/ruff/rules/#flake8-comprehensions-c4
+    "PERF", # https://docs.astral.sh/ruff/rules/#perflint-perf
+    "ERA", # https://docs.astral.sh/ruff/rules/#eradicate-era
+    # Function volume, which C901 cannot see: a long straight-line function has a
+    # complexity of 1.
+    "PLR0915", # https://docs.astral.sh/ruff/rules/too-many-statements/
+    # Failure handling, which is *Fail loudly* mechanised. Logging an exception and then
+    # raising it reports one fault twice, and `logging.error` in an except block drops the
+    # traceback. LOG and G gate the call itself: an f-string message is already baked into
+    # the text before a handler sees it, so nothing can group or filter on it.
+    "TRY400", # https://docs.astral.sh/ruff/rules/error-instead-of-exception/
+    "TRY401", # https://docs.astral.sh/ruff/rules/verbose-log-message/
+    "LOG", # https://docs.astral.sh/ruff/rules/#flake8-logging-log
+    "G", # https://docs.astral.sh/ruff/rules/#flake8-logging-format-g
+    # `except Exception` is the first ban in *Fail loudly*, and prose was the whole of its
+    # enforcement -- in a project whose argument is that a rule nothing enforces does not
+    # hold. This is that rule mechanised. Where a blind except is genuinely right the escape
+    # is per-file-ignores below, which is a line somebody reviews rather than a decision
+    # taken silently at the point of pain.
+    "BLE", # https://docs.astral.sh/ruff/rules/#flake8-blind-except-ble
+    # Every line the application logs is declared in app/log.py or app/log_lines.py, which is what keeps a
+    # request's values out of the log: a field is a parameter somebody wrote down there.
+    # The banned imports below are that rule mechanised.
+    "TID251", # https://docs.astral.sh/ruff/rules/banned-api/
+    # A print is a line on stdout that is not JSON, which breaks every log agent reading it.
+    "T20", # https://docs.astral.sh/ruff/rules/#flake8-print-t20
+    # The security rules bandit runs, which is what an auditor asks for by name as static
+    # analysis. The ones off below are off because each fires on every instance of an idiom
+    # this project uses safely rather than on the unsafe spelling of it.
+    "S", # https://docs.astral.sh/ruff/rules/#flake8-bandit-s
+    # A sleep, a file, a process or an HTTP request called without `await` in an `async def`.
+    # It holds the event loop and uses no CPU, so the tests' guard, which counts CPU time,
+    # cannot see it. A wait inside a synchronous helper or a driver is not on this list.
+    "ASYNC2", # https://docs.astral.sh/ruff/rules/#flake8-async-async
+]
+ignore = [
+    "E501", # https://docs.astral.sh/ruff/rules/line-too-long/
+    "E402", # https://docs.astral.sh/ruff/rules/module-import-not-at-top-of-file/
+    "E731", # https://docs.astral.sh/ruff/rules/lambda-assignment/
+    # We use both ruff formatter and linter so some rules should always be disabled.
+    "W191", "E111", "E114", "E117", "D206", "D300",
+    "Q000", "Q001", "Q002", "Q003",
+    "COM812", "COM819", "ISC002",
+    # Every subprocess call, whatever it runs: the call is passed a list and never a shell,
+    # and S602 and S604, which refuse `shell=True`, stay on.
+    "S603", # https://docs.astral.sh/ruff/rules/subprocess-without-shell-equals-true/
+    "S607", # https://docs.astral.sh/ruff/rules/start-process-with-partial-path/
+    # Every f-string holding SQL, which in app/store/ is a column list or a table name composed
+    # from module constants and identifiers `resolve_schema` validated. A value reaches a query
+    # only as an asyncpg `$n` parameter.
+    "S608", # https://docs.astral.sh/ruff/rules/hardcoded-sql-expression/
+]
+
+# `resolved_without_a_credential` asks one question -- does this resolver hand out a principal
+# to a request carrying nothing? -- and every way of failing is the same answer: it did not. The
+# probe reports through its return value, which `lifespan.py` reads to decide whether to warn, so
+# nothing is swallowed. Narrowing the except would mean naming the exceptions somebody else's
+# replacement resolver might raise, which is not knowable from here.
+[tool.ruff.lint.per-file-ignores]
+"app/identity/shared.py" = ["BLE001"]
+# A job's handler is the project's code, and any error it raises is an attempt that failed: the
+# job is tried again, then dead. `attempted` names each failure in `job failed`, and the job's
+# outcome names it, so nothing is swallowed. Narrowing the except would mean naming every error
+# every handler might raise.
+"app/store/jobs.py" = ["BLE001"]
+# A test asserts, and holds fixture credentials for a database it starts and drops.
+"tests/**" = ["S101", "S105"]
+# The one module that writes the log, and the tests that read it.
+"app/log.py" = ["TID251"]
+"app/log_lines.py" = ["TID251"]
+"tests/log/**" = ["TID251"]
+# The tests that start a task in a request, to show that it is still in the request.
+"tests/waits/**" = ["TID251"]
+# The one module that waits on time in the app, and the one that does in the tests. Each names
+# why it waits.
+"app/pacing.py" = ["TID251"]
+"tests/clock.py" = ["TID251"]
+# The one module that instruments the app, and the tests that read what it exports.
+"app/telemetry.py" = ["TID251"]
+"tests/telemetry/test_telemetry.py" = ["TID251"]
+"tests/integration/test_telemetry.py" = ["TID251"]
+"tests/started/test_telemetry.py" = ["TID251"]
+# The one listener on asyncio's logger, which reports a step that held the event loop.
+"tests/event_loop.py" = ["TID251"]
+# The devtools are command-line scripts, and stdout is where they answer.
+"devtools/**" = ["T20"]
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"logging".msg = "Log through a function in app/log_lines.py, which declares every field a line can carry."
+"structlog".msg = "Log through a function in app/log_lines.py, which declares every field a line can carry."
+"opentelemetry".msg = "Instrument in app/telemetry.py, which declares every attribute a span or metric can carry."
+# A task started in a request is still in the request, so app.waits.waiting refuses its long wait.
+"asyncio.create_task".msg = "Ask for a job (app/jobs.py) for work that may outlast the request budget, start short work the caller does not wait for with app.waits.beside, share work several callers await with app.waits.SharedWork, and await concurrent work in an asyncio.TaskGroup."
+"asyncio.ensure_future".msg = "Ask for a job (app/jobs.py) for work that may outlast the request budget, start short work the caller does not wait for with app.waits.beside, share work several callers await with app.waits.SharedWork, and await concurrent work in an asyncio.TaskGroup."
+"fastapi.BackgroundTasks".msg = "FastAPI's BackgroundTasks run inside the request. Ask for a job (app/jobs.py), or start short work with app.waits.beside."
+"fastapi.background".msg = "FastAPI's BackgroundTasks run inside the request. Ask for a job (app/jobs.py), or start short work with app.waits.beside."
+"starlette.background".msg = "Starlette's BackgroundTasks run inside the request. Ask for a job (app/jobs.py), or start short work with app.waits.beside."
+# A sleep names no reason to wait, and a loop of sleeps on rows this system writes is a poll that
+# holds a connection and a slot while it waits. Each wait on time has a helper that names why.
+"asyncio.sleep".msg = "Wait through app.pacing: every for a loop on a period, backoff before a retry, yield_now for a turn of the loop, poll_outside for a system outside the process with no push. Wait on rows this system writes through a wake, never a sleep. In a test, use tests/clock.py."
+"anyio.sleep".msg = "Wait through app.pacing: every for a loop on a period, backoff before a retry, yield_now for a turn of the loop, poll_outside for a system outside the process with no push. Wait on rows this system writes through a wake, never a sleep. In a test, use tests/clock.py."
+"time.sleep".msg = "A blocking sleep holds the event loop. Wait through app.pacing. In a test, use tests/clock.py."
+
+[tool.ruff.lint.isort]
+# A package re-exports with `X as X` rather than a second list of names in `__all__`, and without
+# this isort gives every aliased name a statement of its own: app/models/__init__.py would triple.
+combine-as-imports = true
+
+[tool.ruff.lint.mccabe]
+# The per-function hard gate. Measured across httpx and flask, p95 complexity is
+# 6 and p99 is 9-11, so 8 flags roughly the top 2% of what excellent Python does
+# while leaving normal code alone. Raising this number is not the fix for a failing
+# build -- split the function instead.
+max-complexity = 8
+
+[tool.ruff.lint.pylint]
+# Statements per function. Complexity and volume are independent: a 60-line
+# sequence of assignments scores 1 on C901.
+max-statements = 25
+
+[tool.complexity]
+# Codebase-wide checks that a per-function gate cannot see, run by
+# devtools/complexity.py. Measured against Python codebases; the frontend half
+# gates its own density separately with its own numbers, in its own unit. The two
+# are not comparable and must not be merged.
+# The tolerance is an allowed move in both directions. A rise past it fails; a
+# fall past it means the baseline is stale and carrying slack, so `make lint`
+# lowers it and `make lint-check` refuses.
+tolerance = 0.05
+ceiling = 3.0
+min-callables = 50
+
+[tool.basedpyright]
+include = ["app", "tests", "devtools"]
+# `sys._current_frames` is the only way one thread sees where another one is, and the loop watch
+# needs it to say where a held event loop was. One file, and one rule in it.
+executionEnvironments = [
+    { root = "app/loop_watch.py", extraPaths = ["."], reportPrivateUsage = false },
+]
+reportIgnoreCommentWithoutRule = false
+reportUnnecessaryTypeIgnoreComment = false
+reportMissingTypeStubs = false
+reportUnusedCallResult = false
+reportAny = false
+reportExplicitAny = false
+reportImplicitStringConcatenation = false
+reportUnreachable = false
+# basedpyright exits non-zero on warnings as well as errors, and these four fire on
+# ordinary use of the stack rather than on anything you wrote: `response.json()`
+# returns Any, so every assertion against a response body is "unknown", and pytest
+# fixtures look unused because the framework calls them. Type your own code; do not
+# spend the day annotating other people's return values.
+reportUnknownMemberType = false
+reportUnknownVariableType = false
+reportUnknownArgumentType = false
+reportUnusedFunction = false
+
+[tool.codespell]
+# Add here as needed:
+# ignore-words-list = "foo,bar"
+
+[tool.pytest.ini_options]
+python_files = ["test_*.py"]
+python_classes = ["Test*"]
+python_functions = ["test_*"]
+testpaths = ["tests"]
+# `package = false` installs nothing, so the project root has to be importable for
+# `from app.main import app` to resolve.
+pythonpath = ["."]
+# The tiers, by folder name, and the same list as `tests/tiers.py` -- tests/test_gate.py
+# fails when the two disagree. `tests/integration/` needs a running Postgres, so it is not in
+# the default run. That is what lets every test in this project be a test that runs: nothing
+# skips itself on a missing daemon, because a skipped test exits 0 and reads exactly like a
+# passing one. `make db-test` starts the server and names the folder, and a folder named on
+# the command line is collected whatever this setting says.
+norecursedirs = ["integration", "observe"]
+filterwarnings = []
+# `auto`, so an `async def test_` runs without a decorator on every one of them. The store
+# is async because Postgres is, and a marker repeated on every test is noise a setting
+# removes.
+asyncio_mode = "auto"
+# Stated rather than inherited. A pool that outlives the loop it was created on is an error
+# asyncpg raises much later and somewhere else, so every async fixture here opens and closes
+# one inside a single test.
+asyncio_default_fixture_loop_scope = "function"
+# Debug mode on the event loop pytest-asyncio runs a test on. pytest-asyncio sets debug mode
+# itself, and sets it off unless this line turns it on, so `PYTHONASYNCIODEBUG` alone does not
+# reach that event loop. `tests/conftest.py` says what a test does with what debug mode reports.
+asyncio_debug = true

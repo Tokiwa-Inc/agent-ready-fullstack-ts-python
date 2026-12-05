@@ -1,0 +1,12 @@
+# Changes here will be overwritten by Copier; NEVER EDIT MANUALLY
+_commit: 003a524
+_src_path: /var/folders/g0/4pgy7rp50_52csxdjkynyqcw0000gn/T/tmp.qjOCF3vrm3/src
+example_resource: true
+github_ci: true
+identity_stub: true
+package_author_email: test@example.com
+package_author_name: Test Author
+package_description: A smoke test project
+package_github_org: testorg
+package_license: MIT
+package_name: smoke-test

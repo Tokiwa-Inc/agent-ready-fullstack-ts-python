@@ -1,0 +1,512 @@
+"""The pool: it is sized from the connection budget, every wait on Postgres has a bound that
+raises, a connection the server refuses or ends is a refusal of one unit of work, its
+connections can be counted, it names who holds each one, and a unit of work that holds one
+never waits for a second."""
+
+import asyncio
+import contextlib
+import math
+import time
+from collections.abc import AsyncIterator, Callable
+from contextlib import AbstractAsyncContextManager
+from typing import Any
+from uuid import uuid4
+
+import pytest
+
+from app import log, units
+from app.audit_events import acting_as
+from app.deployment import DATABASE_URL_ENV, IDLE_IN_TRANSACTION_TIMEOUT_ENV, STATEMENT_TIMEOUT_ENV
+from app.identity.shared import SENTINEL_TENANT
+from app.jobs import kinds
+from app.models import CreateTaskBody
+from app.store import Checked, Connections
+from app.store.acting import SET_ACTING, SET_TENANT_AND_ACTING
+from app.store.budget import Draws, OverBudget
+from app.store.conn import SCHEMA_ENV
+from app.store.migrate import known_version
+from app.store.pg import (
+    AcquireTimedOut,
+    ConnectionLost,
+    ConnectionRefused,
+    Pool,
+    PostgresDatabase,
+)
+from app.store.timeouts import TIMEOUTS, Timeouts
+from app.units import Need
+from app.wiring import build
+from tests.clock import elapse
+from tests.conftest import Logged
+from tests.event_loop import Reported, hold_the_event_loop
+from tests.integration.conftest import THE_SUITE, Provisioned, connect, end_session
+from tests.pages import every_task
+
+SHORT = 0.2
+
+TENANT = "acme"
+
+Bounded = Callable[[Timeouts], PostgresDatabase]
+
+Sized = Callable[[int, Timeouts], PostgresDatabase]
+
+
+@pytest.fixture
+async def sized(provisioned: Provisioned) -> AsyncIterator[Sized]:
+    """Builds a pool of the connections and under the bounds a test passes, and closes every
+    pool it built. Every connection opens with the pool, so a short `acquire` bounds only the
+    wait for one in use. A test passes a short bound only for the wait it tests."""
+    opened: list[PostgresDatabase] = []
+
+    def bounded(size: int, timeouts: Timeouts) -> PostgresDatabase:
+        database = PostgresDatabase(
+            dsn=provisioned.app_dsn,
+            schema=provisioned.schema,
+            draws=Draws(instances=1, in_process={}, outside={}, pool=size),
+            kinds=kinds,
+            timeouts=timeouts,
+            min_size=size,
+        )
+        opened.append(database)
+        return database
+
+    try:
+        yield bounded
+    finally:
+        await asyncio.gather(*(asyncio.wait_for(one.close(), timeout=5) for one in opened))
+
+
+@pytest.fixture
+def one_connection_under(sized: Sized) -> Bounded:
+    return lambda timeouts: sized(1, timeouts)
+
+
+@pytest.fixture
+def one_connection(one_connection_under: Bounded) -> PostgresDatabase:
+    return one_connection_under(TIMEOUTS)
+
+
+def a_unit(route: str, *, reads_a_snapshot: bool = True) -> AbstractAsyncContextManager[units.Unit]:
+    return units.unit(lambda: route, reads_a_snapshot=reads_a_snapshot)
+
+
+def driver() -> Any:
+    import asyncpg
+
+    return asyncpg
+
+
+async def test_a_statement_that_runs_too_long_is_cancelled_by_postgres(
+    one_connection_under: Bounded,
+) -> None:
+    database = one_connection_under(Timeouts(statement=SHORT))
+
+    async with database.connection() as conn:
+        with pytest.raises(driver().QueryCanceledError, match="statement timeout"):
+            await conn.execute("SELECT pg_sleep(3)")
+        conn.terminate()
+
+
+async def test_a_transaction_left_idle_is_ended_by_postgres_and_its_connection_replaced(
+    one_connection_under: Bounded,
+) -> None:
+    database = one_connection_under(Timeouts(idle_in_transaction=SHORT))
+
+    with pytest.raises(ConnectionLost, match="InterfaceError"):
+        async with database.connection() as conn:
+            await conn.transaction().start()
+            await elapse(1)
+            await conn.execute("SELECT 1")
+
+    assert await database.check() == Checked(known_version(), ())
+
+
+async def test_a_transaction_ended_by_postgres_while_the_loop_was_busy_gives_its_slot_back(
+    one_connection_under: Bounded, asyncio_reports: Reported
+) -> None:
+    database = one_connection_under(Timeouts(idle_in_transaction=SHORT))
+    begun = asyncio.Event()
+
+    async def held() -> None:
+        async with database.connection() as conn, conn.transaction():
+            await conn.execute("SELECT 1")
+            begun.set()
+            await elapse(0.05)
+            await conn.execute("SELECT 1")
+
+    async def busy() -> None:
+        await asyncio.wait_for(begun.wait(), timeout=5)
+        hold_the_event_loop(1)
+
+    ended, _ = await asyncio.gather(held(), busy(), return_exceptions=True)
+
+    assert isinstance(ended, ConnectionLost)
+    assert await database.check() == Checked(known_version(), ())
+    assert asyncio_reports.held_on_purpose() != []
+
+
+async def test_a_request_that_finds_every_connection_in_use_waits_then_raises(
+    one_connection_under: Bounded,
+) -> None:
+    database = one_connection_under(Timeouts(acquire=SHORT))
+    timed: list[float] = []
+    database.time_waits(timed.append)
+
+    async with database.connection():
+        started = time.monotonic()
+        with pytest.raises(AcquireTimedOut, match="all 1 stayed in use"):
+            await asyncio.wait_for(database.check(), timeout=TIMEOUTS.acquire / 2)
+        waited = time.monotonic() - started
+
+    assert waited >= SHORT / 2
+    [_, timed_out] = timed
+    assert SHORT / 2 <= timed_out <= waited
+
+
+async def test_a_store_call_sets_the_tenant_and_who_acts_in_one_statement(
+    one_connection: PostgresDatabase,
+) -> None:
+    sent: list[str] = []
+
+    def logged(query: Any) -> None:
+        sent.append(query.query)
+
+    async with one_connection.lent() as conn:
+        conn.add_query_logger(logged)
+    store = one_connection.store("acme")
+    with acting_as(THE_SUITE):
+        _ = await store.list(None)
+        sent.clear()
+        _ = await store.list(None)
+
+    assert (len(sent), sent.count(SET_TENANT_AND_ACTING), sent.count(SET_ACTING)) == (5, 1, 0), sent
+
+
+async def test_the_pool_times_each_wait_that_ends_in_a_connection(
+    one_connection: PostgresDatabase,
+) -> None:
+    timed: list[float] = []
+    one_connection.time_waits(timed.append)
+
+    async with one_connection.connection():
+        pass
+    async with one_connection.connection():
+        pass
+
+    assert len(timed) == 2
+    assert all(0 <= seconds < TIMEOUTS.acquire for seconds in timed)
+
+
+async def test_a_connection_lent_out_is_counted_as_used_until_it_comes_back(
+    provisioned: Provisioned, one_connection: PostgresDatabase
+) -> None:
+    async with one_connection.connection():
+        lent = one_connection.connections()
+    returned = one_connection.connections()
+
+    assert lent == Connections(pool=provisioned.schema, used=1, idle=0, max_size=1)
+    assert returned == Connections(pool=provisioned.schema, used=0, idle=1, max_size=1)
+
+
+async def test_a_closed_pool_counts_no_connections(
+    provisioned: Provisioned, one_connection: PostgresDatabase
+) -> None:
+    await one_connection.check()
+    await one_connection.close()
+
+    assert one_connection.connections() == Connections(
+        pool=provisioned.schema, used=0, idle=0, max_size=1
+    )
+
+
+async def test_the_bounds_a_deployment_sets_are_the_ones_postgres_holds(
+    provisioned: Provisioned, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(DATABASE_URL_ENV, provisioned.app_dsn)
+    monkeypatch.setenv(SCHEMA_ENV, provisioned.schema)
+    monkeypatch.setenv(STATEMENT_TIMEOUT_ENV, "2.5")
+    monkeypatch.setenv(IDLE_IN_TRANSACTION_TIMEOUT_ENV, "7.5")
+    database = build()
+    assert isinstance(database, PostgresDatabase)
+    await database.check()
+    try:
+        async with database.connection() as conn:
+            statement = await conn.fetchval("SHOW statement_timeout")
+            idle = await conn.fetchval("SHOW idle_in_transaction_session_timeout")
+    finally:
+        await database.close()
+
+    assert (statement, idle) == ("2500ms", "7500ms")
+
+
+async def server_allows(provisioned: Provisioned) -> tuple[int, int]:
+    conn = await connect(provisioned.admin_dsn)
+    try:
+        rows = await conn.fetch(
+            "SELECT name, setting::int FROM pg_settings WHERE name IN "
+            "('max_connections', 'superuser_reserved_connections', 'reserved_connections')"
+        )
+    finally:
+        await conn.close()
+    settings = {row["name"]: row["setting"] for row in rows}
+    return settings.pop("max_connections"), sum(settings.values())
+
+
+async def test_the_pool_takes_what_remains_of_the_process_s_share_of_the_server(
+    provisioned: Provisioned,
+) -> None:
+    most, reserved = await server_allows(provisioned)
+    database = PostgresDatabase(
+        dsn=provisioned.app_dsn,
+        schema=provisioned.schema,
+        draws=Draws(instances=2, in_process={"a feed": 3}, outside={"the release step": 1}),
+        kinds=kinds,
+    )
+    try:
+        await database.check()
+        budget = database.budget()
+        opened = database.connections()
+    finally:
+        await database.close()
+
+    assert budget.pool == (most - reserved - 1) // 2 - 3
+    assert opened.max_size == budget.pool
+
+
+async def test_draws_the_server_cannot_hold_refuse_to_open(provisioned: Provisioned) -> None:
+    most, _ = await server_allows(provisioned)
+    database = PostgresDatabase(
+        dsn=provisioned.app_dsn,
+        schema=provisioned.schema,
+        draws=Draws(instances=most, in_process={}, outside={}),
+        kinds=kinds,
+    )
+
+    with pytest.raises(OverBudget, match=f"each of {most} processes"):
+        await database.check()
+
+
+async def test_a_connection_the_server_refuses_is_a_refusal_of_one_request(
+    provisioned: Provisioned,
+) -> None:
+    admin = await connect(provisioned.admin_dsn)
+    try:
+        await admin.execute(f'ALTER ROLE "{provisioned.app}" CONNECTION LIMIT 1')
+    finally:
+        await admin.close()
+    database = PostgresDatabase(
+        dsn=provisioned.app_dsn,
+        schema=provisioned.schema,
+        draws=Draws(instances=1, in_process={}, outside={}, pool=2),
+        kinds=kinds,
+    )
+    timed: list[float] = []
+    try:
+        async with database.connection():
+            database.time_waits(timed.append)
+            with pytest.raises(ConnectionRefused, match="TooManyConnectionsError") as refused:
+                await database.check()
+            assert timed == []
+        assert await database.check() == Checked(known_version(), ())
+    finally:
+        await database.close()
+
+    assert refused.value.retry_after == math.ceil(TIMEOUTS.acquire)
+    assert len(timed) == 1
+
+
+async def _ended_after(admin_dsn: str, pid: int) -> None:
+    await elapse(SHORT)
+    await end_session(admin_dsn, pid)
+
+
+KILLS = 3
+"""More kills than the pool of one has slots, so a slot that one kill keeps fails the next."""
+
+
+async def test_a_connection_ended_during_a_statement_is_lost_and_gives_its_slot_back(
+    provisioned: Provisioned, one_connection: PostgresDatabase
+) -> None:
+    for _ in range(KILLS):
+        with pytest.raises(ConnectionLost) as lost:
+            async with one_connection.connection() as conn:
+                pid = await conn.fetchval("SELECT pg_backend_pid()")
+                ending = asyncio.get_running_loop().create_task(
+                    _ended_after(provisioned.admin_dsn, pid)
+                )
+                try:
+                    await conn.execute("SELECT pg_sleep(3)")
+                finally:
+                    await ending
+
+        assert lost.value.retry_after == math.ceil(TIMEOUTS.acquire)
+
+    assert await one_connection.check() == Checked(known_version(), ())
+
+
+ENDINGS = 100
+"""How many times a test ends the pooled session and asks for a connection again. Over a Unix
+socket, about one in seven asks found the ended session before the driver read its end."""
+
+
+async def test_a_pooled_session_that_postgres_ended_is_refused_or_replaced(
+    provisioned: Provisioned, one_connection: PostgresDatabase
+) -> None:
+    """Any other error stops each loop of a worker. `docs/adr/template/0027`."""
+    for _ in range(ENDINGS):
+        async with one_connection.connection() as conn:
+            pid = await conn.fetchval("SELECT pg_backend_pid()")
+        await end_session(provisioned.admin_dsn, pid)
+        with contextlib.suppress(ConnectionRefused, ConnectionLost):
+            async with one_connection.connection() as conn:
+                _ = await conn.fetchval("SELECT 1")
+
+    assert await one_connection.check() == Checked(known_version(), ())
+
+
+async def test_a_transaction_whose_connection_ends_between_statements_writes_nothing(
+    provisioned: Provisioned, one_connection: PostgresDatabase
+) -> None:
+    for _ in range(KILLS):
+        with acting_as(THE_SUITE), pytest.raises(ConnectionLost):
+            async with one_connection.scoped(SENTINEL_TENANT) as conn:
+                await conn.execute(
+                    "INSERT INTO tasks (id, tenant_id, title) VALUES ($1, $2, 'lost')",
+                    uuid4(),
+                    SENTINEL_TENANT,
+                )
+                await end_session(
+                    provisioned.admin_dsn, await conn.fetchval("SELECT pg_backend_pid()")
+                )
+                await elapse(SHORT)
+                await conn.execute("SELECT 1")
+
+    assert await every_task(one_connection.store(SENTINEL_TENANT)) == []
+
+
+async def test_as_many_units_as_the_pool_lends_each_read_then_write_and_none_waits_for_a_second(
+    sized: Sized,
+) -> None:
+    """The pool locking that a unit of work prevents. Each unit reads its snapshot, and every
+    unit holds a connection at once. Then each writes through a store call. Before a unit held
+    one connection, the write took a second, and each unit waited for it until `AcquireTimedOut`.
+    """
+    at_once = 3
+    database = sized(at_once, Timeouts(acquire=SHORT))
+    each_read = asyncio.Barrier(at_once)
+
+    async def reads_then_writes(n: int) -> None:
+        async with a_unit("GET /screenshot"):
+            async with database.reading(TENANT) as conn:
+                _ = await conn.fetchval("SELECT count(*) FROM tasks")
+            _ = await each_read.wait()
+            with acting_as(THE_SUITE):
+                _ = await database.store(TENANT).create(CreateTaskBody(title=f"task {n}"))
+
+    async with asyncio.timeout(TIMEOUTS.acquire), asyncio.TaskGroup() as group:
+        for n in range(at_once):
+            _ = group.create_task(reads_then_writes(n))
+
+    async with database.reading(TENANT) as conn:
+        assert await conn.fetchval("SELECT count(*) FROM tasks") == at_once
+
+
+async def test_units_that_wait_between_two_blocks_share_one_connection_and_none_times_out(
+    sized: Sized,
+) -> None:
+    at_once = 3
+    database = sized(1, Timeouts(acquire=SHORT))
+    each_read = asyncio.Barrier(at_once)
+
+    async def reads_waits_then_writes(n: int) -> None:
+        async with a_unit("job screenshot", reads_a_snapshot=False):
+            async with database.reading(TENANT) as conn:
+                _ = await conn.fetchval("SELECT count(*) FROM tasks")
+            _ = await each_read.wait()
+            with acting_as(THE_SUITE):
+                _ = await database.store(TENANT).create(CreateTaskBody(title=f"task {n}"))
+
+    async with asyncio.timeout(TIMEOUTS.acquire), asyncio.TaskGroup() as group:
+        for n in range(at_once):
+            _ = group.create_task(reads_waits_then_writes(n))
+
+    async with database.reading(TENANT) as conn:
+        assert await conn.fetchval("SELECT count(*) FROM tasks") == at_once
+
+
+async def test_a_wait_that_finds_no_connection_names_each_holder_of_the_pool(
+    sized: Sized, logged: Logged
+) -> None:
+    log.configure(None)
+    database = sized(1, Timeouts(acquire=SHORT))
+    holding, done = asyncio.Event(), asyncio.Event()
+
+    async def holds() -> None:
+        async with a_unit("GET /holds"), database.reading(TENANT) as conn:
+            _ = await conn.fetchval("SELECT 1")
+            holding.set()
+            _ = await done.wait()
+
+    async with asyncio.TaskGroup() as group:
+        _ = group.create_task(holds())
+        _ = await holding.wait()
+        with pytest.raises(AcquireTimedOut):
+            await database.check()
+        done.set()
+
+    [timed_out] = [one for one in logged() if one["message"] == "acquire timed out"]
+    [holder] = timed_out["holders"]
+    assert holder["route"] == "GET /holds"
+    assert holder["code.function.name"].endswith("<locals>.holds")
+    assert holder["held_ms"] >= SHORT * 1000 / 2
+    assert holder["idle_ms"] is None
+    assert (timed_out["pool"], timed_out["releasing"], timed_out["opening"]) == (
+        database.schema,
+        0,
+        0,
+    )
+
+
+async def test_a_connection_held_past_its_bound_is_named_while_it_is_held(
+    sized: Sized, logged: Logged
+) -> None:
+    log.configure(None)
+    database = sized(1, Timeouts(held=SHORT))
+    used: list[float] = []
+    database.time_uses(used.append)
+
+    async with a_unit("GET /holds"):
+        for _ in range(2):
+            async with database.lent() as conn:
+                _ = await conn.fetchval("SELECT 1")
+        await elapse(SHORT * 2)
+        named = [one for one in logged() if one["message"] == "connection held"]
+
+    [held] = named
+    assert (held["route"], held["pool"]) == ("GET /holds", database.schema)
+    assert held["held_ms"] >= SHORT * 1000
+    assert held["idle_ms"] is not None
+    [use] = used
+    assert use >= SHORT * 2
+
+
+async def test_a_unit_that_asks_one_pool_for_a_second_connection_is_refused(
+    provisioned: Provisioned,
+) -> None:
+    pool = Pool(
+        dsn=provisioned.app_dsn,
+        schema=provisioned.schema,
+        draws=Draws(instances=1, in_process={}, outside={}, pool=2),
+        min_size=1,
+        timeouts=TIMEOUTS,
+    )
+    try:
+        async with (
+            a_unit("GET /twice"),
+            units.block("one", pool, Need("bare"), enforced=True) as conn,
+        ):
+            _ = await conn.fetchval("SELECT 1")
+            with pytest.raises(RuntimeError, match="more than 1 connection"):
+                async with units.block("two", pool, Need("bare"), enforced=True):
+                    pass
+    finally:
+        await pool.close()

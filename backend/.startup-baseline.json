@@ -1,0 +1,18 @@
+{
+  "files": 242,
+  "packages": {
+    "annotated_doc": 2,
+    "annotated_types": 1,
+    "anyio": 15,
+    "app": 53,
+    "asgi_correlation_id": 6,
+    "fastapi": 38,
+    "opentelemetry": 13,
+    "pydantic": 66,
+    "pydantic_core": 3,
+    "starlette": 22,
+    "structlog": 19,
+    "typing_extensions": 1,
+    "typing_inspection": 3
+  }
+}
