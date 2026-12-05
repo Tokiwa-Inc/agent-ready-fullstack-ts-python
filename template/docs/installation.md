@@ -1297,6 +1297,17 @@ What to expect, because it is not all free:
   - `MemoryDatabase.drained` raises `JobsStillAsking` when jobs still run after a chain of
     `LONGEST_CHAIN` jobs, each asked by the one before.
 
+- **From 0.126.0 the commit gate runs on every CPU that `devtools/cpus.sh` counts.**
+  `devtools/gate.sh` no longer reads `MemAvailable`, and it no longer takes fewer CPUs when
+  memory is short. The memory budget stays, and the gate still fails over it. After the update:
+  - On a machine with less free memory than the budget for all its CPUs, the gate now starts a
+    worker for each CPU. It can run out of memory. Give the machine more memory, or set
+    `cpu.max` on its cgroup. `devtools/cpus.sh` reads it.
+  - If you changed the memory lines in `devtools/gate.sh`, the update can conflict there.
+    Delete the `MEMORY_HEADROOM_MIB=` and `MACHINE_MEMORY=` lines, and the whole block from
+    `if [ -e "$MACHINE_MEMORY" ]` to its closing `fi`. Keep your own budgets and your own
+    `memory_budget` line.
+
 **If you deleted an entry from `ddl.py`, read this before updating.** Deleting one used to be
 silent. It is not any more: every database that applied that entry reports a key your build no
 longer carries. The `serving` log line names the key, and `make schema` refuses to forget it.

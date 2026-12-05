@@ -4,8 +4,6 @@ set -eu
 BUDGET=72
 MEMORY_BUDGET_BASE_MIB=1300
 MEMORY_BUDGET_PER_CPU_MIB=420
-MEMORY_HEADROOM_MIB=1024
-MACHINE_MEMORY=/proc/meminfo
 
 cd "$(git rev-parse --show-toplevel)"
 
@@ -43,16 +41,6 @@ if [ "$has_frontend" = 1 ] && [ "$has_backend" = 1 ]; then
 fi
 
 GATE_CPUS="$(sh devtools/cpus.sh)"
-if [ -e "$MACHINE_MEMORY" ]; then
-    available="$(awk '/^MemAvailable:/ { print int($2 / 1024) }' "$MACHINE_MEMORY")"
-    [ -n "$available" ] || { echo "pre-commit: $MACHINE_MEMORY has no MemAvailable" >&2; exit 1; }
-    fits=$(( (available - MEMORY_HEADROOM_MIB - MEMORY_BUDGET_BASE_MIB) / MEMORY_BUDGET_PER_CPU_MIB ))
-    [ "$fits" -ge 1 ] || fits=1
-    if [ "$fits" -lt "$GATE_CPUS" ]; then
-        echo "pre-commit: on $fits of $GATE_CPUS CPUs: this machine has $available MiB available, and each CPU takes $MEMORY_BUDGET_PER_CPU_MIB MiB more" >&2
-        GATE_CPUS="$fits"
-    fi
-fi
 export GATE_CPUS
 memory_budget=$(( MEMORY_BUDGET_BASE_MIB + MEMORY_BUDGET_PER_CPU_MIB * GATE_CPUS ))
 peak="$(git rev-parse --git-path gate-commit-peak)"
