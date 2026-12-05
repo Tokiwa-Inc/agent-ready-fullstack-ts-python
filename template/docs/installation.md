@@ -1308,6 +1308,22 @@ What to expect, because it is not all free:
     `if [ -e "$MACHINE_MEMORY" ]` to its closing `fi`. Keep your own budgets and your own
     `memory_budget` line.
 
+- **From 0.128.0 the client types an open enum as `string`.** `Open[E]` publishes `E`'s values
+  and a branch that `x-unknown` marks, which admits any string. After the update:
+  - Run `make openapi`, and commit `openapi.json`, `shapes.json` and `src/api/schema.ts`.
+  - Run `make lint`. TypeScript names each `Record` or `Map` lookup by an open field, and each
+    `switch` on one that ends in a `never` check or returns from each case. Handle a value that
+    the frontend does not know in each one.
+  - Find each `===` or ternary on an open field by hand. Code that takes the other branch as the
+    other known value compiles, and is wrong for a value that a later build wrote.
+  - A type of yours taken from an open field in `schema.ts`, such as `Failure["cause"]`, is now
+    `string`. A `Record` keyed by it no longer needs an entry for each known value. Write the
+    known values in the table itself.
+  - If a request body or parameter holds an `Open` type, `test_no_request_holds_an_open_type`
+    fails and names it. Type that request with the known type.
+  - A schema of your own that marks an enum with `x-open` takes the same form: use `opened` from
+    `app/opened.py`, as `Said` in `app/models/failures.py` does.
+
 **If you deleted an entry from `ddl.py`, read this before updating.** Deleting one used to be
 silent. It is not any more: every database that applied that entry reports a key your build no
 longer carries. The `serving` log line names the key, and `make schema` refuses to forget it.

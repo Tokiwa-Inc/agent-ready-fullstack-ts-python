@@ -12,7 +12,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, WithJsonSchema, comp
 from pydantic_core import PydanticCustomError
 
 from app.failing import CAUSE, Internal, declared
-from app.opened import NOT_HELD, OPEN, Open, Unknown
+from app.opened import NOT_HELD, Open, Unknown, opened
 
 SAID = declared()
 """Each declared cause, and its sentence."""
@@ -45,7 +45,7 @@ declares, as `Unknown`. A name that `CAUSE` does not spell fails validation."""
 
 Said = Annotated[
     str,
-    WithJsonSchema({"type": "string", "enum": sorted(set(SAID.values())), OPEN: True}),
+    WithJsonSchema(opened({"type": "string", "enum": sorted(set(SAID.values()))})),
 ]
 """A sentence that a declared cause says. It is open: a later build declares more."""
 

@@ -717,21 +717,37 @@
       "Failure": {
         "properties": {
           "cause": {
-            "type": "string",
-            "enum": [
-              "internal",
-              "attempts_spent",
-              "kind_retired"
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "internal",
+                  "attempts_spent",
+                  "kind_retired"
+                ]
+              },
+              {
+                "type": "string",
+                "x-unknown": true
+              }
             ],
             "title": "Cause",
             "x-open": true
           },
           "said": {
-            "type": "string",
-            "enum": [
-              "Something went wrong in this service.",
-              "The work stopped before it could finish.",
-              "This work is no longer done."
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "Something went wrong in this service.",
+                  "The work stopped before it could finish.",
+                  "This work is no longer done."
+                ]
+              },
+              {
+                "type": "string",
+                "x-unknown": true
+              }
             ],
             "title": "Said",
             "readOnly": true,

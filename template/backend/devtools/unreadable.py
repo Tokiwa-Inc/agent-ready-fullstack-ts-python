@@ -8,17 +8,19 @@ see never passes as readable.
 
 An open object accepts a property the writer adds. A closed object refuses it. An enum or a union
 that `x-open` marks accepts a value or a variant that the writer adds, as `app.opened.Open` and
-`OpenUnion` read it. A union branch is matched by its discriminator, or by a property that has one
-value in every branch. A writer schema `{"not": {}}` writes no value, and so does an object that
-requires a property written so. A writer of only `null` and `boolean` writes each value of those
-types. `docs/adr/template/0036`.
+`OpenUnion` read it. Neither side holds a branch that `x-unknown` marks: a reader judges an
+added value by `x-open`, and a build writes back only the unknown values that it read. A union
+branch is matched by its discriminator, or by a property that has one value in every branch. A
+writer schema `{"not": {}}` writes no value, and so does an object that requires a property
+written so. A writer of only `null` and `boolean` writes each value of those types.
+`docs/adr/template/0036`.
 """
 
 import json
 from dataclasses import dataclass, field, replace
 from typing import Any, Final
 
-from app.opened import OPEN
+from app.opened import OPEN, UNKNOWN
 
 Schema = dict[str, Any] | bool
 
@@ -180,6 +182,8 @@ def _branches(root: dict[str, Any], node: dict[str, Any]) -> list[Schema]:
     found: list[Schema] = []
     for branch in (branch for key in UNIONS for branch in node.get(key, [])):
         resolved, _ = _resolved(root, branch)
+        if isinstance(resolved, dict) and resolved.get(UNKNOWN) is True:
+            continue
         if not shared or isinstance(resolved, bool):
             found.append(branch if not shared else resolved)
         else:

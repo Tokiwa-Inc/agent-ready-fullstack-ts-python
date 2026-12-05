@@ -53,13 +53,20 @@ does not know. Then a build reads every later value, and no check needs to know 
   `reportMatchNotExhaustive`. A lookup in a table keyed by the known values fails
   `reportArgumentType`. An `==` or an `in` does not: `Unknown` fails it, and the code goes on to the next branch. So the write is
   what refuses the value.
+- **A published open enum admits each value that a response can carry.** `Open[E]` publishes
+  `E`'s values and a branch that `x-unknown` marks, which admits any string. So the client in
+  `frontend/src/api/schema.ts` types the field as `string`. TypeScript then refuses a lookup by
+  the field in a table keyed by the known values, because the entry can be missing. A request
+  holds no open type, because it refuses such a value. `test_no_request_holds_an_open_type` in
+  `tests/shapes/test_open.py` holds that. An `OpenUnion` publishes only its known variants.
 - **A merge refuses only a breaking change.** `make shapes-check`, in `devtools/shapes.py`,
   compares `shapes.json` with the merge base of HEAD and main, both ways, with
   `unreadable_values`. A published schema marks an open enum or union with `x-open`, and each
   reader keeps a key at each object. So the build at the merge base reads a new key, and a new
-  value or variant of an open type. A removed key that a reader needs, a changed type, a narrower
-  bound, or a value added to a closed enum or union fails. For an added value or variant, the
-  line names the field to open.
+  value or variant of an open type. The check judges no branch that `x-unknown` marks: a reader
+  judges an added value by `x-open`, and a build writes back only the unknown values that it
+  read. A removed key that a reader needs, a changed type, a narrower bound, or a value added to
+  a closed enum or union fails. For an added value or variant, the line names the field to open.
 - **This tree knows each value that main writes.** `knowing_each_value` in `devtools/shapes.py`
   removes `x-open` from this tree's readers before the check compares them with main's writer.
   Each build after this one would leave alone a value or a kind of job that this tree removes. So
@@ -78,6 +85,13 @@ does not know. Then a build reads every later value, and no check needs to know 
   the two releases, and moves the wait from the merge to the release.
 - **Open only a value that no reader branches on.** A branch that does not know the value does no
   harm while the write that it leads to refuses the value.
+- **Publish the branch that `x-unknown` marks only in serialization mode.** `openapi.json` holds one
+  schema for each model, in validation mode,
+  [0008](0008-the-spec-describes-what-the-service-actually-does.md). The client would then see
+  the branch only for a model that sets `json_schema_mode_override="serialization"`.
+- **A branch for an unknown tag in an open union.** TypeScript narrows a union on its tag. A
+  branch whose tag is any string matches each tag, so the client could read no known variant
+  without a guard.
 - **Accept an unknown value from any input.** A request could then write a value that no build
   writes, and nothing would say so.
 - **Turn any string that the type refuses into `Unknown`.** A date that does not parse would then
@@ -96,8 +110,11 @@ does not know. Then a build reads every later value, and no check needs to know 
 - A model that a later build widened is read with the key it does not name. It writes the key back
   only if it declares `extra="allow"`. A build that builds a new value from a stored one copies the
   key only where it dumps the stored one.
-- A response can carry `Unknown` as its string. A client's types still name only the known values,
-  and `x-open` tells a reader of `openapi.json` that more can arrive.
+- A response can carry `Unknown` as its string, and the client's type says so. The client's
+  types no longer name the known values of an open enum. A table keyed by them names them
+  itself, and each lookup in it handles a missing entry.
+- A response can carry `UnknownVariant`, and the client's type names only the known variants.
+  `x-open` tells a reader of `openapi.json` that more can arrive.
 - `make shapes-check` does not compare responses. A tab of an older build can still meet a value
   that a newer build wrote.
 - The check refuses each merge that removes a value from a stored enum while main's type holds it.
