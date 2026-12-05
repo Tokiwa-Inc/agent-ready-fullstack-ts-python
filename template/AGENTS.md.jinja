@@ -122,6 +122,9 @@ fans out to both. Each half works without the other's toolchain.
   queries. Never copy server data into `useState`, a context or a store, and never keep it in step
   with effects. A check sees only a `useState` copy that an effect of the same component sets.
   [docs/frontend.md](docs/frontend.md#reading-server-state) says why.
+- Two reads can disagree. A render draws what both reads hold, and shows that a read is still
+  coming. It never throws on data that another read gives.
+  [docs/frontend.md](docs/frontend.md#reading-server-state) says why.
 - A screen's first draw is one request. Sections the person opens later read their own.
   `request` in `src/api/client.ts` sends the reads that start in one task as one group, when each
   route declares `PART`. A read that waits for another read's answer is a second request: start

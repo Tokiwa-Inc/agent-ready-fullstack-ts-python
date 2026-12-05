@@ -59,6 +59,20 @@ The rules are in [AGENTS.md](../AGENTS.md). This is how the project meets them t
   code and the reads can start each other again: a **Cycle**. Show that an action is in progress
   with `useMutationState` or the mutation's own `isPending`, not with a flag in state. A value
   the person types is state of its own, and it is not a copy.
+- **Two reads can disagree, and a render plans for it.** Each request reads its own **Snapshot**.
+  Each part of one `GET /reads` is a request of its own
+  ([adr/template/0029](adr/template/0029-the-reads-that-start-in-one-task-are-one-request.md)).
+  A server event reads its queries again a few at a time
+  ([adr/template/0030](adr/template/0030-server-events-merge-and-share-a-read-budget.md)). A value
+  that a job derives after a write comes later than the write. So one read can name a row that
+  another read does not hold yet. A render that throws on that row draws the error screen, and the
+  screen stays broken until the person loads it again. So a render draws only the rows that both
+  reads hold, and shows that a read is still coming. Where a read gives the version of each source
+  it was derived from, the render compares it with the version of its own read of that source, and
+  shows that the value waits for its source until the two agree. This is the condition that
+  "Fail loudly" in `AGENTS.md` allows: the design plans for it, the screen names it, and the screen
+  shows it. A throw stays right for a fact about the code. Each screen that combines reads has a
+  component test whose mock answers one read only after the other, and expects the screen to draw.
 - **A second `useQuery` call of a key shares the read only when it mounts.** A call that turns
   `enabled`, or changes its key, reads again. Give a child the data of the screen's query.
 - **A screen's first draw is one request.** `request` in `src/api/client.ts` holds each GET to a
