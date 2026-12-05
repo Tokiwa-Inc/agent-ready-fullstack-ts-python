@@ -73,6 +73,9 @@ The rules are in [AGENTS.md](../AGENTS.md). This is how the project meets them t
   "Fail loudly" in `AGENTS.md` allows: the design plans for it, the screen names it, and the screen
   shows it. A throw stays right for a fact about the code. Each screen that combines reads has a
   component test whose mock answers one read only after the other, and expects the screen to draw.
+  [adr/template/0038](adr/template/0038-a-screen-draws-server-data-from-one-replica-at-one-version.md)
+  measures one replica at one version, which removes the two moments, and says why the template
+  does not adopt it yet.
 - **A second `useQuery` call of a key shares the read only when it mounts.** A call that turns
   `enabled`, or changes its key, reads again. Give a child the data of the screen's query.
 - **A screen's first draw is one request.** `request` in `src/api/client.ts` holds each GET to a
