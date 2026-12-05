@@ -82,6 +82,7 @@ from app.store.jobs import (
     fence,
     handler_of,
     refuse_another_input,
+    refuse_another_tenant,
     stored_cause,
 )
 from app.store.loads import Loader, loader_of
@@ -126,7 +127,7 @@ _WAKE = "SELECT pg_notify($1, '')"
 _A_JOB = "SELECT id, kind, state, outcome, failure FROM jobs WHERE id = $1"
 _A_WAITING_JOB = "SELECT id, kind, state, outcome, failure, input FROM jobs WHERE id = $1"
 _HOLD_CLAIM = (
-    "SELECT 1 FROM job_claims WHERE id = $1 AND tenant_id = $2 AND token = $3 "
+    "SELECT 1 FROM job_claims WHERE id = $1 AND token = $2 "
     "AND state = 'running' AND lease_ends > now() FOR KEY SHARE"
 )
 
@@ -714,9 +715,10 @@ class PostgresDatabase:
 
     def loader(self, tenant_id: str) -> Loader:
         """The loader of `tenant_id` in this request, or in this attempt of a job. Each of its
-        turns reads in one block of `reading`. Raises `NotLoading` outside both.
-        `docs/adr/template/0032`."""
+        turns reads in one block of `reading`. Raises `NotLoading` outside both, and
+        `NotTheJobsTenant` as `scoped` does. `docs/adr/template/0032`."""
         _refuse_unset(tenant_id)
+        refuse_another_tenant(tenant_id)
         return loader_of((self, tenant_id), lambda: self.reading(tenant_id))
 
     def lent(self) -> AbstractAsyncContextManager[Any]:
@@ -748,8 +750,9 @@ class PostgresDatabase:
         Inside `app.store.jobs.fenced`, the transaction is not READ ONLY, and holds the claim as
         `scoped` does.
 
-        A write raises `ReadOnlySQLTransactionError`. Raises as `lent` raises.
-        `docs/adr/template/0033`."""
+        A write raises `ReadOnlySQLTransactionError`. Raises `NotTheJobsTenant` as `scoped` does,
+        and otherwise as `lent` raises. `docs/adr/template/0033`."""
+        refuse_another_tenant(tenant_id)
         alone = Need("read", tenant_id)
 
         def transaction(conn: Any) -> AbstractAsyncContextManager[Any]:
@@ -776,8 +779,10 @@ class PostgresDatabase:
 
         Inside `app.store.jobs.fenced`, the transaction first holds the claim with
         `FOR KEY SHARE` until it ends, so no worker can claim the job while it runs. Raises
-        `LeaseLost`, and rolls back, when the claim is no longer this attempt's, or is of another
-        tenant. Raises as `lent` raises."""
+        `LeaseLost`, and rolls back, when the claim is no longer this attempt's. Raises
+        `NotTheJobsTenant` inside `app.store.jobs.in_a_job` for another tenant, before it takes a
+        connection. Raises as `lent` raises."""
+        refuse_another_tenant(tenant_id)
         return self._block(
             Need("write", tenant_id),
             lambda conn: self._transaction(conn, tenant_id, readonly=False),
@@ -815,12 +820,9 @@ class PostgresDatabase:
             await conn.execute(SET_TENANT_AND_ACTING, tenant_id, *_who_acts())
             claim = fence()
             if claim is not None and (
-                await conn.fetchval(_HOLD_CLAIM, UUID(claim.id), tenant_id, claim.token) is None
+                await conn.fetchval(_HOLD_CLAIM, UUID(claim.id), claim.token) is None
             ):
-                raise LeaseLost(
-                    f"attempt {claim.attempts} of job {claim.id} lost its lease, or opened a "
-                    "transaction for a tenant that is not the job's"
-                )
+                raise LeaseLost(f"attempt {claim.attempts} of job {claim.id} lost its lease")
             yield conn
 
     async def check(self) -> Checked:

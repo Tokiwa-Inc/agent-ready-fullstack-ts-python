@@ -105,6 +105,10 @@ def contract_kinds(database: Database) -> Kinds:
             JsonObject,
             lambda tenant_id, input: creates_a_task(database.store(tenant_id), input),
         ),
+        "creates a task in another tenant": Handler(
+            JsonObject,
+            lambda _tenant_id, input: creates_a_task(database.store(OTHER_TENANT), input),
+        ),
         "always fails": Handler(JsonObject, always_fails),
         "fails once": Handler(JsonObject, fails_once),
         "answers what cannot be stored": Handler(JsonObject, answers_what_cannot_be_stored),
@@ -183,6 +187,23 @@ class JobsContract:
         assert created not in {
             task.id for task in await every_task(database.store(SENTINEL_TENANT))
         }
+
+    async def test_a_job_that_uses_another_tenant_writes_nothing_and_is_dead(
+        self, database: Database, finish: Finish, logged: Logged
+    ) -> None:
+        log.configure(None)
+        jobs = database.jobs(SENTINEL_TENANT)
+        before = await every_task(database.store(OTHER_TENANT))
+        asked = await jobs.ask("creates a task in another tenant", {"title": "Not its tenant's"})
+
+        await finish()
+
+        read = await jobs.read(asked.id)
+        assert read is not None
+        assert (read.state, read.failure) == ("dead", INTERNAL)
+        assert await every_task(database.store(OTHER_TENANT)) == before
+        [dead] = [line for line in logged() if line["message"] == "job dead"]
+        assert (dead["job"], dead["error"]) == (asked.id, "NotTheJobsTenant")
 
     async def test_a_tenant_cannot_read_the_job_of_another(self, database: Database) -> None:
         asked = await database.jobs(SENTINEL_TENANT).ask("answers who asked", {"n": 3})

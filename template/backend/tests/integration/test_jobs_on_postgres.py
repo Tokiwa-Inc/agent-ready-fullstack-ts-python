@@ -41,7 +41,7 @@ from app.worker import run, work
 from tests.clock import elapse
 from tests.conftest import Logged
 from tests.integration.conftest import ONE_PROCESS, Provisioned, acting_on, connect, end_session
-from tests.jobs_contract import ASKER, OTHER_TENANT, contract_kinds
+from tests.jobs_contract import ASKER, contract_kinds
 from tests.pages import every_task
 
 SHORT: Final = Leases(lease=1.0, renewal=0.2, retry=0.01)
@@ -163,19 +163,6 @@ async def test_an_attempt_whose_lease_ended_writes_nothing_after_another_worker_
     with fenced(slow), pytest.raises(LeaseLost):
         _ = await database.store(SENTINEL_TENANT).create(CreateTaskBody(title="too late"))
     assert await every_task(database.store(SENTINEL_TENANT)) == []
-
-
-async def test_a_transaction_of_a_job_for_another_tenant_writes_nothing(
-    opened: Callable[[Run], PostgresDatabase],
-) -> None:
-    database = opened(ends_at_once)
-    _ = await database.jobs(SENTINEL_TENANT).ask(A_KIND, {})
-    held = await JobClaims(database, LONG).claim([A_KIND])
-    assert held is not None
-
-    with fenced(held), pytest.raises(LeaseLost):
-        _ = await database.store(OTHER_TENANT).create(CreateTaskBody(title="another tenant's"))
-    assert await every_task(database.store(OTHER_TENANT)) == []
 
 
 async def test_a_job_whose_transaction_is_open_is_not_claimed_when_its_lease_ends(

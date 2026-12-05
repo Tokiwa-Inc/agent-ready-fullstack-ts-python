@@ -82,8 +82,8 @@ def test_a_store_is_obtained_in_one_place_and_that_place_resolves_the_tenant() -
 def test_a_job_obtains_a_store_only_for_the_tenant_of_the_job() -> None:
     """`kinds` holds the whole `Database`, so a handler there could pass any string to `store()`.
 
-    Postgres refuses a transaction of a job for another tenant, and the memory substrate does
-    not. Each call passes the first parameter of the function that encloses it: in a handler, the
+    Each substrate refuses it when the handler runs, so this test catches a handler that no test
+    runs. Each call passes the first parameter of the function that encloses it: in a handler, the
     job's tenant. The test reads each call, not each caller: a helper that takes the tenant moves
     the rule to the handlers that call it.
     """
