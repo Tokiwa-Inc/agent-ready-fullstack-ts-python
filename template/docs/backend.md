@@ -248,6 +248,12 @@ backend/
   whose reads grew when the project recorded it, and only shrink. No list names a route that holds
   more than one connection.
   [adr/template/0032](adr/template/0032-a-request-s-reads-do-not-grow-with-its-rows.md) says why.
+- **The work that a write starts does not grow with the tenant's rows.** A write asks one job, and
+  the work for each row runs inside its attempt. A loop only hears a write and asks: at most one
+  job for each tenant in a round, `once_per` the tenant. Give each new kind of job an input in
+  `attempts` in `tests/integration/filled.py`.
+  [adr/template/0037](adr/template/0037-the-work-that-a-write-starts-does-not-grow-with-the-tenant-s-rows.md)
+  says why.
 - **A unit of work holds one connection.** Each request, attempt of a job, run of shared work and
   task of work beside the requests is a unit of work. It holds at most one connection, and only
   while a block runs: each store call is a block. An HTTP request holds its connection until its

@@ -14,7 +14,7 @@ from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequen
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any, Final
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import pytest
 from fastapi import FastAPI, Request
@@ -29,7 +29,6 @@ from app.waits import SharedWork, beside
 from tests.integration.conftest import Provisioned
 from tests.integration.filled import (
     GROWS_WITH_ROWS,
-    NOT_FILLED_YET,
     NOT_READ_YET,
     NOT_WRITTEN_YET,
     REPEATS_A_STATEMENT,
@@ -41,11 +40,10 @@ from tests.integration.reading import (
     Count,
     against_the_list,
     counting,
-    fill,
     read_by_get,
     sent_to_writes,
     served,
-    short_of,
+    tenants,
     write_routes,
 )
 from tests.integration.sent import Sent, method_of
@@ -131,32 +129,6 @@ def repeated(*reads: Mapping[str, Reads]) -> dict[str, Mapping[str, Sequence[str
             if read.repeated:
                 found[route] = {**found.get(route, {}), **read.repeated}
     return found
-
-
-def tenants(
-    where: Provisioned,
-) -> tuple[tuple[str, dict[str, str]], tuple[str, dict[str, str]]]:
-    """A tenant of one row and a tenant past a page, each with the path of each GET route."""
-    one, page = f"one-{uuid4().hex}", f"page-{uuid4().hex}"
-    one_paths, one_held = asyncio.run(fill(where, one, 1))
-    page_paths, page_held = asyncio.run(fill(where, page, ROWS))
-    short = {
-        table: rows for table, rows in short_of(page_held).items() if table not in NOT_FILLED_YET
-    }
-    assert short == {}, (
-        f"filled with {ROWS} rows left {short} rows in these tables, one page or less. Write as "
-        f"many rows as filled is asked for."
-    )
-    full = {table: rows for table, rows in one_held.items() if rows >= PAGE_MAX}
-    assert full == {}, (
-        f"filled with one row left {full} rows in these tables, a page or more. Write as many "
-        f"rows as filled is asked for."
-    )
-    assert set(one_paths) == set(page_paths), (
-        f"filled answers paths for {sorted(one_paths)} at one row and for {sorted(page_paths)} "
-        f"past a page. Answer a path for the same routes at each."
-    )
-    return (one, one_paths), (page, page_paths)
 
 
 def tenant_of(request: Request, principal: PrincipalDep) -> tuple[PostgresDatabase, str]:
