@@ -77,7 +77,7 @@ More CPU for the same process does not help. One event loop uses one core.
   handler.
 - **Every transaction of a job holds its claim until it commits.** Inside `fenced(claim)`,
   `PostgresDatabase.scoped` runs a `SELECT ... FOR KEY SHARE` on the row in `job_claims` first,
-  with the tenant, the token of this attempt and a lease that has not ended. When no row
+  with the token of this attempt and a lease that has not ended. When no row
   matches, the transaction raises `LeaseLost` and rolls back. While the lock is held, the
   `FOR UPDATE` of a claim skips the row, so a check at the start of the transaction is enough. A
   renewal does not wait for the lock, because it updates no key. This is the fence. A worker that
@@ -90,8 +90,10 @@ More CPU for the same process does not help. One event loop uses one core.
   substrate runs the handlers, and `Jobs.ask` refuses a kind with none. The mechanism runs the
   handler in `acting_as` the actor in `jobs`, and puts the fence in each transaction of the job.
   So [0017](0017-the-database-records-every-write-and-the-request-layer-every-request.md)
-  records each write of a job under the actor that asked for it. The fence also holds the
-  tenant: a transaction of a job for another tenant raises `LeaseLost` and rolls back.
+  records each write of a job under the actor that asked for it. A job uses only its own
+  tenant: on every substrate, a use of another tenant raises `NotTheJobsTenant`, and no
+  transaction opens. It is a defect in the handler, not a lost lease, so the attempt fails as a
+  handler that raises fails.
 - **Each end of an attempt is a fenced write.** The transaction that writes the outcome or the
   failure to `jobs` also marks the claim `ended`, and the one that makes a job ready again
   clears its token. A worker whose lease ended can do none of them.

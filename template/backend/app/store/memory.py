@@ -44,13 +44,16 @@ from app.store.jobs import (
     Deferred,
     Failed,
     Handler,
+    InAJob,
     Kinds,
     asker,
     attempted,
     digest_of,
     encoded,
     handler_of,
+    in_a_job,
     refuse_another_input,
+    refuse_another_tenant,
 )
 from app.store.migrate import known_version
 
@@ -179,12 +182,13 @@ class MemoryJobs:
         return self._database.job(self._tenant_id, id)
 
 
-def _refuse_unset(tenant_id: str) -> None:
+def _refuse_unset_or_another(tenant_id: str) -> None:
     if tenant_id.strip() == "":
         raise TenantUnset(
             "the in-memory substrate has no policy to fail closed for it, so an unset "
             "tenant is refused here rather than answered with an empty list"
         )
+    refuse_another_tenant(tenant_id)
 
 
 class MemoryDatabase:
@@ -197,7 +201,8 @@ class MemoryDatabase:
 
     It runs each job it is asked for, in this process, through the handlers that `kinds(self)`
     builds: no other process can see its rows, so no worker could claim one. A job runs outside
-    every request, as the actor that asked, and is tried again at once when it fails.
+    every request, as the actor that asked, inside `in_a_job` as on Postgres, and is tried again
+    at once when it fails.
     `docs/adr/template/0027`.
     """
 
@@ -217,15 +222,15 @@ class MemoryDatabase:
         self._kinds: Kinds = kinds(self)
 
     def store(self, tenant_id: str) -> TaskStore:
-        _refuse_unset(tenant_id)
+        _refuse_unset_or_another(tenant_id)
         return MemoryTaskStore(self._tenants.setdefault(tenant_id, []), self._counter)
 
     def audit_events(self, tenant_id: str) -> AuditEvents:
-        _refuse_unset(tenant_id)
+        _refuse_unset_or_another(tenant_id)
         return MemoryAuditEvents(tenant_id, self._events.setdefault(tenant_id, []), self._recorded)
 
     def jobs(self, tenant_id: str) -> Jobs:
-        _refuse_unset(tenant_id)
+        _refuse_unset_or_another(tenant_id)
         return MemoryJobs(self, tenant_id)
 
     def asked(
@@ -288,7 +293,10 @@ class MemoryDatabase:
         once: tuple[str, str, bytes] | None,
     ) -> None:
         self._no_longer_waiting(once, job.id)
-        with acting_as(asked.actor):
+        with (
+            acting_as(asked.actor),
+            in_a_job(InAJob(id=job.id, tenant_id=tenant_id, kind=job.kind)),
+        ):
             attempt, result = await self._attempts(tenant_id, job, handler, asked)
             if isinstance(result, Failed):
                 failure = Failure(cause=result.cause)

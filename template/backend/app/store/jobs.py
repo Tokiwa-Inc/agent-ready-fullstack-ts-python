@@ -146,8 +146,12 @@ class AskedAgainWithAnotherInput(ValueError):
 
 
 class LeaseLost(RuntimeError):
-    """A transaction of a job found that the job's claim is no longer this attempt's, or that the
-    transaction is for a tenant that is not the job's. The transaction rolls back."""
+    """A transaction of a job found that the job's claim is no longer this attempt's. The
+    transaction rolls back."""
+
+
+class NotTheJobsTenant(RuntimeError):
+    """A job used a tenant that is not the job's own. No substrate opens a transaction for it."""
 
 
 @dataclass(frozen=True)
@@ -229,16 +233,38 @@ class Deferred:
     after: float
 
 
+@dataclass(frozen=True)
+class InAJob:
+    """The job that runs in this context: its id, its tenant and its kind."""
+
+    id: str
+    tenant_id: str
+    kind: str
+
+
+_IN_A_JOB: ContextVar[InAJob | None] = ContextVar("in_a_job", default=None)
 _FENCE: ContextVar[Claim | None] = ContextVar("fence", default=None)
 
 
 @contextmanager
+def in_a_job(job: InAJob) -> Generator[InAJob]:
+    """Inside the block, on every substrate, a use of a tenant that is not the job's raises
+    `NotTheJobsTenant`."""
+    token = _IN_A_JOB.set(job)
+    try:
+        yield job
+    finally:
+        _IN_A_JOB.reset(token)
+
+
+@contextmanager
 def fenced(claim: Claim) -> Generator[Claim]:
-    """Inside the block, each transaction on Postgres first holds `claim`, and raises `LeaseLost`
-    when the claim is no longer this attempt's."""
+    """Inside the block, the job of `claim` runs in `in_a_job`. Each transaction on Postgres first
+    holds `claim`, and raises `LeaseLost` when the claim is no longer this attempt's."""
     token = _FENCE.set(claim)
     try:
-        yield claim
+        with in_a_job(InAJob(id=claim.id, tenant_id=claim.tenant_id, kind=claim.kind)):
+            yield claim
     finally:
         _FENCE.reset(token)
 
@@ -246,6 +272,16 @@ def fenced(claim: Claim) -> Generator[Claim]:
 def fence() -> Claim | None:
     """The claim each transaction holds here, and `None` outside a job."""
     return _FENCE.get()
+
+
+def refuse_another_tenant(tenant_id: str) -> None:
+    """Raise `NotTheJobsTenant` inside a job of a tenant that is not `tenant_id`."""
+    job = _IN_A_JOB.get()
+    if job is not None and job.tenant_id != tenant_id:
+        raise NotTheJobsTenant(
+            f"job {job.id} of the kind {job.kind!r} used another tenant. A job reads and "
+            "writes only the tenant its handler gets."
+        )
 
 
 def handler_of(kinds: Kinds, kind: str) -> Handler:
