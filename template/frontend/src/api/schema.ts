@@ -178,16 +178,10 @@ export interface components {
          *     this build does not know, read from storage, is `Unknown`, and says `Internal`'s sentence.
          */
         Failure: {
-            /**
-             * Cause
-             * @enum {string}
-             */
-            cause: "internal" | "attempts_spent" | "kind_retired";
-            /**
-             * Said
-             * @enum {string}
-             */
-            readonly said: "Something went wrong in this service." | "The work stopped before it could finish." | "This work is no longer done.";
+            /** Cause */
+            cause: ("internal" | "attempts_spent" | "kind_retired") | string;
+            /** Said */
+            readonly said: ("Something went wrong in this service." | "The work stopped before it could finish." | "This work is no longer done.") | string;
         };
         /** HTTPValidationError */
         HTTPValidationError: {

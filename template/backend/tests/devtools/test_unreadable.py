@@ -2,13 +2,14 @@
 refuses, on the shapes that pydantic emits. An open reader reads an added value or variant.
 `docs/adr/template/0035` and `docs/adr/template/0036`."""
 
+from datetime import date
 from enum import StrEnum
 from typing import Annotated, Any, ClassVar, Literal
 
 import pytest
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.opened import Open, OpenUnion
+from app.opened import OPEN, Open, OpenUnion
 from devtools.unreadable import UnjudgedKeyword, UnreadableValue, unreadable_values
 
 
@@ -252,6 +253,56 @@ class OpenBodyBefore(BaseModel):
 
 def test_an_open_reader_reads_an_enum_value_the_writer_adds() -> None:
     assert unreadable_values(schema(OpenRepairBefore), schema(RepairAfter)) == []
+
+
+def test_a_closed_reader_reads_what_an_open_writer_writes() -> None:
+    assert unreadable_values(schema(RepairBefore), schema(OpenRepairBefore)) == []
+
+
+class OpenCause(BaseModel):
+    cause: Open[CauseBefore]
+
+
+class OpenCauseAfter(BaseModel):
+    cause: Open[CauseAfter]
+
+
+BEFORE_0_128: Any = {
+    "$defs": {
+        "CauseBefore": {
+            "enum": ["install_failed", "merge_conflicts"],
+            "title": "CauseBefore",
+            "type": "string",
+        }
+    },
+    "properties": {"cause": {"$ref": "#/$defs/CauseBefore", OPEN: True}},
+    "required": ["cause"],
+    "title": "OpenCause",
+    "type": "object",
+}
+"""What a build before 0.128.0 published for `OpenCause`: no branch for an unknown value."""
+
+
+def test_a_reader_before_0_128_reads_a_value_that_this_build_adds_to_an_open_enum() -> None:
+    assert unreadable_values(BEFORE_0_128, schema(OpenCauseAfter)) == []
+
+
+def test_this_build_reads_what_an_open_writer_before_0_128_writes() -> None:
+    assert unreadable_values(schema(OpenCause), BEFORE_0_128) == []
+
+
+class OpenDated(BaseModel):
+    on: Open[date]
+
+
+class PlainDated(BaseModel):
+    on: str
+
+
+def test_an_open_reader_still_refuses_a_string_that_its_type_refuses() -> None:
+    assert rules(unreadable_values(schema(OpenDated), schema(PlainDated))) == {
+        ("constraint-changed", "#/properties/on")
+    }
 
 
 def test_an_open_reader_reads_a_union_variant_the_writer_adds() -> None:

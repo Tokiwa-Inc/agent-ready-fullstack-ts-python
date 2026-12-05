@@ -439,24 +439,40 @@
               "description": "Why some work failed. It holds no text but the sentence its cause declares. A cause that\nthis build does not know, read from storage, is `Unknown`, and says `Internal`'s sentence.",
               "properties": {
                 "cause": {
-                  "enum": [
-                    "internal",
-                    "attempts_spent",
-                    "kind_retired"
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "internal",
+                        "attempts_spent",
+                        "kind_retired"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "string",
+                      "x-unknown": true
+                    }
                   ],
                   "title": "Cause",
-                  "type": "string",
                   "x-open": true
                 },
                 "said": {
-                  "enum": [
-                    "Something went wrong in this service.",
-                    "The work stopped before it could finish.",
-                    "This work is no longer done."
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "Something went wrong in this service.",
+                        "The work stopped before it could finish.",
+                        "This work is no longer done."
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "string",
+                      "x-unknown": true
+                    }
                   ],
                   "readOnly": true,
                   "title": "Said",
-                  "type": "string",
                   "x-open": true
                 }
               },
@@ -566,24 +582,40 @@
               "description": "Why some work failed. It holds no text but the sentence its cause declares. A cause that\nthis build does not know, read from storage, is `Unknown`, and says `Internal`'s sentence.",
               "properties": {
                 "cause": {
-                  "enum": [
-                    "internal",
-                    "attempts_spent",
-                    "kind_retired"
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "internal",
+                        "attempts_spent",
+                        "kind_retired"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "string",
+                      "x-unknown": true
+                    }
                   ],
                   "title": "Cause",
-                  "type": "string",
                   "x-open": true
                 },
                 "said": {
-                  "enum": [
-                    "Something went wrong in this service.",
-                    "The work stopped before it could finish.",
-                    "This work is no longer done."
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "Something went wrong in this service.",
+                        "The work stopped before it could finish.",
+                        "This work is no longer done."
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "string",
+                      "x-unknown": true
+                    }
                   ],
                   "readOnly": true,
                   "title": "Said",
-                  "type": "string",
                   "x-open": true
                 }
               },
@@ -707,24 +739,40 @@
             "description": "Why some work failed. It holds no text but the sentence its cause declares. A cause that\nthis build does not know, read from storage, is `Unknown`, and says `Internal`'s sentence.",
             "properties": {
               "cause": {
-                "enum": [
-                  "internal",
-                  "attempts_spent",
-                  "kind_retired"
+                "anyOf": [
+                  {
+                    "enum": [
+                      "internal",
+                      "attempts_spent",
+                      "kind_retired"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "type": "string",
+                    "x-unknown": true
+                  }
                 ],
                 "title": "Cause",
-                "type": "string",
                 "x-open": true
               },
               "said": {
-                "enum": [
-                  "Something went wrong in this service.",
-                  "The work stopped before it could finish.",
-                  "This work is no longer done."
+                "anyOf": [
+                  {
+                    "enum": [
+                      "Something went wrong in this service.",
+                      "The work stopped before it could finish.",
+                      "This work is no longer done."
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "type": "string",
+                    "x-unknown": true
+                  }
                 ],
                 "readOnly": true,
                 "title": "Said",
-                "type": "string",
                 "x-open": true
               }
             },

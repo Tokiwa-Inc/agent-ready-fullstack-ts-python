@@ -9,10 +9,20 @@ from enum import StrEnum
 from typing import Annotated, Any, ClassVar, Literal
 
 import pytest
+from fastapi import FastAPI
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from app import log, shapes
-from app.opened import OPEN, Open, OpenUnion, Unknown, UnknownVariant, UnopenableType
+from app.main import create_app
+from app.opened import (
+    OPEN,
+    UNKNOWN,
+    Open,
+    OpenUnion,
+    Unknown,
+    UnknownVariant,
+    UnopenableType,
+)
 from app.shapes import Location, UndeclaredLocation, UndeclaredReader
 
 
@@ -147,17 +157,77 @@ def test_storage_refuses_an_unknown_value_that_is_not_a_string(
         _ = painted.read({"state": 3})
 
 
-def test_the_published_schema_marks_each_open_type_and_names_only_known_values() -> None:
-    properties = Painted.model_json_schema()["properties"]
+def test_the_published_schema_of_an_open_enum_admits_any_string_in_both_modes() -> None:
+    validated = Painted.model_json_schema(mode="validation")["properties"]
+    serialized = Painted.model_json_schema(mode="serialization")["properties"]
 
-    assert properties["state"] == {
-        "enum": ["open", "closed"],
+    assert validated["state"] == {
+        "anyOf": [
+            {"enum": ["open", "closed"], "type": "string"},
+            {"type": "string", UNKNOWN: True},
+        ],
         "title": "State",
-        "type": "string",
         OPEN: True,
     }
-    assert properties["shade"][OPEN] is True
-    assert properties["tool"]["anyOf"][0][OPEN] is True
+    assert validated["shade"]["anyOf"][1] == {"type": "string", UNKNOWN: True}
+    assert serialized["state"] == validated["state"]
+
+
+def test_the_published_schema_marks_an_open_union() -> None:
+    assert Painted.model_json_schema()["properties"]["tool"]["anyOf"][0][OPEN] is True
+
+
+def opened_in_requests(spec: dict[str, Any]) -> list[str]:
+    """Each schema that a request body or parameter reaches, by name or path, that holds an open
+    type."""
+    schemas = spec["components"]["schemas"]
+    pending: list[tuple[str, Any]] = [
+        (f"{method.upper()} {path}", part)
+        for path, operations in spec["paths"].items()
+        for method, operation in operations.items()
+        for part in (operation.get("requestBody", {}), *operation.get("parameters", []))
+    ]
+    seen: set[str] = set()
+    opened: list[str] = []
+    while pending:
+        where, node = pending.pop()
+        if isinstance(node, list):
+            pending.extend((where, item) for item in node)
+        elif isinstance(node, dict):
+            if node.get(OPEN) is True:
+                opened.append(where)
+            for key, value in node.items():
+                if key == "$ref" and isinstance(value, str):
+                    name = value.rsplit("/", 1)[1]
+                    if name not in seen:
+                        seen.add(name)
+                        pending.append((name, schemas[name]))
+                else:
+                    pending.append((where, value))
+    return sorted(set(opened))
+
+
+def test_no_request_holds_an_open_type() -> None:
+    opened = opened_in_requests(create_app().openapi())
+
+    assert opened == [], (
+        f"{opened} hold an open type, and a request refuses each value that this build does "
+        f"not know. Type the request with the known type, not Open or OpenUnion."
+    )
+
+
+class _Asked(BaseModel):
+    painted: Painted
+
+
+def test_the_check_names_each_request_that_holds_an_open_type() -> None:
+    app = FastAPI(separate_input_output_schemas=False)
+
+    @app.post("/painted")
+    def paint(asked: _Asked) -> None:
+        raise NotImplementedError(asked)
+
+    assert opened_in_requests(app.openapi()) == ["Painted"]
 
 
 def test_open_takes_one_type() -> None:
