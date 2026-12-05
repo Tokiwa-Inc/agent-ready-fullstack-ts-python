@@ -1324,6 +1324,16 @@ What to expect, because it is not all free:
   - A schema of your own that marks an enum with `x-open` takes the same form: use `opened` from
     `app/opened.py`, as `Said` in `app/models/failures.py` does.
 
+- **From 0.129.1 the branch of an open enum for a value this build does not know has a
+  `maxLength`.** In 0.128.0 and 0.129.0 it had none, so each answer that holds a `Failure` failed
+  `test_response_bounds.py`. After the update:
+  - Run `make openapi`, and commit `openapi.json` and `shapes.json`.
+  - If you named a route in `UNBOUNDED_ANSWERS` for this, remove it, and its entry in
+    `backend/.list-debt.json`. `test_every_route_that_unbounded_answers_names_is_still_unbounded`
+    names each one.
+  - A schema of your own that writes the `x-unknown` branch by hand gets no bound. Use `opened`
+    from `app/opened.py` instead.
+
 **If you deleted an entry from `ddl.py`, read this before updating.** Deleting one used to be
 silent. It is not any more: every database that applied that entry reports a key your build no
 longer carries. The `serving` log line names the key, and `make schema` refuses to forget it.

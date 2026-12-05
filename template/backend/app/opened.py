@@ -4,9 +4,9 @@
 whose tag it does not know as `UnknownVariant`. A dump writes each one back unchanged. Only a read
 whose validation context is `FROM_STORAGE` makes one: a request, an ask for a job and code still
 refuse a value that they do not know. Code can pass on an `Unknown` or `UnknownVariant` that it
-read. A published schema marks an open enum or union with `x-open`, and admits any string for an
-open enum. This module imports no other module of the app, so `app/models/` can use it.
-`docs/adr/template/0036`.
+read. A published schema marks an open enum or union with `x-open`, and admits any string of at
+most `UNKNOWN_MAX` characters for an open enum. This module imports no other module of the app,
+so `app/models/` can use it. `docs/adr/template/0036`.
 """
 
 from dataclasses import dataclass
@@ -37,6 +37,12 @@ does not know."""
 UNKNOWN: Final = "x-unknown"
 """The keyword that marks, in a published schema, the branch of an open enum that admits a value
 this build does not know."""
+
+UNKNOWN_MAX: Final = 256
+"""The most characters that the branch of an open enum that admits a value this build does not
+know holds, in a published schema, so an answer that carries an open enum has a largest size. A
+read from storage keeps a longer value, as it keeps a string stored before its bound, and the
+response guard reports an answer over its limit. `docs/adr/template/0028`."""
 
 NOT_HELD: Final = "value_not_held"
 """The error type that a validator raises, as `PydanticCustomError(NOT_HELD, ...)`, to refuse a
@@ -115,8 +121,9 @@ class _Opened:
 
 def opened(known: JsonSchemaValue) -> JsonSchemaValue:
     """The published schema of an open enum whose known values `known` names: a known value, or
-    any other string."""
-    return {"anyOf": [known, {"type": "string", UNKNOWN: True}], OPEN: True}
+    any other string of at most `UNKNOWN_MAX` characters."""
+    unknown = {"type": "string", "maxLength": UNKNOWN_MAX, UNKNOWN: True}
+    return {"anyOf": [known, unknown], OPEN: True}
 
 
 def _discriminated(known: object) -> bool:

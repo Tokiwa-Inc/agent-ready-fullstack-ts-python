@@ -449,6 +449,7 @@
                       "type": "string"
                     },
                     {
+                      "maxLength": 256,
                       "type": "string",
                       "x-unknown": true
                     }
@@ -467,6 +468,7 @@
                       "type": "string"
                     },
                     {
+                      "maxLength": 256,
                       "type": "string",
                       "x-unknown": true
                     }
@@ -592,6 +594,7 @@
                       "type": "string"
                     },
                     {
+                      "maxLength": 256,
                       "type": "string",
                       "x-unknown": true
                     }
@@ -610,6 +613,7 @@
                       "type": "string"
                     },
                     {
+                      "maxLength": 256,
                       "type": "string",
                       "x-unknown": true
                     }
@@ -749,6 +753,7 @@
                     "type": "string"
                   },
                   {
+                    "maxLength": 256,
                     "type": "string",
                     "x-unknown": true
                   }
@@ -767,6 +772,7 @@
                     "type": "string"
                   },
                   {
+                    "maxLength": 256,
                     "type": "string",
                     "x-unknown": true
                   }

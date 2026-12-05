@@ -10,6 +10,7 @@ from typing import Any, Final
 import pytest
 
 from app.main import create_app
+from app.models import Failure
 from app.response_limits import DEFAULT_BYTES
 from tests.integration.filled import UNBOUNDED_ANSWERS
 
@@ -140,6 +141,12 @@ def test_every_route_that_unbounded_answers_names_is_still_unbounded() -> None:
     assert [route for route in UNBOUNDED_ANSWERS if route not in routes] == []
     assert [route for route in UNBOUNDED_ANSWERS if routes[route] is None] == []
     assert [route for route, reason in UNBOUNDED_ANSWERS.items() if not reason.strip()] == []
+
+
+def test_an_answer_that_holds_a_failure_has_a_largest_size() -> None:
+    schema = Failure.model_json_schema(mode="serialization")
+
+    assert over(schema, schema.get("$defs", {})) is None
 
 
 SMALL: Final = {"type": "string", "maxLength": 1}

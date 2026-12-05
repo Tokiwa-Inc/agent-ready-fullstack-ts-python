@@ -53,12 +53,15 @@ does not know. Then a build reads every later value, and no check needs to know 
   `reportMatchNotExhaustive`. A lookup in a table keyed by the known values fails
   `reportArgumentType`. An `==` or an `in` does not: `Unknown` fails it, and the code goes on to the next branch. So the write is
   what refuses the value.
-- **A published open enum admits each value that a response can carry.** `Open[E]` publishes
-  `E`'s values and a branch that `x-unknown` marks, which admits any string. So the client in
-  `frontend/src/api/schema.ts` types the field as `string`. TypeScript then refuses a lookup by
-  the field in a table keyed by the known values, because the entry can be missing. A request
-  holds no open type, because it refuses such a value. `test_no_request_holds_an_open_type` in
-  `tests/shapes/test_open.py` holds that. An `OpenUnion` publishes only its known variants.
+- **A published open enum admits each value of up to `UNKNOWN_MAX` characters.** `Open[E]`
+  publishes `E`'s values and a branch that `x-unknown` marks, which admits any string of at most
+  `UNKNOWN_MAX` characters. So the client in `frontend/src/api/schema.ts` types the field as
+  `string`. TypeScript then refuses a lookup by the field in a table keyed by the known values,
+  because the entry can be missing. A request holds no open type, because it refuses such a
+  value. `test_no_request_holds_an_open_type` in `tests/shapes/test_open.py` holds that. An
+  `OpenUnion` publishes only its known variants. The bound keeps an answer that holds an open
+  enum inside its byte bound. A stored value over `UNKNOWN_MAX` still reads, as a string stored
+  before its `at_most` bound does ([0028](0028-every-finite-response-has-a-byte-bound.md)).
 - **A merge refuses only a breaking change.** `make shapes-check`, in `devtools/shapes.py`,
   compares `shapes.json` with the merge base of HEAD and main, both ways, with
   `unreadable_values`. A published schema marks an open enum or union with `x-open`, and each
