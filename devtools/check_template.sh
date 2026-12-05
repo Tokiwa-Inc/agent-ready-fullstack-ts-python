@@ -667,7 +667,7 @@ for path, marker in found:
           f"passing one -- move it into a tier instead", file=sys.stderr)
 sys.exit(1 if found else 0)
 PY
-TEST_FOLDERS="admission audit_events deployment devtools environment errors failures identity integration lifespan loop_watch loops
+TEST_FOLDERS="admission asks audit_events deployment devtools environment errors failures identity integration lifespan loop_watch loops
               log main models observe pacing reads responses routes serve shapes slow started store telemetry waits wiring worker"
 need_only d backend/tests $TEST_FOLDERS
 for folder in $TEST_FOLDERS; do
@@ -937,6 +937,9 @@ need backend/tests/models/layers.py
 need backend/tests/integration/filled.py
 need backend/tests/integration/test_routes_read_pages.py "It holds every GET route to a page for each read (docs/adr/template/0026)"
 need backend/tests/integration/test_routes_read_a_fixed_count.py "It holds the reads of every GET route and every write route to a count that does not grow with its rows (docs/adr/template/0032), and to each statement once (0033)"
+need backend/tests/asks/test_writes_ask_a_fixed_count.py "It holds the jobs that every write route asks to a count that does not grow with its rows (docs/adr/template/0037)"
+need backend/tests/asks/test_attempts_ask_a_fixed_count.py "It holds the jobs that every attempt of a job asks to a count that does not grow with its rows (docs/adr/template/0037)"
+need backend/tests/integration/test_attempts_read_a_fixed_count.py "It holds the reads of every attempt of a job to a count that does not grow with its rows (docs/adr/template/0037)"
 need backend/tests/integration/test_snapshots_on_postgres.py "It holds a snapshot to READ ONLY and REPEATABLE READ (docs/adr/template/0033)"
 need backend/tests/store/test_units.py "It holds each unit of work to one connection (docs/adr/template/0034)"
 need backend/tests/waits/test_the_only_door.py "It holds each call to a system outside the process to app.waits.waiting (docs/adr/template/0034)"
@@ -1008,7 +1011,8 @@ need_only f docs/adr/template \
     0033-a-request-reads-one-snapshot-until-it-writes-and-sends-each-statement-once.md \
     0034-a-unit-of-work-holds-one-connection.md \
     0035-every-place-that-one-build-writes-and-another-reads-has-a-location-and-a-shape.md \
-    0036-a-build-keeps-a-stored-value-it-does-not-know-and-leaves-it-alone.md
+    0036-a-build-keeps-a-stored-value-it-does-not-know-and-leaves-it-alone.md \
+    0037-the-work-that-a-write-starts-does-not-grow-with-the-tenant-s-rows.md
 
 echo "==> assert tenant isolation is wired, not just described"
 need_grep 'FORCE ROW LEVEL SECURITY' deploy/schema.sql "Under ENABLE alone, a table's owner bypasses its own policies and reads every row."

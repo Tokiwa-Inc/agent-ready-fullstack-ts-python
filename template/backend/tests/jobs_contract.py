@@ -22,6 +22,7 @@ from app import log
 from app.audit_events import acting_as, current_actor
 from app.failing import Internal
 from app.identity.shared import SENTINEL_TENANT, Actor
+from app.jobs import kinds
 from app.models import CreateTaskBody, Failure, JsonObject
 from app.store import Database, TaskStore
 from app.store.jobs import (
@@ -111,6 +112,11 @@ def contract_kinds(database: Database) -> Kinds:
         "records its failure on a second try": records_its_failure(database, fails_first=True),
         "retired": Retired(),
     }
+
+
+def with_contract_kinds(database: Database) -> Kinds:
+    """Each kind of `app/jobs.py`, and each kind of the contract, on `database`."""
+    return {**kinds(database), **contract_kinds(database)}
 
 
 Finish = Callable[[], Awaitable[None]]

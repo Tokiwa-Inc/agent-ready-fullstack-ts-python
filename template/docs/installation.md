@@ -1272,6 +1272,31 @@ What to expect, because it is not all free:
   - An image from before the copy runs `FIXTURE/probe.py`, and the runner names it. That ends
     once every build that serves carries its probe.
 
+- **From 0.125.0 the work that a write starts does not grow with the tenant's rows.**
+  [adr/template/0037](adr/template/0037-the-work-that-a-write-starts-does-not-grow-with-the-tenant-s-rows.md)
+  says why. The commit gate counts the jobs that each write route asks and that each attempt of
+  a job asks. `make db-test` counts the statements of each attempt. After the update:
+  - Add to `backend/tests/integration/filled.py`: `WRITES_ASK_MORE_JOBS`,
+    `ATTEMPTS_ASK_MORE_JOBS`, `ATTEMPTS_GROW_WITH_ROWS` and `NOT_ATTEMPTED_YET`, each
+    `dict[str, str] = {}`, and `attempts`, as the template's copy writes it. A missed name fails,
+    and names it.
+  - Give `attempts` an input for each kind in `app/jobs.py`. `kinds(database)` builds each
+    handler, so a handler that calls a system outside the process gets its double as your route
+    tests give it to a job: install it with an autouse fixture. Name a kind in
+    `NOT_ATTEMPTED_YET` only while that system has no double yet, and name the missing double in
+    the reason.
+  - If your lifespan puts values on `app.state`, override the `app_state` fixture in
+    `backend/tests/asks/conftest.py`, as in `backend/tests/routes/conftest.py`.
+  - Run `make test` and `make db-test`. Name each write route and each kind that fails in its
+    list, with its reason. Then record the four lists in `backend/.list-debt.json` once, as
+    `make test` prints.
+  - Fix each loop of your own that asks a job for each row of a tenant in a round. Ask one job
+    for each tenant, `once_per` the tenant, and do the work for each row inside its attempt. No
+    list names a loop. Test a round with `tests.asks.counted.asks_of` for one tenant, and assert
+    at most one ask.
+  - `MemoryDatabase.drained` raises `JobsStillAsking` when jobs still run after a chain of
+    `LONGEST_CHAIN` jobs, each asked by the one before.
+
 **If you deleted an entry from `ddl.py`, read this before updating.** Deleting one used to be
 silent. It is not any more: every database that applied that entry reports a key your build no
 longer carries. The `serving` log line names the key, and `make schema` refuses to forget it.

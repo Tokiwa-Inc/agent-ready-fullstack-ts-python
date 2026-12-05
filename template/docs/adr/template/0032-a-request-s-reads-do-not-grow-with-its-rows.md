@@ -89,7 +89,9 @@ page could hold every connection of a process.
   For each request it counts the statements and the pooled connections of the route, and of the
   tasks and shared work it starts. It also counts the most connections held at once. A
   loop of the process, an attempt of a job and work beside the requests are not counted, even
-  when they run during the request. So the count does not depend on when they run. The test fails
+  when they run during the request. So the count does not depend on when they run.
+  [0037](0037-the-work-that-a-write-starts-does-not-grow-with-the-tenant-s-rows.md) counts the
+  jobs that a write asks, and the statements of each attempt of a job. The test fails
   when a route makes more statements or takes more connections past a page than at one row. It
   fails when a request holds more than one connection at once. It fails when a request sends one
   statement text twice, as 0033 says. The count is at the connection, as in 0026, so a new store
@@ -159,4 +161,4 @@ page could hold every connection of a process.
 - The count does not see a read on a connection outside the pool, such as `dedicated()`. A
   review finds it.
 - The count leaves out work beside the requests that a route starts. A read in that work is not
-  held to the rule. A review finds it.
+  held to the rule. A review finds it. A job that a route asks is held to the rule by 0037.

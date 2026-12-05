@@ -13,6 +13,7 @@ import asyncio
 from collections.abc import Callable
 from contextvars import Context
 from datetime import UTC, datetime
+from typing import Final
 
 from app import log
 from app.audit_events import AuditEventPage, RecordedAuditEvent, RequestEvent, acting_as
@@ -52,6 +53,15 @@ from app.store.jobs import (
     refuse_another_input,
 )
 from app.store.migrate import known_version
+
+LONGEST_CHAIN: Final = 8
+"""The most jobs in a chain that `MemoryDatabase.drained` waits for. In a chain, a job asks the
+next job."""
+
+
+class JobsStillAsking(RuntimeError):
+    """Jobs still ran after `MemoryDatabase.drained` waited for a chain of `LONGEST_CHAIN` jobs."""
+
 
 SEED: tuple[tuple[str, str, bool], ...] = (
     ("1", "Read AGENTS.md", True),
@@ -257,9 +267,17 @@ class MemoryDatabase:
 
     async def drained(self) -> None:
         """Wait until every job this substrate started has ended, the jobs those started
-        included."""
-        while self._running:
+        included. Raises `JobsStillAsking` when jobs still run after a chain of `LONGEST_CHAIN`
+        jobs, as a job that asks itself again does."""
+        for _ in range(LONGEST_CHAIN):
             await asyncio.gather(*self._running)
+            if all(task.done() for task in self._running):
+                return
+        running = sorted({task.get_name() for task in self._running if not task.done()})
+        raise JobsStillAsking(
+            f"{running} still run after a chain of {LONGEST_CHAIN} jobs, each asked by the one "
+            f"before. A job asks a job that asks again, with no end."
+        )
 
     async def _run(
         self,

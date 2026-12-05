@@ -1,8 +1,8 @@
 """How this project fills a tenant, where each GET route reads it, what each write route is sent,
-and who sends each request, for `tests/integration/test_routes_read_pages.py` and
-`tests/integration/test_routes_read_a_fixed_count.py`. The project owns this module: a new project
-gets it once, and an update never writes it. `docs/adr/template/0015`, `0026`, `0032` and
-`0033`.
+what each attempt of a job is given, and who sends each request, for
+`tests/integration/test_routes_read_pages.py`, `tests/integration/test_routes_read_a_fixed_count.py`
+and the tests of `docs/adr/template/0037`. The project owns this module: a new project gets it
+once, and an update never writes it. `docs/adr/template/0015`, `0026`, `0032`, `0033` and `0037`.
 
 `filled` writes `rows` rows of the tenant to each table in `TENANT_TABLES`, and answers the path
 that the tests read for each GET route in `openapi.json`: a route template as the key, and a path
@@ -14,10 +14,17 @@ fetch more than a page until it reads a page. `GROWS_WITH_ROWS` names each GET r
 may grow with its rows, and `REPEATS_A_STATEMENT` each that may send one statement more than once
 in a request. `WRITES_GROW_WITH_ROWS` and `WRITES_REPEAT_A_STATEMENT` do the same for write
 routes.
+`attempts` answers the input of one attempt of each kind of job in `app/jobs.py`, for
+`tests/asks/test_attempts_ask_a_fixed_count.py` and
+`tests/integration/test_attempts_read_a_fixed_count.py`. `WRITES_ASK_MORE_JOBS` names each write
+route that may ask more jobs past a page than at one row, `ATTEMPTS_ASK_MORE_JOBS` each kind whose
+attempt may, and `ATTEMPTS_GROW_WITH_ROWS` each kind whose attempt may send more statements.
+`docs/adr/template/0037`.
 `NOT_FILLED_YET` names each tenant table that `filled` does not fill past a page yet,
-`NOT_READ_YET` each GET route that it answers no path for yet, and `NOT_WRITTEN_YET` each write
-route that `writes` sends nothing yet. `UNBOUNDED_ANSWERS` names each route whose answer has no
-largest size yet. Each list only shrinks.
+`NOT_READ_YET` each GET route that it answers no path for yet, `NOT_WRITTEN_YET` each write
+route that `writes` sends nothing yet, and `NOT_ATTEMPTED_YET` each kind that `attempts` answers
+no input for yet. `UNBOUNDED_ANSWERS` names each route whose answer has no largest size yet. Each
+list only shrinks.
 `tests/test_list_debt.py` fails on an entry that `backend/.list-debt.json` does not hold, and on
 an entry that the file holds and the list no longer names.
 """
@@ -26,6 +33,7 @@ from app.audit_events import acting_as
 from app.identity.shared import Actor, Principal
 from app.models import PAGE_MAX, CreateTaskBody, JsonObject
 from app.store import Database
+from app.task_jobs import CLOSE_A_TASK
 from tests.integration.sent import Sent
 
 FILLS: Actor = Actor(issuer="a-test", subject="the-filler", name="The filler")
@@ -87,6 +95,27 @@ NOT_WRITTEN_YET: dict[str, str] = {}
 nothing to such a route. It fails on a route that the list names and that `writes` sends a request
 to, and on a reason that is empty. Remove a route when `writes` sends it a request."""
 
+WRITES_ASK_MORE_JOBS: dict[str, str] = {}
+"""Each write route, as `METHOD /path`, that asks more jobs at `ROWS` rows than at one row, and
+the reason. The jobs that those jobs ask count, through each chain. The test fails on a route that
+the list names and that asks no more past a page than at one row, and on a reason that is empty.
+Remove a route when its asks do not grow with its rows."""
+
+ATTEMPTS_ASK_MORE_JOBS: dict[str, str] = {}
+"""Each kind of job whose attempt asks more jobs at `ROWS` rows than at one row, and the reason.
+It has the rules of `WRITES_ASK_MORE_JOBS`."""
+
+ATTEMPTS_GROW_WITH_ROWS: dict[str, str] = {}
+"""Each kind of job whose attempt sends more statements or takes more connections at `ROWS` rows
+than at one row, and the reason. It has the rules of `GROWS_WITH_ROWS`."""
+
+NOT_ATTEMPTED_YET: dict[str, str] = {}
+"""Each kind of job that `attempts` answers no input for, and the reason. A kind belongs here
+only while a system outside the process that its handler calls has no double yet: the reason
+names that double. The tests run no attempt of such a kind. They fail on a kind that the list
+names and that `attempts` answers an input for, and on a reason that is empty. Remove a kind
+when `attempts` answers its input."""
+
 A_KIND = "answers who asked"
 """A kind of job in `tests.jobs_contract.contract_kinds`. Nothing runs it here."""
 
@@ -124,6 +153,15 @@ async def writes(database: Database, tenant_id: str) -> dict[str, Sent]:
         "POST /client-events": Sent("/client-events", {"events": [caught]}),
         "DELETE /tasks/{id}": Sent(f"/tasks/{task}"),
     }
+
+
+async def attempts(database: Database, tenant_id: str) -> dict[str, JsonObject]:
+    """The input of one attempt of each kind of job in `app/jobs.py`, in `tenant_id` after
+    `filled`. The tests run each in this order, as the actor `READS`, and each must end with an
+    outcome. Each is made before the first runs, so each names a row that `filled` wrote."""
+    page = await database.store(tenant_id).list(None)
+    assert page is not None
+    return {CLOSE_A_TASK: {"id": page.tasks[0].id}}
 
 
 def reader(tenant_id: str) -> Principal:

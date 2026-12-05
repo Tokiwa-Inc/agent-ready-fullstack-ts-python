@@ -1,5 +1,8 @@
 {
+  "ATTEMPTS_ASK_MORE_JOBS": [],
+  "ATTEMPTS_GROW_WITH_ROWS": [],
   "GROWS_WITH_ROWS": [],
+  "NOT_ATTEMPTED_YET": [],
   "NOT_FILLED_YET": [],
   "NOT_LOCATED_YET": [],
   "NOT_READ_YET": [],
@@ -13,6 +16,7 @@
     "GET /reads",
     "POST /tasks/{id}/close"
   ],
+  "WRITES_ASK_MORE_JOBS": [],
   "WRITES_GROW_WITH_ROWS": [],
   "WRITES_REPEAT_A_STATEMENT": []
 }

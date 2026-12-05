@@ -1,7 +1,9 @@
 """How the tests of what each route reads fill a tenant, serve the app, and count what each
 request does on its pooled connections. `tests/integration/test_routes_read_pages.py` and
-`tests/integration/test_routes_read_a_fixed_count.py` send each route a request with it."""
+`tests/integration/test_routes_read_a_fixed_count.py` send each route a request with it, and
+`tests/integration/test_attempts_read_a_fixed_count.py` runs each attempt of a job with it."""
 
+import asyncio
 import re
 import traceback
 from collections.abc import AsyncGenerator, Generator, Mapping
@@ -9,6 +11,7 @@ from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any, Final
+from uuid import uuid4
 
 import pytest
 from fastapi import FastAPI, Request
@@ -18,18 +21,15 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from app import waits
 from app.deps import admitted, resolved_principal
 from app.identity.shared import Principal
-from app.jobs import kinds
 from app.models import PAGE_MAX
-from app.store import Database
 from app.store.acting import SET_ACTING, SET_TENANT_AND_ACTING
 from app.store.ddl import TENANT_TABLES
-from app.store.jobs import Kinds
 from app.store.pg import Pool, PostgresDatabase
 from app.units import Holder
 from tests.integration.conftest import ONE_PROCESS, Provisioned
-from tests.integration.filled import filled, reader, writes
+from tests.integration.filled import NOT_FILLED_YET, ROWS, filled, reader, writes
 from tests.integration.sent import Sent
-from tests.jobs_contract import contract_kinds
+from tests.jobs_contract import with_contract_kinds
 
 READ_ALONE: Final = frozenset({"/reads"})
 """GET routes the tests do not read."""
@@ -129,7 +129,8 @@ class Counted:
 def counting(monkeypatch: pytest.MonkeyPatch) -> Count:
     """What each pooled connection that a request of `served` takes does from now on: its route,
     and the tasks and shared work it starts. A loop of the process, an attempt of a job and work
-    beside the requests are not counted, even when they run during the request."""
+    beside the requests are not counted, even when they run during the request. A block inside
+    `counted_here` is counted as a request is."""
     counted = Count()
     taken, given_back = Pool.taken, Pool.given_back
 
@@ -153,8 +154,15 @@ def counting(monkeypatch: pytest.MonkeyPatch) -> Count:
     return counted
 
 
-def with_contract_kinds(database: Database) -> Kinds:
-    return {**kinds(database), **contract_kinds(database)}
+@contextmanager
+def counted_here() -> Generator[None]:
+    """Count what the block does on pooled connections as `counting` counts a request: one
+    attempt of a job, for example."""
+    serving = _SERVING.set(True)
+    try:
+        yield
+    finally:
+        _SERVING.reset(serving)
 
 
 @asynccontextmanager
@@ -187,6 +195,32 @@ async def sent_to_writes(where: Provisioned, tenant_id: str) -> dict[str, Sent]:
     """What `writes` sends each write route in `tenant_id`, in its order."""
     async with opened(where) as database:
         return await writes(database, tenant_id)
+
+
+def tenants(
+    where: Provisioned,
+) -> tuple[tuple[str, dict[str, str]], tuple[str, dict[str, str]]]:
+    """A tenant of one row and a tenant past a page, each with the path of each GET route."""
+    one, page = f"one-{uuid4().hex}", f"page-{uuid4().hex}"
+    one_paths, one_held = asyncio.run(fill(where, one, 1))
+    page_paths, page_held = asyncio.run(fill(where, page, ROWS))
+    short = {
+        table: rows for table, rows in short_of(page_held).items() if table not in NOT_FILLED_YET
+    }
+    assert short == {}, (
+        f"filled with {ROWS} rows left {short} rows in these tables, one page or less. Write as "
+        f"many rows as filled is asked for."
+    )
+    full = {table: rows for table, rows in one_held.items() if rows >= PAGE_MAX}
+    assert full == {}, (
+        f"filled with one row left {full} rows in these tables, a page or more. Write as many "
+        f"rows as filled is asked for."
+    )
+    assert set(one_paths) == set(page_paths), (
+        f"filled answers paths for {sorted(one_paths)} at one row and for {sorted(page_paths)} "
+        f"past a page. Answer a path for the same routes at each."
+    )
+    return (one, one_paths), (page, page_paths)
 
 
 def short_of(held: Mapping[str, int]) -> dict[str, int]:
