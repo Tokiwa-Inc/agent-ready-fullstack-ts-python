@@ -6,6 +6,6 @@ export const readBudgets: Record<string, ReadBudget> = {
   "/": { visit: "/", reads: 1 },
 };
 
-export const streams: readonly RegExp[] = [];
+export const streams: readonly RegExp[] = [/^\/api\/changes$/];
 
 export const pagePaths: Record<string, string> = {};

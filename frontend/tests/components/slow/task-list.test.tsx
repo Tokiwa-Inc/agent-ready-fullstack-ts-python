@@ -29,7 +29,7 @@ describe("TaskList pages", () => {
     expect(await screen.findByText(`Task ${PAGE_MAX}`)).toBeInTheDocument();
     expect(screen.queryByText("Read AGENTS.md")).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Load more" }));
+    await user.click(await screen.findByRole("button", { name: "Load more" }));
 
     expect(await screen.findByText("Read AGENTS.md")).toBeInTheDocument();
     expect(screen.getByText("Task 1")).toBeInTheDocument();
@@ -57,7 +57,7 @@ describe("TaskList pages", () => {
     await screen.findByText(`Task ${PAGE_MAX}`);
     taskStore.remove(oldest.id);
 
-    await user.click(screen.getByRole("button", { name: "Load more" }));
+    await user.click(await screen.findByRole("button", { name: "Load more" }));
     expect(await screen.findByText("Task not found")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Load more" }));
 

@@ -1,7 +1,7 @@
-import { infiniteQueryOptions, useInfiniteQuery, useMutation } from "@tanstack/react-query";
+import { useMutation } from "@tanstack/react-query";
 import { Trash2 } from "lucide-react";
 import { type FormEvent, useState } from "react";
-import { type Task, type TaskPage, tasksApi } from "@/api/tasks";
+import { type Task, tasksApi } from "@/api/tasks";
 import { Checkbox } from "@/components/primitives/checkbox";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -13,16 +13,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-
-const TASKS_KEY = ["tasks"] as const;
-
-const TASK_PAGES = infiniteQueryOptions({
-  queryKey: TASKS_KEY,
-  queryFn: ({ pageParam, signal }: { pageParam: string | null; signal: AbortSignal }) =>
-    tasksApi.list(pageParam, signal),
-  initialPageParam: null,
-  getNextPageParam: (page: TaskPage) => page.next,
-});
+import { useReplicaTasks } from "@/replica/reads";
 
 const SERVED_BY =
   import.meta.env.VITE_ENABLE_MSW === "true"
@@ -32,24 +23,19 @@ const SERVED_BY =
 export function TaskList() {
   const [title, setTitle] = useState("");
 
-  const tasks = useInfiniteQuery(TASK_PAGES);
-
-  const changesTasks = { invalidates: [TASKS_KEY] };
+  const { pages: tasks, tasks: rows } = useReplicaTasks();
 
   const create = useMutation({
     mutationFn: tasksApi.create,
-    meta: changesTasks,
     onSuccess: () => setTitle(""),
   });
 
   const toggle = useMutation({
     mutationFn: ({ id, done }: Pick<Task, "id" | "done">) => tasksApi.update(id, { done }),
-    meta: changesTasks,
   });
 
   const remove = useMutation({
     mutationFn: tasksApi.remove,
-    meta: changesTasks,
   });
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
@@ -79,10 +65,10 @@ export function TaskList() {
         </Button>
       </form>
 
-      {tasks.isPending ? <p className="meta">Loading…</p> : null}
+      {rows === undefined && !tasks.isError ? <p className="meta">Loading…</p> : null}
       {tasks.isError ? <p className="failure">{tasks.error.message}</p> : null}
 
-      {tasks.data ? (
+      {rows ? (
         <Table>
           <TableHeader>
             <TableRow>
@@ -92,34 +78,28 @@ export function TaskList() {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {tasks.data.pages
-              .flatMap((page) => page.tasks)
-              .map((task) => (
-                <TableRow key={task.id}>
-                  <TableCell>
-                    <Checkbox
-                      aria-label={`Mark "${task.title}" as done`}
-                      checked={task.done}
-                      onChange={(event) =>
-                        toggle.mutate({ id: task.id, done: event.target.checked })
-                      }
-                    />
-                  </TableCell>
-                  <TableCell className={task.done ? "meta line-through" : ""}>
-                    {task.title}
-                  </TableCell>
-                  <TableCell>
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-label={`Delete "${task.title}"`}
-                      onClick={() => remove.mutate(task.id)}
-                    >
-                      <Trash2 />
-                    </Button>
-                  </TableCell>
-                </TableRow>
-              ))}
+            {rows.map((task) => (
+              <TableRow key={task.id}>
+                <TableCell>
+                  <Checkbox
+                    aria-label={`Mark "${task.title}" as done`}
+                    checked={task.done}
+                    onChange={(event) => toggle.mutate({ id: task.id, done: event.target.checked })}
+                  />
+                </TableCell>
+                <TableCell className={task.done ? "meta line-through" : ""}>{task.title}</TableCell>
+                <TableCell>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={`Delete "${task.title}"`}
+                    onClick={() => remove.mutate(task.id)}
+                  >
+                    <Trash2 />
+                  </Button>
+                </TableCell>
+              </TableRow>
+            ))}
           </TableBody>
         </Table>
       ) : null}
