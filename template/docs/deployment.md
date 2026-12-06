@@ -129,6 +129,8 @@ Two limits, on two keys, in two places:
   Every route that verifies a credential declares the `429`. A
   request holds its place until its response starts, after its request event. A stream holds a
   place of its own, which a route takes with `app.admission.stream`, until its response ends.
+  A proxy that does not pass a disconnect on, such as Cloud Run over HTTP/1.1, hides the end
+  of a stream whose client left. That stream holds its place until its own time limit.
 - **The edge limits each address.** Your platform, a CDN, a WAF or the proxy in front of this
   process. It sees a request before authentication, which the process cannot. A request with no
   credential reaches the public routes or is refused at the identity seam, and only the edge
@@ -137,7 +139,7 @@ Two limits, on two keys, in two places:
 
 `LIMITS` is the default. A deployment replaces any field with `ADMISSION_IN_FLIGHT`,
 `ADMISSION_PER_SECOND`, `ADMISSION_BURST` or `ADMISSION_STREAMS`, and the line `admission` names
-the numbers in force. Set them from three rules:
+the numbers in force. Set them from these rules:
 
 - `burst` is at least the parts of the largest first draw, plus the streams that screen opens,
   and `in_flight` at least `READS_PART_CONCURRENCY` plus those streams. Each part of `GET /reads`
@@ -152,6 +154,10 @@ the numbers in force. Set them from three rules:
   bounds that number. So choose `per_second` as the rate one actor may have across the
   deployment, divided by the processes that serve it. A shared count needs a service such as
   Redis, and this project has none.
+- `streams` is at least the streams one actor opens in one stream lifetime when the proxy in
+  front does not pass a disconnect on. A reload, a navigation and a closed tab each leave a
+  stream that holds its place. Only behind a proxy that passes a disconnect on does `streams`
+  count the streams open at once.
 
 **Measure before you enforce.** `ADMISSION_MODE=evaluate` admits each request over a bound and
 writes `admission would refuse`, with the bound, for each request an enforced process would
