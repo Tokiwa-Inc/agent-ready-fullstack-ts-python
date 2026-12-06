@@ -5,18 +5,10 @@ image=$1
 suite=$2
 
 with_docker() {
-    local port
-    name=db-test-$$
-    trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
-    trap 'exit 130' INT
-    trap 'exit 143' TERM
-    docker run -d --rm -p 127.0.0.1::5432 -e POSTGRES_PASSWORD=test --name "$name" "$image" >/dev/null
-    port=$(docker port "$name" 5432/tcp | head -1 | sed 's/.*://')
-    printf 'postgres on %s' "$port"
-    until docker exec "$name" pg_isready -h 127.0.0.1 -q >/dev/null 2>&1; do printf '.'; sleep 0.5; done
-    echo ' ready'
-    cd backend
-    TEST_DATABASE_URL="postgres://postgres:test@127.0.0.1:$port/postgres" uv run --no-sync pytest "$suite"
+    exec devtools/with-container.sh db-test DB 60 'docker exec "$DB_CONTAINER" pg_isready -h 127.0.0.1 -q' \
+        -p 127.0.0.1::5432 -e POSTGRES_PASSWORD=test "$image" -- \
+        sh -c 'cd backend && TEST_DATABASE_URL="postgres://postgres:test@$DB_ADDR_5432/postgres" exec uv run --no-sync pytest "$1"' \
+        sh "$suite"
 }
 
 server_bin() {

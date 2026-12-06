@@ -1334,6 +1334,21 @@ What to expect, because it is not all free:
   - A schema of your own that writes the `x-unknown` branch by hand gets no bound. Use `opened`
     from `app/opened.py` instead.
 
+- **From 0.130.0 a tier that waits on a container fails at once where Docker does not
+  answer.** `observe-test`, `test-contract-db` and `db-test` start their container through
+  `devtools/with-container.sh`. Before, a recipe without Docker went on into a wait that never
+  ended, and a TERM did not stop it. After the update:
+  - If you fixed these recipes in the `Makefile` by hand, the update conflicts there. Take the
+    template's side.
+  - If you added steps to `test-contract-db`, such as a seed or a role, move them into
+    `devtools/contract-test-db.sh`. Taking the template's side drops them from the `Makefile`.
+  - `test_no_recipe_starts_a_container_it_waits_on_itself` names each recipe of yours that
+    starts a detached container. Move each one onto `devtools/with-container.sh`. Its usage line
+    names its arguments. A one-shot `docker run` that ends with its own command can stay.
+  - If you changed the traps in `devtools/dev.sh` or `devtools/contract-test.sh`, the update can
+    conflict there. Keep the three lines: `trap cleanup EXIT`, `trap 'exit 130' INT` and
+    `trap 'exit 143' TERM`.
+
 **If you deleted an entry from `ddl.py`, read this before updating.** Deleting one used to be
 silent. It is not any more: every database that applied that entry reports a key your build no
 longer carries. The `serving` log line names the key, and `make schema` refuses to forget it.

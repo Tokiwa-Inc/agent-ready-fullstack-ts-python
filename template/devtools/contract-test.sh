@@ -78,7 +78,9 @@ cleanup() {
     done
     rm -f "$log"
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 fail() {
     echo "contract: $1" >&2

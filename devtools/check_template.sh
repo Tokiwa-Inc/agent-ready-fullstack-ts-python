@@ -208,6 +208,8 @@ need_exec .githooks/pre-commit "Rendering can drop the executable bit, and a hoo
 need_exec devtools/install-hooks.sh "Rendering can drop the executable bit"
 need_exec devtools/dev.sh "Rendering can drop the executable bit"
 need_exec devtools/contract-test.sh "Rendering can drop the executable bit"
+need_exec devtools/with-container.sh "Rendering can drop the executable bit"
+need_exec devtools/contract-test-db.sh "Rendering can drop the executable bit"
 need_exec devtools/install.sh "Rendering can drop the executable bit"
 
 echo "==> assert every document is named, and names only documents that exist"
@@ -638,7 +640,7 @@ need_exec devtools/worktree-tree.sh
 need_exec devtools/hold-the-gate.pl
 need_exec devtools/cpus.sh
 need_exec devtools/watch-memory.pl
-need_grep 'DATABASE_URL=postgres://app_app' Makefile "The contract suite on Postgres serves as the application role. A superuser bypasses every policy, so the suite would pass against a database with no isolation."
+need_grep 'DATABASE_URL="postgres://app_app' devtools/contract-test-db.sh "The contract suite on Postgres serves as the application role. A superuser bypasses every policy, so the suite would pass against a database with no isolation."
 need backend/tests/test_gate.py
 need_grep '^norecursedirs = \["integration", "observe"\]' backend/pyproject.toml "A test that needs a server lives in a tier. A test that skips itself exits 0 like a test that passed."
 for banned in logging structlog opentelemetry; do
@@ -673,7 +675,6 @@ need_only d backend/tests $TEST_FOLDERS
 for folder in $TEST_FOLDERS; do
     need "backend/tests/$folder/__init__.py"
 done
-need_grep '^SHELL := /bin/bash' Makefile "The observe-test and test-contract-db recipes trap INT to stop their container. dash runs that handler only after the foreground command returns, which on Ctrl-C it never does."
 need .github/workflows/ci.yml "test_workflow.py walks the workflows it finds, so it passes over a directory that is gone"
 need backend/tests/test_workflow.py
 need_grep 'make suite' .github/workflows/ci.yml "The workflow runs the full suite target, including checks omitted by the hook."
@@ -730,6 +731,20 @@ def mutation(name, path, before, after, describes):
     mutated(name, {file: file.read_text(encoding="utf-8")}, before, after, describes, path)
 
 
+def kept(name, path, before, after, describes):
+    file = pathlib.Path(path)
+    original = file.read_text(encoding="utf-8")
+    if before not in original:
+        failures.append(f"nothing in {path} says {before!r}, so this change tests nothing")
+        return
+    try:
+        file.write_text(original.replace(before, after), encoding="utf-8")
+        if refused(name):
+            failures.append(f"{name} refused {describes}")
+    finally:
+        file.write_text(original, encoding="utf-8")
+
+
 def emptied_tier(name, root, holds, declares, describes):
     """A tier stops holding tests file by file, and the check passes while one is left, so
     every file in the folder has to lose its declaration at once."""
@@ -744,6 +759,7 @@ def emptied_tier(name, root, holds, declares, describes):
 for module, name in ((test_gate, "test_every_tier_is_selected_by_a_file_that_still_names_it"),
                      (test_gate, "test_every_tier_still_holds_tests"),
                      (test_gate, "test_only_install_fetches_the_browser"),
+                     (test_gate, "test_no_recipe_starts_a_container_it_waits_on_itself"),
                      (test_workflow, "test_a_workflow_runs_the_suite_rather_than_a_copy_of_it")):
     if refused(name, module):
         failures.append(f"{name} fails on the tree as rendered, before any mutation")
@@ -780,6 +796,22 @@ mutation("test_only_install_fetches_the_browser",
 mutation("test_only_install_fetches_the_browser",
          "Makefile", "test-e2e:\n", "test-e2e:\n\t@$(MAKE) --no-print-directory install\n",
          "a browser tier that runs make install in its recipe")
+
+mutation("test_no_recipe_starts_a_container_it_waits_on_itself",
+         "Makefile", "test-e2e:\n", "test-e2e:\n\tdocker run -d --rm postgres:17\n",
+         "a recipe that starts a detached container itself")
+
+mutation("test_no_recipe_starts_a_container_it_waits_on_itself",
+         "Makefile", "test-e2e:\n", "test-e2e:\n\tdocker run --rm \\\n\t\t--detach postgres:17\n",
+         "a recipe that starts a detached container on a continued line")
+
+mutation("test_no_recipe_starts_a_container_it_waits_on_itself",
+         "Makefile", "test-e2e:\n", "test-e2e:\n\tdocker run --rm --publish-all -d postgres:17\n",
+         "a detached container behind a boolean option the check does not list")
+
+kept("test_no_recipe_starts_a_container_it_waits_on_itself",
+     "Makefile", "test-e2e:\n", "test-e2e:\n\tdocker run --rm -e A=1 postgres:17 psql -d app\n",
+     "a one-shot docker run whose own command takes -d")
 
 emptied_tier("test_every_tier_still_holds_tests", "backend/tests/integration", "test_*.py",
              "def test_", "a Python tier whose files declare no test pytest would collect")

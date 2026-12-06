@@ -165,6 +165,46 @@ def test_only_install_fetches_the_browser():
         )
 
 
+DOCKER_RUN = re.compile(r"\bdocker (?:container )?run\s+([^;&|]*)")
+DETACH = re.compile(r"-[a-zA-Z]*d[a-zA-Z]*|--detach(?:=true)?")
+TAKES_A_VALUE = re.compile(
+    r"-[a-zA-Z]*[ehlmpuvwc]|--(?!rm$|init$|privileged$|read-only$|tty$|interactive$)[\w-]+"
+)
+WITH_CONTAINER = "devtools/with-container.sh"
+
+
+def detaches(arguments: str) -> bool:
+    """Whether a `docker run` with `arguments` detaches its container. Only the options before
+    the image count: an option after the image belongs to the container's own command."""
+    words = arguments.split()
+    at = 0
+    while at < len(words) and words[at].startswith("-"):
+        if DETACH.fullmatch(words[at]):
+            return True
+        value = at + 1 < len(words) and not words[at + 1].startswith("-")
+        at += 2 if value and TAKES_A_VALUE.fullmatch(words[at]) else 1
+    return False
+
+
+def test_no_recipe_starts_a_container_it_waits_on_itself():
+    """A Makefile recipe starts no detached container. It runs `devtools/with-container.sh`,
+    which fails at once where Docker does not answer and waits within a bound. A one-shot
+    `docker run` that ends with its own command is not detached, and stays allowed."""
+    joined = without_comments(MAKEFILE.read_text(encoding="utf-8").replace("\\\n", " "))
+    found = [
+        line.strip()
+        for line in joined.splitlines()
+        if line.startswith("\t")
+        and any(detaches(run.group(1)) for run in DOCKER_RUN.finditer(line))
+    ]
+
+    assert found == [], (
+        f"{found} start a detached container in a recipe. Start it through {WITH_CONTAINER} "
+        f"instead: a recipe runs without `set -e`, so a missing Docker becomes a wait that "
+        f"never ends."
+    )
+
+
 def test_every_tier_still_holds_tests():
     """Each tier is selected by a path rather than by a list of filenames, so a test added to
     one is picked up rather than forgotten. What a path can do instead is stop matching -- an

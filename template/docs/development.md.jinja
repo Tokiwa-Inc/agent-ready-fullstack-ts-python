@@ -219,8 +219,9 @@ tier to add to your CI first.
 - **Each tier's container takes an ephemeral port and a name that holds the shell's PID.** With a
   fixed port or name, two checkouts that run a tier at once fail, or one deletes the other's
   database.
-- **The `Makefile` runs its recipes in bash.** dash runs an `EXIT INT TERM` trap only after the
-  foreground command returns. On Ctrl-C it never returns, and the container leaks.
+- **A tier that waits on a container starts it through `devtools/with-container.sh`.** Without
+  Docker the tier fails at once, and a wait that does not end in time fails with the container's
+  last log lines.
 
 ## The comment ban
 
