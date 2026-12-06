@@ -731,6 +731,20 @@ def mutation(name, path, before, after, describes):
     mutated(name, {file: file.read_text(encoding="utf-8")}, before, after, describes, path)
 
 
+def kept(name, path, before, after, describes):
+    file = pathlib.Path(path)
+    original = file.read_text(encoding="utf-8")
+    if before not in original:
+        failures.append(f"nothing in {path} says {before!r}, so this change tests nothing")
+        return
+    try:
+        file.write_text(original.replace(before, after), encoding="utf-8")
+        if refused(name):
+            failures.append(f"{name} refused {describes}")
+    finally:
+        file.write_text(original, encoding="utf-8")
+
+
 def emptied_tier(name, root, holds, declares, describes):
     """A tier stops holding tests file by file, and the check passes while one is left, so
     every file in the folder has to lose its declaration at once."""
@@ -791,16 +805,13 @@ mutation("test_no_recipe_starts_a_container_it_waits_on_itself",
          "Makefile", "test-e2e:\n", "test-e2e:\n\tdocker run --rm \\\n\t\t--detach postgres:17\n",
          "a recipe that starts a detached container on a continued line")
 
-one_shot = pathlib.Path("Makefile")
-recipes = one_shot.read_text(encoding="utf-8")
-try:
-    one_shot.write_text(recipes.replace("test-e2e:\n", "test-e2e:\n\tdocker run --rm -e A=1 scanner:1 scan --dir .\n"),
-                        encoding="utf-8")
-    if refused("test_no_recipe_starts_a_container_it_waits_on_itself"):
-        failures.append("test_no_recipe_starts_a_container_it_waits_on_itself refused a one-shot "
-                        "docker run, which ends with its own command and needs no runner")
-finally:
-    one_shot.write_text(recipes, encoding="utf-8")
+mutation("test_no_recipe_starts_a_container_it_waits_on_itself",
+         "Makefile", "test-e2e:\n", "test-e2e:\n\tdocker run --rm --publish-all -d postgres:17\n",
+         "a detached container behind a boolean option the check does not list")
+
+kept("test_no_recipe_starts_a_container_it_waits_on_itself",
+     "Makefile", "test-e2e:\n", "test-e2e:\n\tdocker run --rm -e A=1 postgres:17 psql -d app\n",
+     "a one-shot docker run whose own command takes -d")
 
 emptied_tier("test_every_tier_still_holds_tests", "backend/tests/integration", "test_*.py",
              "def test_", "a Python tier whose files declare no test pytest would collect")

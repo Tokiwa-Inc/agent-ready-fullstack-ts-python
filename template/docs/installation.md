@@ -1340,9 +1340,11 @@ What to expect, because it is not all free:
   ended, and a TERM did not stop it. After the update:
   - If you fixed these recipes in the `Makefile` by hand, the update conflicts there. Take the
     template's side.
+  - If you added steps to `test-contract-db`, such as a seed or a role, move them into
+    `devtools/contract-test-db.sh`. Taking the template's side drops them from the `Makefile`.
   - `test_no_recipe_starts_a_container_it_waits_on_itself` names each recipe of yours that
-    starts a detached container. Move each one onto `devtools/with-container.sh`. Its first
-    lines say what it takes. A one-shot `docker run` that ends with its own command can stay.
+    starts a detached container. Move each one onto `devtools/with-container.sh`. Its usage line
+    names its arguments. A one-shot `docker run` that ends with its own command can stay.
   - If you changed the traps in `devtools/dev.sh` or `devtools/contract-test.sh`, the update can
     conflict there. Keep the three lines: `trap cleanup EXIT`, `trap 'exit 130' INT` and
     `trap 'exit 143' TERM`.

@@ -1,5 +1,5 @@
-"""`devtools/with-container.sh` is the one way a tier starts a container it waits on. Each
-way the wait can go wrong ends in a failure that names its cause, and the container goes."""
+"""`devtools/with-container.sh` starts a container that a tier waits on. Each way the wait can
+go wrong ends in a failure that names its cause, and the runner removes the container."""
 
 import os
 import signal
@@ -20,7 +20,8 @@ case "$1" in
       exit 1
     fi ;;
   run) [ -e "$STATE/dies" ] || touch "$STATE/running" ;;
-  port) echo "3000/tcp -> 127.0.0.1:49153" ;;
+  port) printf '%s\n' "3000/tcp -> 127.0.0.1:49153" "3000/tcp -> [::1]:49153" \
+    "4318/tcp -> 127.0.0.1:49154" ;;
   ps) if [ -e "$STATE/running" ]; then echo id; fi ;;
   logs) echo "the container's last words" ;;
   rm) rm -f "$STATE/running" ;;
@@ -45,12 +46,21 @@ def runner(seconds: int, command: list[str]) -> list[str]:
 
 
 def environment(state: Path) -> dict[str, str]:
-    return {**os.environ, "PATH": f"{state / 'bin'}:{os.environ['PATH']}", "STATE": str(state)}
+    return {
+        **os.environ,
+        "PATH": f"{state / 'bin'}:{os.environ['PATH']}",
+        "STATE": str(state),
+        "PROBED_ADDR_3000": "127.0.0.1:1",
+    }
 
 
-def run(state: Path, seconds: int, command: list[str]) -> subprocess.CompletedProcess[str]:
+def run(
+    state: Path, seconds: int, command: list[str], probe: str = PROBE
+) -> subprocess.CompletedProcess[str]:
+    arguments = runner(seconds, command)
+    arguments[4] = probe
     return subprocess.run(
-        runner(seconds, command),
+        arguments,
         env=environment(state),
         capture_output=True,
         text=True,
@@ -100,6 +110,15 @@ def test_a_container_that_exits_fails_without_waiting_for_its_bound(tmp_path: Pa
     assert calls(state)[-1].startswith("rm -f observe-test-")
 
 
+def test_a_probe_that_hangs_fails_at_the_bound(tmp_path: Path):
+    state = a_docker(tmp_path)
+
+    result = run(state, 1, ["true"], probe="sleep 600")
+
+    assert result.returncode == 1
+    assert "was not ready within 1s. Its last log lines:" in result.stderr
+
+
 def test_the_command_reads_the_container_s_name_and_addresses_and_its_status_is_the_result(
     tmp_path: Path,
 ):
@@ -127,9 +146,30 @@ def test_term_while_waiting_stops_the_runner_and_removes_the_container(tmp_path:
     )
     assert waiting.stdout is not None
     said = os.read(waiting.stdout.fileno(), 4096).decode()
-    assert said.endswith("ready within 600s"), f"the runner did not start to wait: {said!r}"
+    assert "ready within 600s" in said, f"the runner did not start to wait: {said!r}"
 
     waiting.send_signal(signal.SIGTERM)
 
     assert waiting.wait(timeout=30) == 143
     assert calls(state)[-1].startswith("rm -f observe-test-")
+
+
+def test_two_runners_nest_and_each_passes_its_docker_run_arguments_through(tmp_path: Path):
+    state = a_docker(tmp_path, "ready")
+    seen = state / "seen"
+    inner = [str(RUNNER), "observe-test", "INNER", "600", PROBE.replace("PROBED", "INNER")]
+    inner += ["--platform", "linux/amd64", "another-image", "--"]
+    inner += ["sh", "-c", f'echo "$PROBED_ADDR_4318 $INNER_ADDR_3000 $INNER_CONTAINER" > {seen}']
+
+    result = run(state, 600, inner)
+
+    assert result.returncode == 0, result.stderr
+    outer_address, inner_address, inner_name = seen.read_text().split()
+    assert (outer_address, inner_address) == ("127.0.0.1:49154", "127.0.0.1:49153")
+    runs = [call for call in calls(state) if call.startswith("run ")]
+    assert runs == [
+        f"run -d --name {runs[0].split()[3]} an-image",
+        f"run -d --name {inner_name} --platform linux/amd64 another-image",
+    ]
+    removed = [call for call in calls(state) if call.startswith("rm ")]
+    assert removed == [f"rm -f {inner_name}", f"rm -f {runs[0].split()[3]}"]

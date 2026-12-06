@@ -219,10 +219,9 @@ tier to add to your CI first.
 - **Each tier's container takes an ephemeral port and a name that holds the shell's PID.** With a
   fixed port or name, two checkouts that run a tier at once fail, or one deletes the other's
   database.
-- **A tier that waits on a container starts it through `devtools/with-container.sh`.** Where
-  Docker does not answer, the tier fails at once and says that it needs Docker. The wait has a
-  bound, and a container that exits ends it with its last log lines. `make test` refuses a recipe
-  that starts a detached container itself.
+- **A tier that waits on a container starts it through `devtools/with-container.sh`.** Without
+  Docker the tier fails at once, and a wait that does not end in time fails with the container's
+  last log lines.
 
 ## The comment ban
 

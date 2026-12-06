@@ -165,10 +165,25 @@ def test_only_install_fetches_the_browser():
         )
 
 
-DETACHED = re.compile(
-    r"\bdocker (?:container )?run\b.*?\s(?:-[a-zA-Z]*d[a-zA-Z]*|--detach)(?=\s|$)"
+DOCKER_RUN = re.compile(r"\bdocker (?:container )?run\s+([^;&|]*)")
+DETACH = re.compile(r"-[a-zA-Z]*d[a-zA-Z]*|--detach(?:=true)?")
+TAKES_A_VALUE = re.compile(
+    r"-[a-zA-Z]*[ehlmpuvwc]|--(?!rm$|init$|privileged$|read-only$|tty$|interactive$)[\w-]+"
 )
 WITH_CONTAINER = "devtools/with-container.sh"
+
+
+def detaches(arguments: str) -> bool:
+    """Whether a `docker run` with `arguments` detaches its container. Only the options before
+    the image count: an option after the image belongs to the container's own command."""
+    words = arguments.split()
+    at = 0
+    while at < len(words) and words[at].startswith("-"):
+        if DETACH.fullmatch(words[at]):
+            return True
+        value = at + 1 < len(words) and not words[at + 1].startswith("-")
+        at += 2 if value and TAKES_A_VALUE.fullmatch(words[at]) else 1
+    return False
 
 
 def test_no_recipe_starts_a_container_it_waits_on_itself():
@@ -179,7 +194,8 @@ def test_no_recipe_starts_a_container_it_waits_on_itself():
     found = [
         line.strip()
         for line in joined.splitlines()
-        if line.startswith("\t") and DETACHED.search(line)
+        if line.startswith("\t")
+        and any(detaches(run.group(1)) for run in DOCKER_RUN.finditer(line))
     ]
 
     assert found == [], (
