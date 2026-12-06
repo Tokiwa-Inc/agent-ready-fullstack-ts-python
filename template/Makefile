@@ -83,32 +83,14 @@ OBSERVE_IMAGE = $(shell sed -n 's/^ *image: \(grafana\/otel-lgtm:.*\)$$/\1/p' $(
 OBSERVE_TEST_SUITE = tests/observe
 
 observe-test:
-	@name=observe-test-$$$$; \
-	trap 'docker rm -f $$name >/dev/null 2>&1 || true' EXIT INT TERM; \
-	docker run -d --rm -p 127.0.0.1::3000 -p 127.0.0.1::4318 --name $$name $(OBSERVE_IMAGE) >/dev/null; \
-	grafana=http://$$(docker port $$name 3000/tcp | head -1); \
-	otlp=http://$$(docker port $$name 4318/tcp | head -1); \
-	printf 'otel-lgtm on %s' "$$grafana"; \
-	until docker exec $$name test -f /tmp/ready 2>/dev/null; do printf '.'; sleep 1; done; \
-	echo ' ready'; \
-	cd backend && OBSERVE_GRAFANA_URL=$$grafana OBSERVE_OTLP_URL=$$otlp \
-		uv run --no-sync pytest $(OBSERVE_TEST_SUITE)
+	@devtools/with-container.sh observe-test OBSERVE 120 'docker exec "$$OBSERVE_CONTAINER" test -f /tmp/ready' \
+		-p 127.0.0.1::3000 -p 127.0.0.1::4318 $(OBSERVE_IMAGE) -- sh -c 'cd backend && \
+		OBSERVE_GRAFANA_URL=http://$$OBSERVE_ADDR_3000 OBSERVE_OTLP_URL=http://$$OBSERVE_ADDR_4318 \
+		exec uv run --no-sync pytest "$$1"' sh $(OBSERVE_TEST_SUITE)
 
 test-contract-db:
-	@name=contract-db-$$$$; \
-	trap 'docker rm -f $$name >/dev/null 2>&1 || true' EXIT INT TERM; \
-	docker run -d --rm -p 127.0.0.1::5432 -e POSTGRES_PASSWORD=test --name $$name $(DB_TEST_IMAGE) >/dev/null; \
-	port=$$(docker port $$name 5432/tcp | head -1 | sed 's/.*://'); \
-	printf 'postgres on %s' "$$port"; \
-	until docker exec $$name pg_isready -h 127.0.0.1 -q >/dev/null 2>&1; do printf '.'; sleep 0.5; done; \
-	echo ' ready'; \
-	docker exec -i $$name psql -q -v ON_ERROR_STOP=1 -U postgres < deploy/roles.sql; \
-	docker exec $$name psql -q -v ON_ERROR_STOP=1 -U postgres \
-		-c "ALTER ROLE app_app PASSWORD 'test'" >/dev/null; \
-	(cd backend && DATABASE_OWNER_URL=postgres://postgres:test@127.0.0.1:$$port/postgres \
-		uv run --no-sync python -m app.migrate); \
-	DATABASE_URL=postgres://app_app:test@127.0.0.1:$$port/postgres \
-		sh devtools/contract-test.sh
+	@devtools/with-container.sh test-contract-db DB 60 'docker exec "$$DB_CONTAINER" pg_isready -h 127.0.0.1 -q' \
+		-p 127.0.0.1::5432 -e POSTGRES_PASSWORD=test $(DB_TEST_IMAGE) -- devtools/contract-test-db.sh
 
 migrate:
 	cd backend && uv run --no-sync python -m app.migrate

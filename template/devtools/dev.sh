@@ -35,7 +35,9 @@ cleanup() {
         wait "$pid" 2>/dev/null || true
     done
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 echo "==> backend  http://localhost:$BACKEND_PORT"
 (cd "$here/backend" && own_group uv run uvicorn app.main:app --reload --port "$BACKEND_PORT") &

@@ -165,6 +165,30 @@ def test_only_install_fetches_the_browser():
         )
 
 
+DETACHED = re.compile(
+    r"\bdocker (?:container )?run\b.*?\s(?:-[a-zA-Z]*d[a-zA-Z]*|--detach)(?=\s|$)"
+)
+WITH_CONTAINER = "devtools/with-container.sh"
+
+
+def test_no_recipe_starts_a_container_it_waits_on_itself():
+    """A Makefile recipe starts no detached container. It runs `devtools/with-container.sh`,
+    which fails at once where Docker does not answer and waits within a bound. A one-shot
+    `docker run` that ends with its own command is not detached, and stays allowed."""
+    joined = without_comments(MAKEFILE.read_text(encoding="utf-8").replace("\\\n", " "))
+    found = [
+        line.strip()
+        for line in joined.splitlines()
+        if line.startswith("\t") and DETACHED.search(line)
+    ]
+
+    assert found == [], (
+        f"{found} start a detached container in a recipe. Start it through {WITH_CONTAINER} "
+        f"instead: a recipe runs without `set -e`, so a missing Docker becomes a wait that "
+        f"never ends."
+    )
+
+
 def test_every_tier_still_holds_tests():
     """Each tier is selected by a path rather than by a list of filenames, so a test added to
     one is picked up rather than forgotten. What a path can do instead is stop matching -- an
