@@ -11,16 +11,21 @@ from fastapi.testclient import TestClient
 from starlette.datastructures import State
 from starlette.middleware.gzip import GZipMiddleware
 
+from app.audit_events import acting_as
 from app.deployment import (
     ADMISSION_BURST_ENV,
     OTLP_ENDPOINT_ENV,
     READS_MAX_PARTS_ENV,
     SERVICE_NAME_ENV,
 )
-from app.identity.shared import SENTINEL_TENANT
+from app.deps import database_of
+from app.identity.shared import SENTINEL_PRINCIPAL, SENTINEL_TENANT
 from app.jobs import kinds
 from app.main import ROUTERS
+from app.models import JsonObject
+from app.pacing import yield_now
 from app.store import Database
+from app.store.jobs import Handler, Kinds
 from app.store.memory import MemoryDatabase
 from tests.routed import (
     SharedAppChanged,
@@ -229,3 +234,51 @@ def test_a_shared_app_cannot_keep_another_response_policy(
     monkeypatch.setenv("RESPONSE_MAX_BYTES", "1024")
     with pytest.raises(SharedWithResponseLimits, match="RESPONSE_MAX_BYTES"):
         routed(SHARED, database=database)
+
+
+async def _done(_tenant_id: str, input: JsonObject) -> JsonObject:
+    return input
+
+
+def _job_kinds(_database: MemoryDatabase) -> Kinds:
+    return {"done": Handler(JsonObject, _done)}
+
+
+def _asking_router() -> APIRouter:
+    router = APIRouter()
+
+    @router.post("/ask", status_code=202)
+    async def ask(request: Request) -> JsonObject:
+        with acting_as(SENTINEL_PRINCIPAL.actor):
+            job = await database_of(request).jobs(SENTINEL_TENANT).ask("done", {"ok": True})
+        return {"id": job.id, "state": job.state}
+
+    @router.get("/jobs/{id}")
+    async def read(request: Request, id: str) -> JsonObject:
+        job = await database_of(request).jobs(SENTINEL_TENANT).read(id)
+        assert job is not None
+        return {"id": job.id, "state": job.state, "outcome": job.outcome}
+
+    return router
+
+
+ASKING: Final = _asking_router()
+
+
+def test_a_routed_app_with_held_jobs_keeps_a_job_pending_until_drained() -> None:
+    database = MemoryDatabase(seed_tenant=SENTINEL_TENANT, kinds=_job_kinds)
+    database.hold_jobs()
+    app = routed(ASKING, database=database)
+    with TestClient(app) as client:
+        try:
+            assert client.portal is not None
+            asked = client.post("/ask").json()
+            assert asked["state"] == "pending"
+            client.portal.call(yield_now)
+            assert client.get(f"/jobs/{asked['id']}").json()["state"] == "pending"
+            client.portal.call(database.drained)
+            done = client.get(f"/jobs/{asked['id']}").json()
+            assert (done["state"], done["outcome"]) == ("done", {"ok": True})
+        finally:
+            assert client.portal is not None
+            client.portal.call(database.close)

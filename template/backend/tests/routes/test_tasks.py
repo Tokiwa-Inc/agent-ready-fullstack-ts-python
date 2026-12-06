@@ -26,8 +26,15 @@ from tests.routed import routed
 def client(database: Database) -> Iterator[TestClient]:
     """A fresh substrate per test, which is what replaced the store's `reset()`. That is why no
     production interface here carries a test-only method."""
+    if isinstance(database, MemoryDatabase):
+        database.hold_jobs()
     with TestClient(routed(tenant.router, database=database)) as fresh:
-        yield fresh
+        try:
+            yield fresh
+        finally:
+            if isinstance(database, MemoryDatabase):
+                assert fresh.portal is not None
+                fresh.portal.call(database.close)
 
 
 def test_lists_seed_tasks(client: TestClient) -> None:
@@ -118,6 +125,7 @@ def test_closing_a_task_asks_for_a_job_that_marks_it_done(
 
     assert response.status_code == 202
     assert response.json()["state"] == "pending"
+    assert client.get(f"/jobs/{response.json()['id']}").json()["state"] == "pending"
     assert isinstance(database, MemoryDatabase)
     assert client.portal is not None
     client.portal.call(database.drained)

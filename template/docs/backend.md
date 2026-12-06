@@ -128,9 +128,14 @@ backend/
   job. Ask with `once_per=key` for work that many writes ask for, such as a value derived from
   rows. A job of that key that waits for its first claim takes each later ask. An ask after the
   claim writes a new job. The browser reads `GET /jobs/{id}` again until the job is `done` or
-  `dead`. On Postgres the
-  worker process, `python -m app.worker`, runs it as the actor that asked. A job runs at least
-  once, so a handler does on a second run what it did on the first. A handler that raises is
+  `dead`. On Postgres the worker process, `python -m app.worker`, runs it as the actor that asked.
+  `MemoryDatabase` binds `asked`, `drained`, `close`, and `on_its_loop` to one event loop. A
+  call from a second event loop raises `UsedFromAnotherEventLoop`. A test driving a `TestClient`
+  runs async calls against its database through `client.portal.call(...)`. Fixture teardown closes
+  `MemoryDatabase` through `client.portal.call(database.close)`. Route-test fixtures call
+  `database.hold_jobs()` or build `MemoryDatabase(..., hold_jobs=True)`. Held jobs then wait for
+  `client.portal.call(database.drained)` instead of racing with setup or later requests. A job
+  runs at least once, so a handler does on a second run what it did on the first. A handler that raises is
   tried again, and after `MAX_ATTEMPTS` attempts the job is `dead`. An input and an outcome are
   JSON that `jsonb` can hold: an input that cannot raises `UnstorableJson`, which the route
   answers with `UnstorableInput`, and an outcome that cannot fails its attempt.
