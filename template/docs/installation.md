@@ -1349,6 +1349,27 @@ What to expect, because it is not all free:
     conflict there. Keep the three lines: `trap cleanup EXIT`, `trap 'exit 130' INT` and
     `trap 'exit 143' TERM`.
 
+- **From 0.131.0 `MemoryDatabase` binds to one event loop and adds opt-in held jobs.**
+  `MemoryDatabase` raises `UsedFromAnotherEventLoop` when `asked`, `drained`, `close`, or
+  `on_its_loop()` runs on a second event loop. `MemoryDatabase(..., hold_jobs=True)` and
+  `database.hold_jobs()` hold asked jobs until `MemoryDatabase.drained()` runs. Before you take
+  this update into an existing project, check your tests for calls from a second event loop. After
+  the update:
+  - Move each `asyncio.run(...)` call, and each `async def` test that awaits a `TestClient`'s
+    database directly, onto `client.portal.call(...)`.
+  - Call `database.hold_jobs()` in route-test `client` fixtures, or pass `hold_jobs=True` when you
+    build `MemoryDatabase`. `tests/routes/test_tasks.py` and `tests/test_routed.py` show the
+    pattern. Add `client.portal.call(database.drained)` where a test expects a job to finish before
+    the next request. Keep `hold_jobs=False` where a test reads a job while it runs.
+  - Close `MemoryDatabase` through `client.portal.call(database.close)` in route-test fixture
+    teardown. That drops held jobs and checks the event loop.
+  - Call `database.on_its_loop()` from any memory store of yours that keeps `asyncio` locks or
+    listeners.
+  - In `docs/backend.md`, take the template's bullet that starts "Make a wait past the budget a
+    job".
+  [adr/template/0027](adr/template/0027-work-that-outlives-its-request-is-a-job-that-a-worker-process-claims.md)
+  says why.
+
 **If you deleted an entry from `ddl.py`, read this before updating.** Deleting one used to be
 silent. It is not any more: every database that applied that entry reports a key your build no
 longer carries. The `serving` log line names the key, and `make schema` refuses to forget it.

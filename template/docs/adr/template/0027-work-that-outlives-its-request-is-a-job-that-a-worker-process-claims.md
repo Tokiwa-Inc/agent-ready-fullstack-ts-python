@@ -176,10 +176,15 @@ More CPU for the same process does not help. One event loop uses one core.
   The other live contract runs are on the memory substrate, which runs its own jobs. On a
   machine with no Docker, the gate runs neither, and says so. In a project that declined the
   example, only the second test crosses a process.
-- **The memory substrate runs its own jobs.** `MemoryDatabase` holds its rows in the memory of
-  one process, so no other process can claim them. It runs each job after the write that asks
-  for it, in that process, through the handler in `app/jobs.py`. A route test waits for each job
-  with `MemoryDatabase.drained()`. No variable chooses this. The substrate does.
+- **The memory substrate runs its own jobs on one event loop.** `MemoryDatabase` holds its rows in
+  the memory of one process, so no other process can claim them. `asked`, `drained`, `close`, and
+  `on_its_loop` bind to one event loop. A call from a second event loop raises
+  `UsedFromAnotherEventLoop`. By default, `MemoryDatabase` runs each job at once after the write
+  that asks for it. It runs the handler in `app/jobs.py`. `MemoryDatabase(..., hold_jobs=True)`
+  and `database.hold_jobs()` hold jobs until `drained()` runs. Route-test fixtures hold jobs so
+  jobs do not race with setup or later requests. `tests/routes/test_tasks.py` and
+  `tests/test_routed.py` do this. `tests/store/test_jobs_contract.py` holds `MemoryDatabase` to
+  one event loop and held jobs. No variable chooses this. The substrate does.
 - **`JobsContract` in `tests/jobs_contract.py` holds the contract once.** Each binding runs it,
   as `TaskStoreContract` does for the stores. What only Postgres keeps, the lease, the wake and
   the fence, is in `tests/integration/test_jobs_on_postgres.py`.

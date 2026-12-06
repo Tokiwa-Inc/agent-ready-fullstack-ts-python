@@ -26,7 +26,8 @@ class Asks:
 
 @contextmanager
 def asks_counted(database: MemoryDatabase) -> Generator[Asks]:
-    """Count each ask of a job on `database` inside the block. Each job that is asked for runs."""
+    """Count each ask of a job on `database` inside the block. Each ask still reaches
+    `database.asked`, so jobs run or wait for `drained` as `database` is configured."""
     asks = Asks()
     asked = database.asked
 
@@ -59,7 +60,7 @@ def asks_held(database: MemoryDatabase) -> Generator[Asks]:
 
 async def asks_of(database: MemoryDatabase, work: Callable[[], Awaitable[object]]) -> int:
     """How many jobs `work` asks for on `database`, with the jobs that those jobs ask, through each
-    chain. Waits first for each job that already runs, and then for each job that `work` started.
+    chain. Drains existing running and held jobs first, and then drains every job that `work` asked.
     Raises `JobsStillAsking` as `MemoryDatabase.drained` does."""
     await database.drained()
     with asks_counted(database) as asks:

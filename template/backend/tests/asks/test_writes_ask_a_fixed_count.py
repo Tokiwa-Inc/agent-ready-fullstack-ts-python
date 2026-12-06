@@ -44,6 +44,7 @@ def asks_of_writes(
     """How many jobs each request of `sent` asked in `tenant_id`, sent in the order of `sent`,
     with the jobs that those jobs asked. Fails on a request that does not answer a `2xx`."""
     portal = portal_of(client)
+    portal.call(database.drained)
     found: dict[str, int] = {}
     with principal_of(client, tenant_id):
         for route, request in sent.items():
@@ -90,16 +91,21 @@ def filled_tenant(client: TestClient, database: MemoryDatabase, rows: int) -> st
 def test_no_write_route_asks_more_jobs_past_a_page_than_at_one_row(
     app_state: dict[str, object],
 ) -> None:
-    database = MemoryDatabase(seed_tenant=SENTINEL_TENANT, kinds=with_contract_kinds)
+    database = MemoryDatabase(
+        seed_tenant=SENTINEL_TENANT, kinds=with_contract_kinds, hold_jobs=True
+    )
     with TestClient(routed(*ROUTERS, database=database, **app_state)) as client:
-        one = filled_tenant(client, database, 1)
-        page = filled_tenant(client, database, ROWS)
-        at_one = asks_of_writes(
-            client, database, one, portal_of(client).call(writes, database, one)
-        )
-        past_a_page = asks_of_writes(
-            client, database, page, portal_of(client).call(writes, database, page)
-        )
+        try:
+            one = filled_tenant(client, database, 1)
+            page = filled_tenant(client, database, ROWS)
+            at_one = asks_of_writes(
+                client, database, one, portal_of(client).call(writes, database, one)
+            )
+            past_a_page = asks_of_writes(
+                client, database, page, portal_of(client).call(writes, database, page)
+            )
+        finally:
+            portal_of(client).call(database.close)
 
     unsent = sorted(set(WRITES_ASK_MORE_JOBS) - set(at_one))
     grew, grew_in_vain = against_the_list(grown(at_one, past_a_page), WRITES_ASK_MORE_JOBS)
@@ -186,14 +192,17 @@ PLANTED: Final = (ASKS_ONE_TWICE, ASKS_IN_A_JOB)
 
 
 def test_a_job_for_each_row_two_jobs_away_and_an_ask_that_once_per_takes_are_counted() -> None:
-    database = MemoryDatabase(seed_tenant=SENTINEL_TENANT, kinds=planted_kinds)
+    database = MemoryDatabase(seed_tenant=SENTINEL_TENANT, kinds=planted_kinds, hold_jobs=True)
     routers = [asking(kind) for kind in PLANTED]
     sent = {f"POST {path_of(kind)}": Sent(path_of(kind)) for kind in PLANTED}
     with TestClient(assembled(*routers, database=database)) as client:
-        one = filled_tenant(client, database, 1)
-        page = filled_tenant(client, database, ROWS)
-        at_one = asks_of_writes(client, database, one, sent)
-        past_a_page = asks_of_writes(client, database, page, sent)
+        try:
+            one = filled_tenant(client, database, 1)
+            page = filled_tenant(client, database, ROWS)
+            at_one = asks_of_writes(client, database, one, sent)
+            past_a_page = asks_of_writes(client, database, page, sent)
+        finally:
+            portal_of(client).call(database.close)
 
     assert at_one == {
         f"POST {path_of(ASKS_ONE_TWICE)}": 3,
@@ -203,13 +212,15 @@ def test_a_job_for_each_row_two_jobs_away_and_an_ask_that_once_per_takes_are_cou
 
 
 def test_a_job_that_asks_itself_again_fails_the_count_and_does_not_hang() -> None:
-    database = MemoryDatabase(seed_tenant=SENTINEL_TENANT, kinds=planted_kinds)
+    database = MemoryDatabase(seed_tenant=SENTINEL_TENANT, kinds=planted_kinds, hold_jobs=True)
     with TestClient(assembled(asking(ASKS_AGAIN), database=database)) as client:
-        tenant_id = filled_tenant(client, database, 1)
-        sent = {f"POST {path_of(ASKS_AGAIN)}": Sent(path_of(ASKS_AGAIN))}
-        with pytest.raises(JobsStillAsking, match=ASKS_AGAIN):
-            _ = asks_of_writes(client, database, tenant_id, sent)
-        portal_of(client).call(database.close)
+        try:
+            tenant_id = filled_tenant(client, database, 1)
+            sent = {f"POST {path_of(ASKS_AGAIN)}": Sent(path_of(ASKS_AGAIN))}
+            with pytest.raises(JobsStillAsking, match=ASKS_AGAIN):
+                _ = asks_of_writes(client, database, tenant_id, sent)
+        finally:
+            portal_of(client).call(database.close)
 
 
 async def nothing() -> None:

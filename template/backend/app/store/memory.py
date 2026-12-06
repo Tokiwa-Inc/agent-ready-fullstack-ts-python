@@ -13,7 +13,7 @@ import asyncio
 from collections.abc import Callable
 from contextvars import Context
 from datetime import UTC, datetime
-from typing import Final
+from typing import Final, NamedTuple
 
 from app import log
 from app.audit_events import AuditEventPage, RecordedAuditEvent, RequestEvent, acting_as
@@ -64,6 +64,18 @@ next job."""
 
 class JobsStillAsking(RuntimeError):
     """Jobs still ran after `MemoryDatabase.drained` waited for a chain of `LONGEST_CHAIN` jobs."""
+
+
+class UsedFromAnotherEventLoop(RuntimeError):
+    """`MemoryDatabase` ran a job operation or `on_its_loop` from a second event loop."""
+
+
+class _HeldJob(NamedTuple):
+    tenant_id: str
+    job: Job
+    handler: Handler
+    asked: Asked
+    once: tuple[str, str, bytes] | None
 
 
 SEED: tuple[tuple[str, str, bool], ...] = (
@@ -202,13 +214,20 @@ class MemoryDatabase:
     It runs each job it is asked for, in this process, through the handlers that `kinds(self)`
     builds: no other process can see its rows, so no worker could claim one. A job runs outside
     every request, as the actor that asked, inside `in_a_job` as on Postgres, and is tried again
-    at once when it fails.
+    at once when it fails. `asked`, `drained`, `close`, and `on_its_loop` run on one event loop.
+    Jobs run at once unless `hold_jobs` holds them until `drained` runs.
     `docs/adr/template/0027`.
     """
 
     name: str = "memory"
 
-    def __init__(self, seed_tenant: str, *, kinds: Callable[["MemoryDatabase"], Kinds]) -> None:
+    def __init__(
+        self,
+        seed_tenant: str,
+        *,
+        kinds: Callable[["MemoryDatabase"], Kinds],
+        hold_jobs: bool = False,
+    ) -> None:
         self._tenants: dict[str, list[Task]] = {
             seed_tenant: [Task(id=id, title=title, done=done) for id, title, done in SEED]
         }
@@ -218,8 +237,29 @@ class MemoryDatabase:
         self._jobs: dict[str, dict[str, Job]] = {}
         self._asked: list[int] = [0]
         self._running: set[asyncio.Task[None]] = set()
+        self._held: list[_HeldJob] = []
+        self._hold_jobs: bool = hold_jobs
+        self._loop: asyncio.AbstractEventLoop | None = None
         self._waiting: dict[tuple[str, str, bytes], tuple[str, str]] = {}
         self._kinds: Kinds = kinds(self)
+
+    def hold_jobs(self) -> None:
+        """Hold jobs that `asked` creates until `drained` runs, rather than starting each at
+        once."""
+        self._hold_jobs = True
+
+    def on_its_loop(self) -> asyncio.AbstractEventLoop:
+        """Return this substrate's event loop, binding it on the first call. Raises
+        `UsedFromAnotherEventLoop` on a second event loop."""
+        running = asyncio.get_running_loop()
+        if self._loop is None:
+            self._loop = running
+        elif self._loop is not running:
+            raise UsedFromAnotherEventLoop(
+                "This `MemoryDatabase` already runs on another event loop. Run every async call "
+                "against it on that event loop. With `TestClient`, use `client.portal.call(...)`."
+            )
+        return running
 
     def store(self, tenant_id: str) -> TaskStore:
         _refuse_unset_or_another(tenant_id)
@@ -236,10 +276,12 @@ class MemoryDatabase:
     def asked(
         self, tenant_id: str, kind: str, input: JsonObject, *, once_per: str | None = None
     ) -> Job:
-        """Write a job of `kind` in `tenant_id`, and start it in this process, outside every
-        request, as the actor that asked. Returns the job, `pending`. With `once_per`, a job of
-        `kind` with that key that waits for its first claim takes the ask, as `Jobs.ask` says.
-        Here a job waits for its first claim until it starts."""
+        """Write a job of `kind` in `tenant_id`, and start or hold it in this process, outside
+        every request, as the actor that asked. Returns the job, `pending`. With `once_per`, a
+        job of `kind` with that key that waits for its first claim takes the ask, as `Jobs.ask`
+        says. Here a job waits for its first claim until it starts. Raises
+        `UsedFromAnotherEventLoop` on a second event loop."""
+        loop = self.on_its_loop()
         handler = handler_of(self._kinds, kind)
         actor = asker()
         written = handler.written(input)
@@ -254,12 +296,37 @@ class MemoryDatabase:
         self._jobs.setdefault(tenant_id, {})[job.id] = job
         if once is not None:
             self._waiting[once] = (job.id, stored)
-        run = self._run(tenant_id, job, handler, Asked(input=written, actor=actor), once)
-        task = asyncio.get_running_loop().create_task(run, name=f"job {kind}", context=Context())
+        held = _HeldJob(tenant_id, job, handler, Asked(input=written, actor=actor), once)
+        if self._hold_jobs:
+            self._held.append(held)
+        else:
+            self._start_job(held, loop)
+        return job.model_copy(deep=True)
+
+    def _start_job(self, held: _HeldJob, loop: asyncio.AbstractEventLoop) -> None:
+        run = self._run(held.tenant_id, held.job, held.handler, held.asked, held.once)
+        task = loop.create_task(run, name=f"job {held.job.kind}", context=Context())
         self._running.add(task)
         task.add_done_callback(self._running.discard)
-        task.add_done_callback(lambda _: self._no_longer_waiting(once, job.id))
-        return job.model_copy(deep=True)
+        task.add_done_callback(lambda _: self._no_longer_waiting(held.once, held.job.id))
+
+    def _start_held(self, loop: asyncio.AbstractEventLoop) -> None:
+        held_jobs = self._held
+        self._held = []
+        for held in held_jobs:
+            self._start_job(held, loop)
+
+    def _drop_held(self) -> None:
+        held_jobs = self._held
+        self._held = []
+        for held in held_jobs:
+            self._no_longer_waiting(held.once, held.job.id)
+
+    def _still_asking(self) -> list[str]:
+        return sorted(
+            {one.get_name() for one in self._running if not one.done()}
+            | {f"job {held.job.kind}" for held in self._held}
+        )
 
     def _no_longer_waiting(self, once: tuple[str, str, bytes] | None, id: str) -> None:
         if once is not None and once in self._waiting and self._waiting[once][0] == id:
@@ -271,18 +338,23 @@ class MemoryDatabase:
         return None if held is None else held.model_copy(deep=True)
 
     async def drained(self) -> None:
-        """Wait until every job this substrate started has ended, the jobs those started
-        included. Raises `JobsStillAsking` when jobs still run after a chain of `LONGEST_CHAIN`
-        jobs, as a job that asks itself again does."""
+        """Wait until every job this substrate started or held has ended, the jobs those asked
+        included. Raises `JobsStillAsking` when jobs still remain after a chain of `LONGEST_CHAIN`
+        jobs, as a job that asks itself again does. Raises `UsedFromAnotherEventLoop` on a second
+        event loop."""
+        loop = self.on_its_loop()
         for _ in range(LONGEST_CHAIN):
-            await asyncio.gather(*self._running)
-            if all(task.done() for task in self._running):
+            self._start_held(loop)
+            running = [one for one in self._running if not one.done()]
+            if not running:
                 return
-        running = sorted({task.get_name() for task in self._running if not task.done()})
-        raise JobsStillAsking(
-            f"{running} still run after a chain of {LONGEST_CHAIN} jobs, each asked by the one "
-            f"before. A job asks a job that asks again, with no end."
-        )
+            await asyncio.gather(*running)
+        still = self._still_asking()
+        if still:
+            raise JobsStillAsking(
+                f"{still} still run after a chain of {LONGEST_CHAIN} jobs, each asked by the "
+                f"one before. A job asks a job that asks again, with no end."
+            )
 
     async def _run(
         self,
@@ -338,7 +410,11 @@ class MemoryDatabase:
         return known_version()
 
     async def close(self) -> None:
-        """Cancel each job that still runs, and wait until each has ended."""
+        """Cancel each job that still runs, and wait until each has ended. Drop held jobs that
+        have not started, and clear their `once_per` keys. Raises `UsedFromAnotherEventLoop` on a
+        second event loop."""
+        _ = self.on_its_loop()
+        self._drop_held()
         running = list(self._running)
         for task in running:
             _ = task.cancel()
