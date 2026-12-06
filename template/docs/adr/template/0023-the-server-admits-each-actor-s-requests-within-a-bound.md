@@ -93,6 +93,11 @@ or a tab that runs old code, is a client that the server cannot trust.
   open calls `admission.stream(request, actor)` before it answers. Its request place comes back
   when the response starts, so a stream never holds a place among the requests.
   `test_an_open_stream_holds_a_stream_place_and_no_request_place` holds this.
+- **A stream's response ends when the route ends it or when the server learns that the client
+  left.** A proxy that does not pass a disconnect on hides the second. Cloud Run, which sends
+  HTTP/1.1 to the container, is such a proxy: a client closed a stream after 5 s, and the stream
+  held its place for 308 s, its whole lifetime. A ping on the stream does not help, because the
+  proxy takes each write. Behind such a proxy a stream holds its place until its own time limit.
 - **The count is per process.** A deployment of `DATABASE_INSTANCES` processes admits up to that
   many times each limit for one actor. [0022](0022-the-connections-of-every-process-fit-inside-max-connections.md)
   makes that number a declared bound. So the rate one actor gets across the deployment is
@@ -181,5 +186,9 @@ or a tab that runs old code, is a client that the server cannot trust.
   requests short in that case, and the edge is the place for a bound across the deployment.
 - A route whose response stays open and that does not call `admission.stream` holds no stream
   place. Nothing detects that.
+- Behind a proxy that does not pass a disconnect on, `streams` counts the streams an actor opened
+  in one stream lifetime, not the streams it has open. A reload, a navigation and a closed tab each
+  leave their stream's place held. An actor that opens more streams than `streams` in one lifetime
+  gets a `429` for the next one, and the screen that opens it gets no server events.
 - An unauthenticated request that the identity seam refuses is not counted. Only the edge limits
   it.
