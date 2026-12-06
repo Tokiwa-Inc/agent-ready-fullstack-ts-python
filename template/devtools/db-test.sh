@@ -7,7 +7,7 @@ suite=$2
 with_docker() {
     exec devtools/with-container.sh db-test DB 60 'docker exec "$DB_CONTAINER" pg_isready -h 127.0.0.1 -q' \
         -p 127.0.0.1::5432 -e POSTGRES_PASSWORD=test "$image" -- \
-        sh -c 'cd backend && TEST_DATABASE_URL="postgres://postgres:test@$DB_ADDR_5432/postgres" exec uv run --no-sync pytest "$1"' \
+        sh -c 'cd backend && PGPASSWORD=test TEST_DATABASE_URL="postgres://postgres@$DB_ADDR_5432/postgres" exec uv run --no-sync pytest "$1"' \
         sh "$suite"
 }
 

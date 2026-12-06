@@ -640,7 +640,65 @@ need_exec devtools/worktree-tree.sh
 need_exec devtools/hold-the-gate.pl
 need_exec devtools/cpus.sh
 need_exec devtools/watch-memory.pl
-need_grep 'DATABASE_URL="postgres://app_app' devtools/contract-test-db.sh "The contract suite on Postgres serves as the application role. A superuser bypasses every policy, so the suite would pass against a database with no isolation."
+need_grep 'DATABASE_URL="postgres://app_app@' devtools/contract-test-db.sh "The contract suite on Postgres serves as the application role, with its password in PGPASSWORD rather than in the URL. A superuser bypasses every policy. A password in a URL with a variable host fails pre-push secret scans."
+EMBEDDED_STATUS=0
+python3 - <<'PY' || EMBEDDED_STATUS=$?
+import re
+import sys
+import tempfile
+from pathlib import Path
+
+EMBEDDED = re.compile(r"postgres(?:ql)?://[^/?#@:\s]*:[^/?#@\s]+@")
+
+
+def scan(root: Path) -> list[str]:
+    return [
+        f"{path}:{number}: {line.strip()}"
+        for path in sorted(root.rglob("*"))
+        if path.is_file()
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
+        if EMBEDDED.search(line)
+    ]
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    probe = Path(tmp)
+    bad = probe / "bad.sh"
+    bad_lines = [
+        ":".join(("postgres://postgres", "test@$DB_ADDR_5432/postgres")),
+        ":".join(("postgresql://app_app", "test@127.0.0.1:5432/postgres")),
+    ]
+    bad.write_text("\n".join(bad_lines) + "\n", encoding="utf-8")
+    clean = probe / "clean.sh"
+    clean.write_text(
+        "\n".join([
+            "postgres://app_app@$DB_ADDR_5432/postgres",
+            "postgresql://postgres@/postgres?host=/tmp/db",
+            "postgres://127.0.0.1:5432/postgres?x=a@b",
+        ])
+        + "\n",
+        encoding="utf-8",
+    )
+    seen = scan(probe)
+    if len(seen) != len(bad_lines) or not all(line.startswith(f"{bad}:") for line in seen):
+        print(
+            f"check: self-test expected {len(bad_lines)} hits in {bad}, saw {seen}",
+            file=sys.stderr,
+        )
+        sys.exit(2)
+
+root = Path("devtools")
+for expected in ("contract-test-db.sh", "db-test.sh"):
+    if not (root / expected).is_file():
+        print(f"check: {root / expected} is missing", file=sys.stderr)
+        sys.exit(2)
+found = scan(root)
+for item in found:
+    print(item, file=sys.stderr)
+sys.exit(3 if found else 0)
+PY
+[ "$EMBEDDED_STATUS" -ne 3 ] || fail "a script under devtools/ embeds a password in a Postgres URL. Pass it through PGPASSWORD instead: a password in a URL with a variable host fails pre-push secret scans."
+[ "$EMBEDDED_STATUS" -eq 0 ] || fail "the check of Postgres passwords under devtools/ could not run or failed its self-test."
 need backend/tests/test_gate.py
 need_grep '^norecursedirs = \["integration", "observe"\]' backend/pyproject.toml "A test that needs a server lives in a tier. A test that skips itself exits 0 like a test that passed."
 for banned in logging structlog opentelemetry; do
