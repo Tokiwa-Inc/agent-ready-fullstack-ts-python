@@ -2,9 +2,10 @@
 set read of a turn in one block. `docs/adr/template/0032`."""
 
 import asyncio
-from collections.abc import AsyncGenerator, Mapping, Sequence
+from collections.abc import AsyncGenerator, Coroutine, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
+from typing import Any
 
 import pytest
 from fastapi import FastAPI
@@ -124,14 +125,23 @@ async def test_a_key_asked_after_its_turn_started_waits_for_the_next_unit() -> N
     assert (units.opened, units.most_open) == (2, 1)
 
 
+async def _load_or_error[E: Exception, T](work: Coroutine[Any, Any, T], expected: type[E]) -> T | E:
+    try:
+        return await work
+    except expected as error:
+        return error
+
+
 async def test_a_key_whose_answer_is_a_failure_fails_only_its_own_callers() -> None:
     units = Units()
     with loading():
         loader = loader_of("t", units.unit)
-        answered = await asyncio.gather(
-            *(loader.load(unreadable_at_two, key) for key in (1, 2, 3)),
-            return_exceptions=True,
-        )
+        async with asyncio.TaskGroup() as group:
+            tasks = [
+                group.create_task(_load_or_error(loader.load(unreadable_at_two, key), Unreadable))
+                for key in (1, 2, 3)
+            ]
+        answered = [task.result() for task in tasks]
         names = await at_once(loader, named, [1, 2])
 
     assert answered[0::2] == [1, 3]
@@ -145,11 +155,12 @@ async def test_a_set_read_that_answers_other_keys_fails_each_caller() -> None:
     units = Units()
     with loading():
         loader = loader_of("t", units.unit)
-        answered = await asyncio.gather(
-            loader.load(answers_one_less, 1),
-            loader.load(answers_one_less, 2),
-            return_exceptions=True,
-        )
+        async with asyncio.TaskGroup() as group:
+            first = group.create_task(_load_or_error(loader.load(answers_one_less, 1), NotAnswered))
+            second = group.create_task(
+                _load_or_error(loader.load(answers_one_less, 2), NotAnswered)
+            )
+        answered = [first.result(), second.result()]
 
     assert [type(answer) for answer in answered] == [NotAnswered, NotAnswered]
     assert "answers_one_less answered no value for ['1']" in str(answered[0])

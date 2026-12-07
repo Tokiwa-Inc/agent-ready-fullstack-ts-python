@@ -455,9 +455,12 @@ async def test_asks_once_per_a_key_at_the_same_time_are_one_job(
 ) -> None:
     jobs = opened(ends_at_once).jobs(SENTINEL_TENANT)
 
-    asked = await asyncio.gather(
-        *(jobs.ask(A_KIND, {"key": "at once"}, once_per="at once") for _ in range(8))
-    )
+    async with asyncio.TaskGroup() as group:
+        tasks = [
+            group.create_task(jobs.ask(A_KIND, {"key": "at once"}, once_per="at once"))
+            for _ in range(8)
+        ]
+    asked = [task.result() for task in tasks]
 
     assert len({job.id for job in asked}) == 1
 

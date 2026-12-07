@@ -348,7 +348,9 @@ class MemoryDatabase:
             running = [one for one in self._running if not one.done()]
             if not running:
                 return
-            await asyncio.gather(*running)
+            _ = await asyncio.wait(running)
+            for task in running:
+                _ = task.result()
         still = self._still_asking()
         if still:
             raise JobsStillAsking(

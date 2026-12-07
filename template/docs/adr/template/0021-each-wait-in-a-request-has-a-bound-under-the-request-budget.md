@@ -54,11 +54,13 @@ beside the requests: a request that joins it waits as long as the work.
   runs on holds the event loop with no request in flight. Each run is in a request,
   whoever starts it, because a request may join it. Each failure writes `shared work failed`, and
   each cancellation `shared work cancelled`. `cancel_beside` cancels a run still in flight.
-- **ruff refuses `asyncio.create_task`, `asyncio.ensure_future` and FastAPI's `BackgroundTasks`.**
-  Each is in `banned-api` in `pyproject.toml`, and each message names jobs and `beside`. The
-  messages for `create_task` and `ensure_future` also name `SharedWork` and
-  `asyncio.TaskGroup`. A task they start is still in its request. A loop that the lifespan starts is in a module the project names
-  in `per-file-ignores`, because the lifespan is not in a request.
+- **ruff refuses `asyncio.create_task`, `asyncio.ensure_future`, `asyncio.gather` and
+  FastAPI's `BackgroundTasks`.**
+  Each is in `banned-api` in `pyproject.toml`. The messages for `create_task` and `ensure_future`
+  name jobs, `beside`, `SharedWork` and `asyncio.TaskGroup`, and the message for `gather` names
+  `asyncio.TaskGroup` and `asyncio.wait`. A task that `create_task`, `ensure_future` or
+  `BackgroundTasks` starts is still in its request. A loop that the lifespan starts is in a module
+  the project names in `per-file-ignores`, because the lifespan is not in a request.
 - **The template ships no stream.** The record of the work and its settling are the jobs of
   0027.
 - **Postgres is held at start, not through the seam.** `wiring.build_timeouts` refuses to start

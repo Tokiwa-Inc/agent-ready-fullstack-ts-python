@@ -1539,7 +1539,7 @@ printf '%s\n' "$out" | grep -q 'reportCallIssue' || {
     exit 1
 }
 
-echo "==> assert the lint refuses work beside the requests with no bound, and a loop of sleeps"
+echo "==> assert the lint refuses work beside the requests with no bound, a loop of sleeps, and asyncio.gather"
 cat >backend/app/planted_waits.py <<'PY'
 import asyncio
 
@@ -1554,11 +1554,25 @@ async def polls_its_own_rows() -> None:
 def starts_long_work() -> None:
     _ = beside(polls_its_own_rows(), name="a poll")
 PY
+cat >backend/app/planted_gather.py <<'PY'
+import asyncio
+
+
+async def one() -> None:
+    return None
+
+
+async def runs_together() -> None:
+    _ = await asyncio.gather(one(), one())
+PY
 slept="$(cd backend && uv run --no-sync ruff check app/planted_waits.py 2>&1)" && sleep_refused=no || sleep_refused=yes
+gathered="$(cd backend && uv run --no-sync ruff check app/planted_gather.py 2>&1)" && gather_refused=no || gather_refused=yes
 unbounded="$(cd backend && uv run --no-sync basedpyright app/planted_waits.py 2>&1)" && bound_refused=no || bound_refused=yes
-rm backend/app/planted_waits.py
+rm backend/app/planted_waits.py backend/app/planted_gather.py
 [ "$sleep_refused" = yes ] || fail "ruff passed a bare asyncio.sleep in app/. A loop of sleeps on rows this system writes is the poll that docs/adr/template/0027 replaces with a wake."
 printf '%s\n' "$slept" | grep -q 'app.pacing' || { printf '%s\n' "$slept" >&2; fail "ruff refused the sleep, but its message does not name app.pacing"; }
+[ "$gather_refused" = yes ] || fail "ruff passed asyncio.gather in app/. Concurrent work belongs in an asyncio.TaskGroup."
+printf '%s\n' "$gathered" | grep -q 'asyncio.TaskGroup' || { printf '%s\n' "$gathered" >&2; fail "ruff refused asyncio.gather, but its message does not name asyncio.TaskGroup"; }
 [ "$bound_refused" = yes ] || fail "basedpyright passed app.waits.beside with no within=. Without a bound, beside is the home of long work again."
 printf '%s\n' "$unbounded" | grep -q 'within' || { printf '%s\n' "$unbounded" >&2; fail "basedpyright refused the planted module, but not for the missing within="; }
 

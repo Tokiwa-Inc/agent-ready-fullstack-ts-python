@@ -172,10 +172,12 @@ backend/
   flight at shutdown, and the WARNING line `shared work cancelled` names it.
 - **Each task has one of five homes.** Work that waits past the budget is a job. Short work the
   caller does not wait for goes in `beside`. Work a caller awaits together goes in an
-  `asyncio.TaskGroup`, and so does an `asyncio.gather` without
-  `return_exceptions=True`: it leaves the others running after the first failure. Work several
-  callers await at once goes in `SharedWork`. A loop that the lifespan starts and stops in its own
-  order goes in one module of yours, named in the `per-file-ignores` of `pyproject.toml` as
+  `asyncio.TaskGroup`, catching an expected failure at its own item when other items must finish.
+  Wait on existing tasks with `asyncio.wait`. ruff refuses `asyncio.gather`: unawaited calls
+  schedule unstructured tasks, bare calls orphan siblings on the first error, and
+  `return_exceptions=True` catches `BaseException` (including `CancelledError`) into droppable
+  values. Work several callers await at once goes in `SharedWork`. A loop that the lifespan starts
+  and stops in its own order goes in one module of yours, named in the `per-file-ignores` of `pyproject.toml` as
   `["TID251"]`, with its reason. That entry also lets the module import `logging` and the other
   banned modules and a bare sleep, so keep it to the loops. A loop paces itself with
   `app.pacing.every` all the same, and a loop that waits on rows this system writes waits on a
