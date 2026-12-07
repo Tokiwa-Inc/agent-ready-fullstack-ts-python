@@ -1370,6 +1370,21 @@ What to expect, because it is not all free:
   [adr/template/0027](adr/template/0027-work-that-outlives-its-request-is-a-job-that-a-worker-process-claims.md)
   says why.
 
+- **From 0.132.0 each pytest worker in `make db-test` clones each test's database from one
+  session template instead of running `apply_schema` per test.** `devtools/db-test.sh` also passes
+  `--no-sync`, disables `fsync`, `synchronous_commit`, `full_page_writes`, `jit`, and
+  `autovacuum`, and sets `max_wal_size=2GB` and `checkpoint_timeout=1h` on the throwaway server.
+  After the update:
+  - If you pass `TEST_DATABASE_URL`, connect as a superuser (capable of creating and dropping
+    databases and roles, terminating sessions, and bypassing row-level security). A role without
+    `CREATEDB` (such as one scoped to one existing database) now fails.
+  - Any test of yours that sets `ALTER ROLE ... CONNECTION LIMIT` on `provisioned.app` must
+    restore `CONNECTION LIMIT -1` in `finally`, because tests in one worker share that role.
+  - Any query of `pg_stat_activity` that filters by `provisioned.app` must also filter by
+    `datname = current_database()`.
+  - If you moved `backend/tests/integration/conftest.py`, Copier does not follow the move; port
+    the template database fixture to your copy by hand.
+
 **If you deleted an entry from `ddl.py`, read this before updating.** Deleting one used to be
 silent. It is not any more: every database that applied that entry reports a key your build no
 longer carries. The `serving` log line names the key, and `make schema` refuses to forget it.

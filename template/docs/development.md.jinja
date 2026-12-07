@@ -209,13 +209,18 @@ tier to add to your CI first.
 - **`make test-contract-db` runs the contract suite on Postgres, as `app_app`.** A superuser
   bypasses row-level security, so a run on the superuser's connection passes against a database
   with no policy in force. Keep the application role.
-- **`make db-test` uses `TEST_DATABASE_URL` when it is set**, and starts no server.
+- **`make db-test` uses `TEST_DATABASE_URL` when it is set**, and starts no server. The role
+  in `TEST_DATABASE_URL` must be a superuser (capable of creating and dropping databases and
+  roles, terminating sessions, and bypassing row-level security): each pytest worker creates one
+  template database once per session and clones one database per test from it.
 - **Without a running Docker, `make db-test` starts a server from `initdb` and `pg_ctl`.** It
   finds them on `PATH`, or in the folder that `pg_config --bindir` names, because Debian keeps
   them off `PATH`. The server runs the Postgres version you installed, not the one in
   `DB_TEST_IMAGE`, and the first line `make db-test` prints names that version. It listens only
   on a Unix socket in a folder under `/tmp`, not under `$TMPDIR`, because `$TMPDIR` can be long
-  and a socket path longer than about 100 bytes fails.
+  and a socket path longer than about 100 bytes fails. Both paths pass `--no-sync` to `initdb`,
+  turn off `fsync`, `synchronous_commit`, `full_page_writes`, `jit`, and `autovacuum`, and raise
+  `max_wal_size` (`2GB`) and `checkpoint_timeout` (`1h`) on the throwaway server.
 - **Each tier's container takes an ephemeral port and a name that holds the shell's PID.** With a
   fixed port or name, two checkouts that run a tier at once fail, or one deletes the other's
   database.

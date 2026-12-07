@@ -7,10 +7,14 @@
 sets it; set it yourself to use your own server instead. Unset, the fixtures here raise: by
 the time one runs, the run has already asked for the database.
 
-**Every Postgres test gets its own schema, and its own pair of roles.** Not a shared one
-truncated between tests: a unique schema is what lets several of these run at once -- several
-agents work this repository in parallel -- and it makes each test start from an empty table.
-Role names derive from the schema, so the roles are unique too.
+**Each pytest worker starts with one template database, one schema, and one pair of roles.**
+Not one shared schema truncated between tests, and not a full DDL run per test: each worker
+creates a template database once per session, applies the roles and schema to it once, and
+gives each test a fresh database cloned from that template. Role names derive from the
+worker's schema, so parallel workers and parallel agents sharing one Postgres cluster never
+collide, and every test starts from empty tables. `TEST_DATABASE_URL` must connect as a
+superuser (capable of creating and dropping databases and roles, terminating sessions, and
+bypassing row-level security in audit verification).
 
 **And the substrate fixtures connect as the application role, never as the administrator.** A
 superuser bypasses row-level security regardless of `FORCE`, so a suite wired to the admin
@@ -19,8 +23,9 @@ The schema is applied by the admin connection, exactly as a release step does; e
 after that is the least-privilege role the deployment actually runs as.
 """
 
+import asyncio
 import os
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
@@ -36,6 +41,7 @@ from app.store.budget import Draws
 from app.store.conn import resolve_schema
 from app.store.migrate import MIGRATION_BOUNDS, MigrationBounds, apply
 from app.store.roles import app_role, emit_roles_sql, owner_role
+from tests.clock import elapse
 
 TEST_DATABASE_URL = "TEST_DATABASE_URL"
 
@@ -118,6 +124,17 @@ def as_role(dsn: str, role: str, password: str) -> str:
     return urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment))
 
 
+def with_database(dsn: str, database: str) -> str:
+    """The same server and role, pointed at `database`. Keeps an empty host or authority for a
+    Unix socket named by `?host=` and a passwordless URL backed by `PGPASSWORD`."""
+    parts = urlsplit(dsn)
+    if not parts.scheme:
+        raise ValueError("TEST_DATABASE_URL must be a URI (postgres:// or postgresql://)")
+    if parts.netloc:
+        return urlunsplit((parts.scheme, parts.netloc, f"/{database}", parts.query, parts.fragment))
+    return f"{parts.scheme}://{urlunsplit(('', '', f'/{database}', parts.query, parts.fragment))}"
+
+
 @dataclass(frozen=True)
 class Provisioned:
     """A schema with its two roles, and a connection string for each."""
@@ -167,19 +184,126 @@ async def deprovision(admin_dsn: str, schema: str) -> None:
         await conn.close()
 
 
-@pytest.fixture
-async def provisioned() -> AsyncIterator[Provisioned]:
-    """A schema, its two roles, and the DDL applied, dropped afterwards.
+def _fresh_database_name(prefix: str) -> str:
+    return f"{prefix}_{uuid4().hex[:12]}"
 
-    The only fixture that provisions. Its `app_dsn` is what a deployment would put in
-    `DATABASE_URL`, so a test that wants a deployment takes this and reads that field.
-    """
-    dsn = postgres_dsn()
-    schema = a_fresh_schema_name()
+
+@dataclass(frozen=True)
+class _Template:
+    """One worker's migrated template database, its admin DSN, and its roles and schema."""
+
+    admin_dsn: str
+    database: str
+    provisioned: Provisioned
+
+
+async def _create_empty_database(admin_dsn: str, database: str) -> None:
+    conn: Any = await connect(admin_dsn)
     try:
-        yield await provision(dsn, schema)
+        await conn.execute(f'CREATE DATABASE "{database}" TEMPLATE template0')
     finally:
-        await deprovision(dsn, schema)
+        await conn.close()
+
+
+async def _terminate_template_backends(conn: Any, database: str) -> None:
+    if conn.get_server_version().major >= 14:
+        await conn.execute(
+            "SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity "
+            "WHERE datname = $1 AND pid <> pg_backend_pid()",
+            database,
+        )
+        return
+    await conn.execute(
+        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+        "WHERE datname = $1 AND pid <> pg_backend_pid()",
+        database,
+    )
+    async with asyncio.timeout(5):
+        while await conn.fetchval(
+            "SELECT EXISTS (SELECT 1 FROM pg_stat_activity "
+            "WHERE datname = $1 AND pid <> pg_backend_pid())",
+            database,
+        ):
+            await elapse(0.01)
+
+
+async def _seed_template(admin_dsn: str, database: str, schema: str) -> Provisioned:
+    seeded = await provision(with_database(admin_dsn, database), schema)
+    conn: Any = await connect(admin_dsn)
+    try:
+        await conn.execute(f'ALTER DATABASE "{database}" WITH ALLOW_CONNECTIONS false')
+        await _terminate_template_backends(conn, database)
+    finally:
+        await conn.close()
+    return seeded
+
+
+async def _drop_database(admin_dsn: str, database: str) -> None:
+    conn: Any = await connect(admin_dsn)
+    try:
+        await conn.execute(f'DROP DATABASE "{database}" WITH (FORCE)')
+    finally:
+        await conn.close()
+
+
+async def _drop_roles(admin_dsn: str, schema: str) -> None:
+    conn: Any = await connect(admin_dsn)
+    try:
+        for role in (app_role(schema), owner_role(schema)):
+            await conn.execute(f'DROP ROLE IF EXISTS "{role}"')
+    finally:
+        await conn.close()
+
+
+async def _drop_template(admin_dsn: str, database: str, schema: str) -> None:
+    try:
+        await _drop_database(admin_dsn, database)
+    finally:
+        await _drop_roles(admin_dsn, schema)
+
+
+async def _clone_from(template: _Template, database: str) -> Provisioned:
+    conn: Any = await connect(template.admin_dsn)
+    try:
+        await conn.execute(f'CREATE DATABASE "{database}" TEMPLATE "{template.database}"')
+    finally:
+        await conn.close()
+    return Provisioned(
+        admin_dsn=with_database(template.admin_dsn, database),
+        app_dsn=with_database(template.provisioned.app_dsn, database),
+        schema=template.provisioned.schema,
+        owner=template.provisioned.owner,
+        app=template.provisioned.app,
+    )
+
+
+@pytest.fixture(scope="session")
+def _template_database() -> Iterator[_Template]:
+    """One migrated template database for this worker, dropped with its roles at session end."""
+    admin_dsn = postgres_dsn()
+    database = _fresh_database_name("test_tpl")
+    schema = a_fresh_schema_name()
+    asyncio.run(_create_empty_database(admin_dsn, database))
+    try:
+        seeded = asyncio.run(_seed_template(admin_dsn, database, schema))
+        yield _Template(admin_dsn=admin_dsn, database=database, provisioned=seeded)
+    finally:
+        asyncio.run(_drop_template(admin_dsn, database, schema))
+
+
+@pytest.fixture
+async def provisioned(_template_database: _Template) -> AsyncIterator[Provisioned]:
+    """A database cloned from this worker's migrated template, dropped afterwards.
+
+    Its `app_dsn` is what a deployment puts in `DATABASE_URL`, so a test that wants a
+    deployment takes this and reads that field.
+    """
+    database = _fresh_database_name("test_db")
+    cloned = await _clone_from(_template_database, database)
+    try:
+        yield cloned
+    finally:
+        await _drop_database(_template_database.admin_dsn, database)
 
 
 async def a_postgres_database(where: Provisioned) -> Any:

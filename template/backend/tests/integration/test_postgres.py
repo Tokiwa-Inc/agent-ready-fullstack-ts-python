@@ -41,6 +41,7 @@ from tests.integration.conftest import (
     connect,
     drop_schema,
     postgres_dsn,
+    with_database,
 )
 
 NOTE_REPAIR = (
@@ -302,3 +303,28 @@ async def test_a_session_of_the_application_role_is_bounded_before_it_sets_anyth
         assert await conn.fetchval("SHOW idle_in_transaction_session_timeout") == "10s"
     finally:
         await conn.close()
+
+
+def test_with_database_keeps_socket_and_passwordless_urls() -> None:
+    assert (
+        with_database("postgres://postgres@127.0.0.1:5432/postgres", "test_db_1")
+        == "postgres://postgres@127.0.0.1:5432/test_db_1"
+    )
+    assert (
+        with_database("postgres://postgres@127.0.0.1:5432", "test_db_1")
+        == "postgres://postgres@127.0.0.1:5432/test_db_1"
+    )
+    assert (
+        with_database("postgresql://postgres@/postgres?host=/tmp/db-test.x", "test_db_1")
+        == "postgresql://postgres@/test_db_1?host=/tmp/db-test.x"
+    )
+    assert (
+        with_database("postgresql:///postgres?host=/tmp/db-test.x", "test_db_1")
+        == "postgresql:///test_db_1?host=/tmp/db-test.x"
+    )
+    assert (
+        with_database("postgres://postgres:pw@[::1]:5432/postgres?sslmode=disable", "test_db_1")
+        == "postgres://postgres:pw@[::1]:5432/test_db_1?sslmode=disable"
+    )
+    with pytest.raises(ValueError, match="URI"):
+        _ = with_database("host=/tmp/db dbname=postgres", "test_db_1")

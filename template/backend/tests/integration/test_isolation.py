@@ -5,8 +5,9 @@ security regardless of `FORCE`**, so a suite that asserted isolation from the ad
 would pass against a schema with no policies at all. Every assertion below is made as
 `<schema>_app` or after `SET ROLE <schema>_owner`.
 
-Each test gets its own schema and its own pair of roles, named after it. Roles are
-cluster-wide, so a fixed pair would make this file unable to run beside itself.
+Each test gets its own database cloned from its worker's template, whose schema and pair of
+roles belong to that worker alone. Roles are cluster-wide, so a fixed pair would make
+parallel workers collide.
 
 `docs/adr/template/0002` holds the decision these assertions enforce and the options it rejected.
 """
