@@ -7,8 +7,13 @@ again. A slot that finds no job waits until a job is asked for, which `pg_notify
 a job that failed is ready or a lease ends, or until `SWEEP_SECONDS` pass. While a handler runs,
 its slot renews the lease. A lease that ends stops the attempt, and the fence keeps the attempt
 from writing anything after that. A handler that the database does not serve makes its job ready
-again after the refusal's `Retry-After`, and the attempt does not count. SIGTERM and SIGINT cancel
-each attempt, and the leases they held end on their own.
+again after the refusal's `Retry-After`, and the attempt does not count.
+
+SIGTERM and SIGINT begin a graceful stop under `Shutdown`. `LISTEN` stops and idle slots exit.
+Active handlers drain for `Shutdown.drain`, then receive cancel while lease renewal continues. Claims
+returned on clean cancel keep their `ready_at`, wake waiting workers, and do not count an attempt.
+Handlers that outlive `Shutdown.cancel`, and hard kills (`SIGKILL`, OOM), leave leases to expire. The
+next claim then counts the attempt.
 
 Each slot and the `LISTEN` connection are loops of `app.loops.rounds`. In a database outage each
 waits and runs again, and the `LISTEN` connection opens again and wakes the slots to look. A step
@@ -20,9 +25,13 @@ The memory substrate runs its own jobs, in the web process, so this process refu
 """
 
 import asyncio
+import contextlib
+import functools
+import math
 import signal
 import time
-from collections.abc import Awaitable, Callable, Coroutine
+from collections.abc import AsyncGenerator, Awaitable, Callable, Coroutine
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
 
@@ -30,10 +39,11 @@ from app import log, units
 from app.audit_events import acting_as
 from app.environment import refuse_development_settings
 from app.failing import AttemptsSpent, KindRetired
+from app.identity.shared import Actor
 from app.loop_watch import LoopWatch
-from app.loops import DatabaseGone, rounds
-from app.models import Failure
-from app.pacing import backoff, every
+from app.loops import DatabaseGone, rounds, wait_or_stop
+from app.models import Failure, JsonObject
+from app.pacing import every
 from app.store import DatabaseUnavailable
 from app.store.job_lifecycle import JobMoveRefused
 from app.store.jobs import (
@@ -43,6 +53,7 @@ from app.store.jobs import (
     DeathRolledBack,
     Deferred,
     Failed,
+    Handler,
     LeaseLost,
     Retired,
     attempted,
@@ -63,45 +74,143 @@ SWEEP_SECONDS: Final = 30.0
 """The longest a slot with no job waits before it looks again, with no wake."""
 
 
+@dataclass(frozen=True, kw_only=True)
+class Shutdown:
+    """How long each phase of a graceful stop waits, in seconds."""
+
+    drain: float = 2.0
+    cancel: float = 2.0
+    return_within: float = 2.0
+    close: float = 1.5
+
+    def __post_init__(self) -> None:
+        if not (math.isfinite(self.drain) and self.drain >= 0):
+            raise ValueError(f"{self} holds a drain time that is not zero or above")
+        positive = (self.cancel, self.return_within, self.close)
+        if not all(math.isfinite(seconds) and seconds > 0 for seconds in positive):
+            raise ValueError(f"{self} holds a time that is not above zero")
+
+
+SHUTDOWN: Final = Shutdown()
+
+
 class WorkerNeedsPostgres(RuntimeError):
     """The worker was started on the memory substrate, whose jobs only the web process can see."""
 
 
-async def work(claims: JobClaims, *, at_once: int = AT_ONCE, sweep: float = SWEEP_SECONDS) -> None:
-    """Claim and run the jobs of each kind of `claims.database`, `at_once` at a time, until
-    cancelled. Raises `DatabaseGone` when the database stays unavailable past
-    `UNAVAILABLE_WITHIN_SECONDS`."""
+class _StopNow(Exception):
+    pass
+
+
+class _TimedOut(Exception):
+    pass
+
+
+class _Stuck:
+    pass
+
+
+async def _within[T](within: float, step: Callable[[], Awaitable[T]]) -> T:
+    bound = asyncio.timeout(within)
+    try:
+        async with bound:
+            return await step()
+    except TimeoutError as waited:
+        if not bound.expired():
+            raise
+        raise _TimedOut from waited
+
+
+async def work(
+    claims: JobClaims,
+    *,
+    at_once: int = AT_ONCE,
+    sweep: float = SWEEP_SECONDS,
+    stop: asyncio.Event | None = None,
+    shutdown: Shutdown = SHUTDOWN,
+) -> None:
+    """Claim and run the jobs of each kind of `claims.database`, `at_once` at a time, until `stop`
+    is set or this task is cancelled. Raises `DatabaseGone` when the database stays unavailable
+    past `UNAVAILABLE_WITHIN_SECONDS`."""
     wake = asyncio.Event()
+    stopping = asyncio.Event() if stop is None else stop
+    cancel_attempts = asyncio.Event()
     try:
         async with asyncio.TaskGroup() as group:
-            _ = group.create_task(rounds("listen", lambda: claims.listen(wake.set)))
-            for slot in range(at_once):
+            listening = group.create_task(
+                rounds("listen", lambda: claims.listen(wake.set), stop=stopping)
+            )
+            slots = [
+                group.create_task(
+                    rounds(
+                        f"slot {slot}",
+                        lambda: _claim_and_run(
+                            claims, wake, sweep, stopping, cancel_attempts, shutdown
+                        ),
+                        stop=stopping,
+                    )
+                )
+                for slot in range(at_once)
+            ]
+            if stop is not None:
                 _ = group.create_task(
-                    rounds(f"slot {slot}", lambda: _claim_and_run(claims, wake, sweep))
+                    _coordinate_stop(stopping, wake, cancel_attempts, listening, slots, shutdown)
                 )
     except* DatabaseGone as gone:
         first = gone.exceptions[0]
         raise first from first.__cause__
 
 
-async def _claim_and_run(claims: JobClaims, wake: asyncio.Event, sweep: float) -> None:
-    kinds = claims.database.kinds
+async def _coordinate_stop(
+    stopping: asyncio.Event,
+    wake: asyncio.Event,
+    cancel_attempts: asyncio.Event,
+    listening: asyncio.Task[None],
+    slots: list[asyncio.Task[None]],
+    shutdown: Shutdown,
+) -> None:
+    _ = await stopping.wait()
+    wake.set()
+    _ = listening.cancel()
+    if slots and shutdown.drain > 0:
+        _ = await asyncio.wait(slots, timeout=shutdown.drain)
+    cancel_attempts.set()
+
+
+async def _claim_and_run(
+    claims: JobClaims,
+    wake: asyncio.Event,
+    sweep: float,
+    stopping: asyncio.Event,
+    cancel: asyncio.Event,
+    shutdown: Shutdown,
+) -> None:
     wake.clear()
-    claim = await claims.claim(kinds.keys())
+    claim = await claims.claim(claims.database.kinds.keys())
     if claim is None:
-        coming = await claims.next_claim_within(kinds.keys())
-        await _woken(wake, sweep if coming is None else min(sweep, max(coming, 0.0)))
+        await _wait_for_job(claims, wake, stopping, sweep)
     else:
         wake.set()
-        await run(claims, claim)
+        await run(claims, claim, stopping=stopping, cancel=cancel, shutdown=shutdown)
 
 
-async def _woken(wake: asyncio.Event, within: float) -> None:
-    try:
-        async with asyncio.timeout(within):
-            _ = await wake.wait()
-    except TimeoutError:
+async def _wait_for_job(
+    claims: JobClaims, wake: asyncio.Event, stopping: asyncio.Event, sweep: float
+) -> None:
+    if stopping.is_set():
         return
+    coming = await claims.next_claim_within(claims.database.kinds.keys())
+    within = sweep if coming is None else min(sweep, max(coming, 0.0))
+    await _woken(wake, stopping, within)
+
+
+async def _woken(wake: asyncio.Event, stopping: asyncio.Event, within: float) -> None:
+    with contextlib.suppress(TimeoutError):
+        async with asyncio.timeout(within), asyncio.TaskGroup() as group:
+            woke = group.create_task(wake.wait())
+            stopped = group.create_task(stopping.wait())
+            woke.add_done_callback(lambda _: stopped.cancel())
+            stopped.add_done_callback(lambda _: woke.cancel())
 
 
 class AttemptAbandoned(RuntimeError):
@@ -113,40 +222,78 @@ class _Held:
     until: float
 
 
-async def run(claims: JobClaims, claim: Claim) -> None:
-    """Run one attempt of the job `claim` holds, and end the job, or make it ready again. A lost
-    lease stops the attempt, and `log.lease_lost` names it. A step the database does not serve
-    before the lease would end stops it too, and `log.attempt_abandoned` names it: the lease ends,
-    and the next claim runs the job again. An end that finds the job or its claim in no state it
-    leaves stops it as well, and `log.job_move_refused` names it. A job of a kind that is `Retired`
-    ends dead with the cause `kind_retired`, and does not run. A step is the read of what the
-    job asked, or a write that ends the attempt. The attempt is one unit of work, named
-    `job <kind>`, and its steps and the store calls of its handler are blocks of it. Each renewal
-    of the lease is a unit of work of its own, which waits for no block of the attempt."""
+async def run(
+    claims: JobClaims,
+    claim: Claim,
+    *,
+    stopping: asyncio.Event | None = None,
+    cancel: asyncio.Event | None = None,
+    shutdown: Shutdown = SHUTDOWN,
+) -> None:
+    """Run one attempt of the job `claim` holds, and end the job, make it ready again, or return
+    the claim on graceful stop. A lost lease stops the attempt, and `log.lease_lost` names it. A
+    step the database does not serve before the lease would end stops it too, and
+    `log.attempt_abandoned` names it: the lease ends, and the next claim runs the job again. An end
+    that finds the job or its claim in no state it leaves stops it as well, and
+    `log.job_move_refused` names it. A job of a kind that is `Retired` ends dead with the cause
+    `kind_retired`, and does not run."""
     held = _Held(claim.held_until)
     try:
-        async with units.unit(lambda: f"job {claim.kind}", reads_a_snapshot=False):
-            with fenced(claim):
-                asked = await _served(held, lambda: claims.asked(claim))
-                with acting_as(asked.actor), loading():
-                    await _attempt(claims, claim, held, asked)
+        try:
+            asked = await _asked(claims, claim, held, stopping)
+            await _attempt(claims, claim, held, asked, stopping, cancel, shutdown)
+        except _StopNow:
+            await _return_claim(claims, claim, held, shutdown.return_within)
     except LeaseLost:
         log.lease_lost(kind=claim.kind, job=claim.id, attempt=claim.attempts)
-    except AttemptAbandoned:
+    except (AttemptAbandoned, _TimedOut):
         log.attempt_abandoned(kind=claim.kind, job=claim.id, attempt=claim.attempts)
     except JobMoveRefused as refused:
         log.job_move_refused(kind=claim.kind, job=claim.id, attempt=claim.attempts, error=refused)
 
 
-async def _served[T](held: _Held, step: Callable[[], Awaitable[T]]) -> T:
+async def _asked(
+    claims: JobClaims,
+    claim: Claim,
+    held: _Held,
+    stopping: asyncio.Event | None,
+) -> Asked:
+    async with units.unit(lambda: f"job {claim.kind}", reads_a_snapshot=False):
+        with fenced(claim):
+            asked = await _served(held, lambda: claims.asked(claim), stopping)
+    if stopping is not None and stopping.is_set():
+        raise _StopNow
+    return asked
+
+
+async def _served[T](
+    held: _Held,
+    step: Callable[[], Awaitable[T]],
+    stop: asyncio.Event | None = None,
+    *,
+    on_stop: type[BaseException] = _StopNow,
+) -> T:
     while True:
+        if stop is not None and stop.is_set():
+            raise on_stop
         try:
             return await step()
         except DatabaseUnavailable as unavailable:
             log.database_unavailable(type(unavailable).__name__, unavailable.cause)
             if time.monotonic() + unavailable.retry_after >= held.until:
                 raise AttemptAbandoned("the lease ends before the database serves") from unavailable
-            await backoff(unavailable.retry_after)
+            await wait_or_stop(unavailable.retry_after, stop)
+
+
+async def _return_step(claims: JobClaims, claim: Claim, held: _Held) -> None:
+    async with units.unit(lambda: f"return of job {claim.kind}", reads_a_snapshot=False):
+        await _served(held, lambda: claims.returned(claim))
+
+
+async def _return_claim(claims: JobClaims, claim: Claim, held: _Held, within: float) -> None:
+    deadline = min(held.until, time.monotonic() + within)
+    await _within(within, lambda: _return_step(claims, claim, _Held(deadline)))
+    log.claim_returned(kind=claim.kind, job=claim.id, attempt=claim.attempts)
 
 
 async def _dead(
@@ -157,13 +304,19 @@ async def _dead(
     cause: str,
     error: str,
     report: Callable[[Failure], Awaitable[None]],
+    stop: asyncio.Event | None = None,
 ) -> None:
     failure = Failure(cause=cause)
     try:
-        await _served(held, lambda: claims.dead(claim, cause, lambda: report(failure)))
+        await _served(
+            held,
+            lambda: claims.dead(claim, cause, lambda: report(failure)),
+            stop,
+            on_stop=AttemptAbandoned,
+        )
     except DeathRolledBack as rolled_back:
         log.job_failed(kind=claim.kind, job=claim.id, attempt=claim.attempts, error=rolled_back)
-        await _served(held, lambda: claims.again(claim))
+        await _served(held, lambda: claims.again(claim), stop, on_stop=AttemptAbandoned)
         return
     log.job_dead(
         kind=claim.kind,
@@ -178,63 +331,206 @@ async def _unreported(_failure: Failure) -> None:
     return None
 
 
-async def _attempt(claims: JobClaims, claim: Claim, held: _Held, asked: Asked) -> None:
+async def _finish(
+    stopping: asyncio.Event | None,
+    cancel: asyncio.Event | None,
+    shutdown: Shutdown,
+    held: _Held,
+    step: Callable[[_Held, asyncio.Event | None], Awaitable[None]],
+) -> None:
+    if stopping is None or not stopping.is_set():
+        await step(held, cancel)
+        return
+    bounded = _Held(min(held.until, time.monotonic() + shutdown.return_within))
+    await _within(shutdown.return_within, lambda: step(bounded, None))
+
+
+@asynccontextmanager
+async def _in_attempt(claim: Claim, actor: Actor) -> AsyncGenerator[None]:
+    async with units.unit(lambda: f"job {claim.kind}", reads_a_snapshot=False):
+        with fenced(claim), acting_as(actor), loading():
+            yield
+
+
+async def _run_handler(
+    claim: Claim, asked: Asked, handler: Handler
+) -> JsonObject | Failed | Deferred:
+    async with _in_attempt(claim, asked.actor):
+        return await attempted(
+            handler,
+            claim.tenant_id,
+            asked,
+            job=claim.id,
+            kind=claim.kind,
+            attempt=claim.attempts,
+        )
+
+
+async def _finish_attempt(
+    claims: JobClaims,
+    claim: Claim,
+    held: _Held,
+    result: JsonObject | Failed | Deferred,
+    report: Callable[[Failure], Awaitable[None]],
+    stop: asyncio.Event | None = None,
+) -> None:
+    if isinstance(result, Deferred):
+        await _served(
+            held, lambda: claims.deferred(claim, result.after), stop, on_stop=AttemptAbandoned
+        )
+    elif not isinstance(result, Failed):
+        await _served(held, lambda: claims.done(claim, result), stop, on_stop=AttemptAbandoned)
+        log.job_done(kind=claim.kind, job=claim.id, attempt=claim.attempts)
+    elif claim.attempts >= MAX_ATTEMPTS:
+        await _dead(
+            claims, claim, held, cause=result.cause, error=result.error, report=report, stop=stop
+        )
+    else:
+        await _served(held, lambda: claims.again(claim), stop, on_stop=AttemptAbandoned)
+
+
+async def _attempt(
+    claims: JobClaims,
+    claim: Claim,
+    held: _Held,
+    asked: Asked,
+    stopping: asyncio.Event | None,
+    cancel: asyncio.Event | None,
+    shutdown: Shutdown,
+) -> None:
     handler = claims.database.kinds[claim.kind]
     if isinstance(handler, Retired):
-        await _dead(
-            claims,
-            claim,
-            held,
-            cause=KindRetired.cause,
-            error=KindRetired.__name__,
-            report=_unreported,
-        )
+        async with _in_attempt(claim, asked.actor):
+            await _finish(
+                stopping,
+                cancel,
+                shutdown,
+                held,
+                lambda end_held, stop: _dead(
+                    claims,
+                    claim,
+                    end_held,
+                    cause=KindRetired.cause,
+                    error=KindRetired.__name__,
+                    report=_unreported,
+                    stop=stop,
+                ),
+            )
         return
 
     def report(failure: Failure) -> Awaitable[None]:
         return handler.dead(claim.tenant_id, asked.input, failure)
 
     if claim.attempts > MAX_ATTEMPTS:
-        await _dead(
-            claims,
-            claim,
-            held,
-            cause=AttemptsSpent.cause,
-            error=AttemptsSpent.__name__,
-            report=report,
+        async with _in_attempt(claim, asked.actor):
+            await _finish(
+                stopping,
+                cancel,
+                shutdown,
+                held,
+                lambda end_held, stop: _dead(
+                    claims,
+                    claim,
+                    end_held,
+                    cause=AttemptsSpent.cause,
+                    error=AttemptsSpent.__name__,
+                    report=report,
+                    stop=stop,
+                ),
+            )
+        return
+    result = await _renewing(
+        claims, claim, held, _run_handler(claim, asked, handler), cancel, shutdown
+    )
+    if isinstance(result, _Stuck):
+        log.attempt_outlived_cancel(
+            kind=claim.kind,
+            job=claim.id,
+            attempt=claim.attempts,
+            seconds=shutdown.cancel,
         )
         return
-    attempt = attempted(
-        handler,
-        claim.tenant_id,
-        asked,
-        job=claim.id,
-        kind=claim.kind,
-        attempt=claim.attempts,
-    )
-    result = await _renewing(claims, claim, held, attempt)
-    if isinstance(result, Deferred):
-        await _served(held, lambda: claims.deferred(claim, result.after))
-    elif not isinstance(result, Failed):
-        await _served(held, lambda: claims.done(claim, result))
-        log.job_done(kind=claim.kind, job=claim.id, attempt=claim.attempts)
-    elif claim.attempts >= MAX_ATTEMPTS:
-        await _dead(claims, claim, held, cause=result.cause, error=result.error, report=report)
-    else:
-        await _served(held, lambda: claims.again(claim))
+    async with _in_attempt(claim, asked.actor):
+        await _finish(
+            stopping,
+            cancel,
+            shutdown,
+            held,
+            lambda end_held, stop: _finish_attempt(claims, claim, end_held, result, report, stop),
+        )
+
+
+def _report_late_failure(claim: Claim, task: asyncio.Task[Any]) -> None:
+    if task.cancelled():
+        return
+    error = task.exception()
+    if isinstance(error, LeaseLost):
+        log.lease_lost(kind=claim.kind, job=claim.id, attempt=claim.attempts)
+    elif error is not None:
+        log.job_failed(kind=claim.kind, job=claim.id, attempt=claim.attempts, error=error)
+
+
+async def _stop(task: asyncio.Task[Any]) -> None:
+    _ = task.cancel()
+    _ = await asyncio.wait((task,))
+    if not task.cancelled():
+        _ = task.result()
+
+
+async def _abort(claim: Claim, tasks: tuple[asyncio.Task[Any], ...]) -> None:
+    for task in tasks:
+        _ = task.cancel()
+    _ = await asyncio.wait(tasks)
+    for task in tasks:
+        _report_late_failure(claim, task)
+
+
+async def _settle[T](
+    claim: Claim,
+    running: asyncio.Task[T],
+    renewer: asyncio.Task[None],
+    within: float,
+    *,
+    stopped: bool,
+) -> T | _Stuck:
+    cancelled_for_stop = False
+    if not running.done():
+        cancelled_for_stop = stopped
+        _ = running.cancel()
+        done, _ = await asyncio.wait((running,), timeout=within)
+        if running not in done:
+            await _stop(renewer)
+            running.add_done_callback(functools.partial(_report_late_failure, claim))
+            return _Stuck()
+    if not running.cancelled():
+        _ = running.exception()
+    await _stop(renewer)
+    if cancelled_for_stop and running.cancelled():
+        raise _StopNow
+    return running.result()
 
 
 async def _renewing[T](
-    claims: JobClaims, claim: Claim, held: _Held, attempt: Coroutine[Any, Any, T]
-) -> T:
+    claims: JobClaims,
+    claim: Claim,
+    held: _Held,
+    attempt: Coroutine[Any, Any, T],
+    cancel: asyncio.Event | None,
+    shutdown: Shutdown,
+) -> T | _Stuck:
+    loop = asyncio.get_running_loop()
+    running = loop.create_task(attempt)
+    renewer = loop.create_task(_renew(claims, claim, held))
+    stopper = loop.create_task((asyncio.Event() if cancel is None else cancel).wait())
     try:
-        async with asyncio.TaskGroup() as group:
-            running = group.create_task(attempt)
-            renewer = group.create_task(_renew(claims, claim, held))
-            running.add_done_callback(lambda _: renewer.cancel())
-    except* LeaseLost as lost:
-        raise LeaseLost(f"attempt {claim.attempts} of job {claim.id} lost its lease") from lost
-    return running.result()
+        done, _ = await asyncio.wait(
+            (running, renewer, stopper), return_when=asyncio.FIRST_COMPLETED
+        )
+        await _stop(stopper)
+        return await _settle(claim, running, renewer, shutdown.cancel, stopped=stopper in done)
+    except asyncio.CancelledError:
+        await _abort(claim, (running, renewer, stopper))
+        raise
 
 
 async def _renew(claims: JobClaims, claim: Claim, held: _Held) -> None:
@@ -249,7 +545,7 @@ async def _renew(claims: JobClaims, claim: Claim, held: _Held) -> None:
 async def _main() -> None:
     refuse_development_settings()
     log.configure(build_service_version())
-    database = build(serves_requests=False)
+    database = build(serves_requests=False, listens=True)
     if not isinstance(database, PostgresDatabase):
         raise WorkerNeedsPostgres(
             "DATABASE_URL is unset. The memory substrate runs its own jobs in the web process, "
@@ -258,10 +554,16 @@ async def _main() -> None:
     await serve(database, _meters(build_telemetry()))
 
 
-async def serve(database: PostgresDatabase, meters: "Meters | None") -> None:
+async def serve(
+    database: PostgresDatabase,
+    meters: "Meters | None",
+    *,
+    shutdown: Shutdown = SHUTDOWN,
+) -> None:
     """Check the schema, then claim and run jobs until SIGTERM or SIGINT. With `meters`, report
     the pool, each wait for a connection and how late the event loop ran. Stop `meters`, then
-    close `database`."""
+    close `database` within `shutdown.close`. When either passes its bound, `log.stop_timed_out`
+    names it. When closing `database` passes its bound, remaining connections terminate."""
     try:
         if meters is not None:
             meters.observe(database)
@@ -273,13 +575,30 @@ async def serve(database: PostgresDatabase, meters: "Meters | None") -> None:
             kinds=tuple(database.kinds),
             at_once=AT_ONCE,
         )
-        await _until_stopped(JobClaims(database), meters)
+        await _until_stopped(JobClaims(database), meters, shutdown)
     finally:
+        deadline = time.monotonic() + shutdown.close
         try:
-            if meters is not None:
-                await asyncio.to_thread(meters.shutdown)
+            await _stop_meters(meters, shutdown.close / 2)
         finally:
-            await database.close()
+            await _close_database(database, max(deadline - time.monotonic(), 0.001))
+
+
+async def _stop_meters(meters: "Meters | None", within: float) -> None:
+    if meters is None:
+        return
+    try:
+        await _within(within, lambda: asyncio.to_thread(meters.shutdown))
+    except _TimedOut:
+        log.stop_timed_out(what="meters", seconds=within)
+
+
+async def _close_database(database: PostgresDatabase, within: float) -> None:
+    try:
+        await _within(within, database.close)
+    except _TimedOut:
+        log.stop_timed_out(what="database", seconds=within)
+        database.terminate()
 
 
 def _meters(settings: TelemetrySettings | None) -> "Meters | None":
@@ -292,16 +611,20 @@ def _meters(settings: TelemetrySettings | None) -> "Meters | None":
     return telemetry.meters(settings, telemetry.otlp_metrics(settings))
 
 
-async def _until_stopped(claims: JobClaims, meters: "Meters | None") -> None:
+async def _until_stopped(
+    claims: JobClaims, meters: "Meters | None", shutdown: Shutdown = SHUTDOWN
+) -> None:
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
-    for stopping in (signal.SIGTERM, signal.SIGINT):
-        loop.add_signal_handler(stopping, stop.set)
-    with LoopWatch(None if meters is None else meters.loop_delay()):
-        async with asyncio.TaskGroup() as group:
-            working = group.create_task(work(claims))
-            _ = await stop.wait()
-            _ = working.cancel()
+    stopping = (signal.SIGTERM, signal.SIGINT)
+    for sig in stopping:
+        loop.add_signal_handler(sig, stop.set)
+    try:
+        with LoopWatch(None if meters is None else meters.loop_delay()):
+            await work(claims, stop=stop, shutdown=shutdown)
+    finally:
+        for sig in stopping:
+            _ = loop.remove_signal_handler(sig)
 
 
 def main() -> None:

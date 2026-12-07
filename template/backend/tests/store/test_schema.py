@@ -197,7 +197,10 @@ def repairs_out_of_step(entries: list[tuple[str, str]]) -> list[str]:
     return found
 
 
-A_TASKS_CREATE = ("0010_tasks", f"{CREATE_TABLE} tasks (\n  id uuid PRIMARY KEY,\n  note text\n)")
+A_TASKS_CREATE = (
+    "0010_tasks",
+    f"{CREATE_TABLE} tasks (\n  id uuid PRIMARY KEY,\n  note text\n)",
+)
 A_TASKS_REPAIR = ("0200_tasks_note", f"ALTER TABLE tasks {ADD_COLUMN} note text")
 
 
@@ -350,7 +353,14 @@ def test_known_version_is_the_last_key() -> None:
 
 
 def test_a_schema_name_that_is_not_an_identifier_is_refused() -> None:
-    for hostile in ('app"; DROP SCHEMA public', "App", "1app", "", "a" * 64, "public schema"):
+    for hostile in (
+        'app"; DROP SCHEMA public',
+        "App",
+        "1app",
+        "",
+        "a" * 64,
+        "public schema",
+    ):
         with pytest.raises(InvalidSchemaName):
             resolve_schema(hostile)
 
@@ -592,15 +602,89 @@ DESTRUCTIVE = re.compile(
     r"\bDROP\s+TABLE\b|\bDROP\s+COLUMN\b|\bALTER\s+COLUMN\s+\w+\s+TYPE\b|\bRENAME\b",
     re.IGNORECASE,
 )
+_ALTER_TABLE = re.compile(
+    r"\bALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?(?:[\w\"]+\.)?[\w\"]+\s+",
+    re.IGNORECASE,
+)
+_ADD_COLUMN_CLAUSE = re.compile(
+    r"^ADD\s+(?:COLUMN\s+)?(?:IF\s+NOT\s+EXISTS\s+)?"
+    r"(?!CONSTRAINT\b|PRIMARY\b|UNIQUE\b|FOREIGN\b|CHECK\b|EXCLUDE\b)\S+",
+    re.IGNORECASE,
+)
+_SQL_TOKEN = re.compile(
+    r"--[^\n]*"
+    r"|/\*.*?\*/"
+    r"|[Ee]'(?:\\.|''|[^'\\])*'"
+    r"|'(?:''|[^'])*'"
+    r'|"(?:""|[^"])*"'
+    r"|(\$(?:[A-Za-z_][A-Za-z_0-9]*)?\$).*?\1",
+    re.DOTALL,
+)
+_NON_COLUMN_DEFAULT = re.compile(
+    r"\bSET\s+DEFAULT\b|\bDEFAULT\s+(?:\(\s*)*(?:CAST\s*\(\s*)?NULL\b(?!\s*\()",
+    re.IGNORECASE,
+)
+_IS_NOT_NULL = re.compile(r"\bIS\s+NOT\s+NULL\b", re.IGNORECASE)
+_NOT_NULL = re.compile(r"\bNOT\s+NULL\b", re.IGNORECASE)
+_FILLED_BY_COLUMN = re.compile(r"\b(?:DEFAULT|GENERATED)\b", re.IGNORECASE)
+
+
+def _scrub_token(match: re.Match[str]) -> str:
+    token = match.group(0)
+    if token.startswith('"'):
+        return '"_"'
+    if token.startswith(("--", "/*")):
+        return " "
+    return "''"
+
+
+def _next_depth(char: str, depth: int) -> int:
+    if char == "(":
+        return depth + 1
+    if char == ")":
+        return max(depth - 1, 0)
+    return depth
+
+
+def _split_alter_body(sql: str, start: int) -> list[str]:
+    actions: list[str] = []
+    depth = 0
+    clause_start = start
+    for index in range(start, len(sql)):
+        char = sql[index]
+        depth = _next_depth(char, depth)
+        if depth == 0 and char in (",", ";"):
+            actions.append(sql[clause_start:index])
+            if char == ";":
+                return actions
+            clause_start = index + 1
+    actions.append(sql[clause_start:])
+    return actions
+
+
+def not_null_add_without_default(sql: str) -> str | None:
+    """The first `ALTER TABLE ... ADD COLUMN ... NOT NULL` clause in `sql` that gives no
+    `DEFAULT` or `GENERATED` value, or `None` when none is there."""
+    scrubbed = _SQL_TOKEN.sub(_scrub_token, sql)
+    for match in _ALTER_TABLE.finditer(scrubbed):
+        for raw in _split_alter_body(scrubbed, match.end()):
+            clause = raw.strip()
+            if _ADD_COLUMN_CLAUSE.match(clause) is None:
+                continue
+            no_is_not_null = _IS_NOT_NULL.sub("", clause)
+            column_defaults = _NON_COLUMN_DEFAULT.sub("", clause)
+            if _NOT_NULL.search(no_is_not_null) and not _FILLED_BY_COLUMN.search(column_defaults):
+                return clause
+    return None
 
 
 def test_every_entry_is_additive() -> None:
     """The rule that lets `check` serve a database ahead of this build.
 
     An older instance can only keep running against a newer schema because no migration is
-    able to take away or reshape something it writes to. That is a convention until something
-    refuses the spelling, and a convention is what a rolling deploy would discover the hard
-    way.
+    able to take away or reshape something it writes to, or refuse its inserts with a new
+    required column that has no default. That is a convention until something refuses the
+    spelling, and a convention is what a rolling deploy would discover the hard way.
     """
     for key, sql in statements(DEFAULT_SCHEMA):
         found = DESTRUCTIVE.search(sql)
@@ -609,6 +693,64 @@ def test_every_entry_is_additive() -> None:
             f"the previous release is still serving while this runs, and app/store/migrate.py "
             f"lets it because nothing can remove what it writes to."
         )
+        not_null = not_null_add_without_default(sql)
+        assert not_null is None, (
+            f"{key} adds a NOT NULL column without a DEFAULT or GENERATED value ({not_null!r}). "
+            f"An older build inserting rows writes no value for it and fails."
+        )
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "ALTER TABLE tasks ADD COLUMN note text NOT NULL",
+        "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS note text NOT NULL",
+        "ALTER TABLE tasks ADD note text NOT NULL",
+        "ALTER TABLE tasks ADD COLUMN status text CHECK (status IN ('a', 'b')) NOT NULL",
+        "ALTER TABLE tasks ADD COLUMN status text CHECK (status <> 'DEFAULT') NOT NULL",
+        "ALTER TABLE tasks ADD COLUMN a text DEFAULT 'x', ADD COLUMN b text NOT NULL",
+        'ALTER TABLE "app"."tasks" ADD COLUMN IF NOT EXISTS note text NOT NULL',
+        'ALTER TABLE "my-tasks" ADD COLUMN "default" text NOT NULL',
+        'ALTER TABLE tasks ADD COLUMN "a,b" text NOT NULL',
+        "ALTER TABLE tasks ADD COLUMN note text NOT NULL -- DEFAULT 'fake'",
+        "ALTER TABLE tasks ADD COLUMN note text NOT NULL /* DEFAULT 'fake' */",
+        "ALTER TABLE tasks ADD COLUMN parent_id uuid NOT NULL REFERENCES tasks(id) ON DELETE SET DEFAULT",
+        "ALTER TABLE tasks ADD COLUMN parent_id uuid NOT NULL REFERENCES tasks(id) ON UPDATE SET DEFAULT",
+        "ALTER TABLE tasks ADD COLUMN note text NOT NULL DEFAULT NULL",
+        "ALTER TABLE tasks ADD COLUMN note text NOT NULL DEFAULT NULL::text",
+        "ALTER TABLE tasks ADD COLUMN note text NOT NULL DEFAULT (NULL)",
+        "ALTER TABLE tasks ADD COLUMN note text NOT NULL DEFAULT (NULL::text)",
+        "ALTER TABLE tasks ADD COLUMN note text NOT NULL DEFAULT CAST(NULL AS text)",
+        "ALTER TABLE tasks ADD COLUMN note text NOT NULL CHECK (other IS NOT NULL)",
+    ],
+)
+def test_adding_a_not_null_column_without_a_default_is_refused(sql: str) -> None:
+    assert not_null_add_without_default(sql) is not None
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS note text",
+        "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS note text NOT NULL DEFAULT 'ok'",
+        "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS note text DEFAULT 'a, b' NOT NULL",
+        "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS note text NOT NULL DEFAULT $$a, b; NOT NULL$$",
+        "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS note text NOT NULL DEFAULT $tag$a, b$tag$",
+        "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS note text NOT NULL DEFAULT NULLIF('', '')",
+        "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS note text NOT NULL DEFAULT coalesce(NULL, 'a')",
+        "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS ratio numeric(10, 2) NOT NULL DEFAULT 0",
+        "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS status text CHECK (status IN ('a', 'b')) NOT NULL DEFAULT 'a'",
+        "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS full text GENERATED ALWAYS AS (title || '') STORED NOT NULL",
+        "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS seq bigint GENERATED BY DEFAULT AS IDENTITY NOT NULL",
+        "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS checked text CHECK (checked IS NOT NULL OR alt IS NOT NULL)",
+        "ALTER TABLE tasks ADD CONSTRAINT check_title CHECK (title IS NOT NULL)",
+        "-- ALTER TABLE tasks ADD COLUMN note text NOT NULL",
+        "/* ALTER TABLE tasks ADD COLUMN note text NOT NULL */",
+        "CREATE TABLE IF NOT EXISTS items (id uuid PRIMARY KEY, note text NOT NULL)",
+    ],
+)
+def test_adding_a_nullable_or_filled_column_is_allowed(sql: str) -> None:
+    assert not_null_add_without_default(sql) is None
 
 
 def test_every_created_index_leads_with_the_tenant() -> None:
@@ -627,7 +769,9 @@ def test_every_created_index_leads_with_the_tenant() -> None:
     """
     for key, sql in statements(DEFAULT_SCHEMA):
         found = re.search(
-            r"CREATE\s+(?:UNIQUE\s+)?INDEX[^(]*\bON\s+(\w+)\s*\(([^)]*)\)", sql, re.IGNORECASE
+            r"CREATE\s+(?:UNIQUE\s+)?INDEX[^(]*\bON\s+(\w+)\s*\(([^)]*)\)",
+            sql,
+            re.IGNORECASE,
         )
         if found is None or found.group(1) not in ddl.TENANT_TABLES:
             continue

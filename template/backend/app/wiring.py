@@ -16,12 +16,20 @@ between the two -- `env -u DATABASE_OWNER_URL uvicorn`.
 
 import math
 import os
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 from urllib.parse import unquote
 
-from app import admission_limits, connection_budget, jobs, read_limits, reads, response_limits
+from app import (
+    admission_limits,
+    connection_budget,
+    jobs,
+    read_limits,
+    reads,
+    response_limits,
+)
 from app.admission import Limits, Policy
 from app.deployment import (
     ACKNOWLEDGED_ENV,
@@ -188,7 +196,8 @@ def build_telemetry() -> TelemetrySettings | None:
     endpoint = stated(OTLP_ENDPOINT_ENV).rstrip("/")
     if endpoint == "":
         _refuse_any_of(
-            NEEDS_THE_ENDPOINT, f"and {OTLP_ENDPOINT_ENV} unset: nothing would be exported"
+            NEEDS_THE_ENDPOINT,
+            f"and {OTLP_ENDPOINT_ENV} unset: nothing would be exported",
         )
         return None
     _refuse_any_of(NOT_READ, "and this process does not read it")
@@ -325,7 +334,9 @@ def build_admission() -> Policy:
 
 
 def _count(
-    variable: str, shipped: int, misconfigured: type[RuntimeError] = AdmissionMisconfigured
+    variable: str,
+    shipped: int,
+    misconfigured: type[RuntimeError] = AdmissionMisconfigured,
 ) -> int:
     said = stated(variable)
     if said == "":
@@ -411,15 +422,21 @@ DEVELOPMENT_PROCESSES: Final = 2
 """The processes of the development loop on Postgres: the web process and the worker."""
 
 
-def build_draws() -> Draws:
+def build_draws(
+    *,
+    listens: bool = False,
+    in_process: Mapping[str, int] | None = None,
+    pool: int | None = None,
+) -> Draws:
     """Everything that holds connections to the database: `DATABASE_INSTANCES` processes, each
-    holding `TEMPLATE_IN_PROCESS` and `connection_budget.IN_PROCESS` beside the pool, and
-    `connection_budget.OUTSIDE`.
+    holding `TEMPLATE_IN_PROCESS` when `listens` and `in_process` (defaulting to
+    `connection_budget.IN_PROCESS`) beside the pool, and `connection_budget.OUTSIDE`. `pool` fixes
+    the size of the template's pool when set.
 
     The development loop on Postgres is two processes, the web process and the worker, so there
-    an unset `DATABASE_INSTANCES` is two. Raises
-    `InstancesMisconfigured` when production leaves it unset, and on a value that is not a
-    whole number of at least one.
+    an unset `DATABASE_INSTANCES` is two. Raises `InstancesMisconfigured` when production leaves
+    it unset, on a value that is not a whole number of at least one, or when `listens` is true
+    and `in_process` repeats a key of `TEMPLATE_IN_PROCESS`.
     """
     said = stated(INSTANCES_ENV)
     if said == "" and not in_development():
@@ -434,17 +451,37 @@ def build_draws() -> Draws:
             f"{INSTANCES_ENV}={said!r} is not a number of processes. Give a whole number of at "
             f"least 1."
         )
+    template_draws = TEMPLATE_IN_PROCESS if listens else {}
+    project_draws = connection_budget.IN_PROCESS if in_process is None else in_process
+    if overlap := template_draws.keys() & project_draws.keys():
+        raise InstancesMisconfigured(
+            f"in_process repeats template draws {sorted(overlap)!r}: omit them or pass "
+            f"listens=False."
+        )
     return Draws(
         instances=DEVELOPMENT_PROCESSES if said == "" else int(said),
-        in_process={**TEMPLATE_IN_PROCESS, **connection_budget.IN_PROCESS},
-        outside=connection_budget.OUTSIDE,
+        in_process={**template_draws, **project_draws},
+        outside=dict(connection_budget.OUTSIDE),
+        pool=pool,
     )
 
 
-def build(*, serves_requests: bool = True) -> Database:
+def build(
+    *,
+    serves_requests: bool = True,
+    listens: bool = False,
+    draws: Draws | None = None,
+) -> Database:
     """The substrate this deployment gets, from the environment, running the jobs that
-    `app/jobs.py` names. The worker serves no request, and passes `serves_requests=False` for
-    the bounds of `build_timeouts`."""
+    `app/jobs.py` names. Pass `serves_requests=False` for a process that answers no HTTP request,
+    `listens=True` for a process that holds a `LISTEN` connection, or `draws` to replace the
+    environment's connection draws. Raises `InstancesMisconfigured` when both `listens=True` and
+    `draws` are given."""
+    if listens and draws is not None:
+        raise InstancesMisconfigured(
+            "listens=True and draws cannot both be set: include TEMPLATE_IN_PROCESS in draws "
+            "or call build_draws(listens=True)."
+        )
     if os.environ.get(OWNER_URL_ENV):
         raise OwnerCredentialVisible(
             f"{OWNER_URL_ENV} is set in this process. The application never applies DDL, and "
@@ -465,6 +502,11 @@ def build(*, serves_requests: bool = True) -> Database:
                 f"{INSTANCES_ENV} set and {DATABASE_URL_ENV} unset: the in-memory substrate "
                 f"holds no connection. Unset it, or set {DATABASE_URL_ENV}."
             )
+        if draws is not None:
+            raise InstancesMisconfigured(
+                f"draws set and {DATABASE_URL_ENV} unset: the in-memory substrate "
+                f"holds no connection. Omit draws, or set {DATABASE_URL_ENV}."
+            )
         if stated(UNIT_OF_WORK_MODE_ENV):
             raise UnitOfWorkMisconfigured(
                 f"{UNIT_OF_WORK_MODE_ENV} set and {DATABASE_URL_ENV} unset: the in-memory "
@@ -474,7 +516,7 @@ def build(*, serves_requests: bool = True) -> Database:
     return PostgresDatabase(
         dsn=dsn,
         schema=os.environ.get(SCHEMA_ENV),
-        draws=build_draws(),
+        draws=build_draws(listens=listens) if draws is None else draws,
         kinds=jobs.kinds,
         timeouts=build_timeouts(serves_requests=serves_requests),
         enforced=build_unit_of_work_enforced(),

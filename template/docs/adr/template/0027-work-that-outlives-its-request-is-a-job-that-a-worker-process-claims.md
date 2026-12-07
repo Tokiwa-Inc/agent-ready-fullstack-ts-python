@@ -123,8 +123,19 @@ More CPU for the same process does not help. One event loop uses one core.
   error declares, or `internal`. The line `job dead` names the job, the cause and the class of the
   last error. A job that fails fewer times is ready again after `Leases.retry_in`, which doubles
   with each attempt. A claim past `MAX_ATTEMPTS` ends the job dead with the cause
-  `attempts_spent`: its last attempt ended with no outcome, as when its lease ended or its worker
-  stopped. [0031](0031-a-stored-failure-reaches-a-person-as-a-declared-cause.md).
+  `attempts_spent`: its last attempt ended with no outcome, as when its lease ended or a killed
+  worker stopped. [0031](0031-a-stored-failure-reaches-a-person-as-a-declared-cause.md).
+- **A graceful stop returns active claims without counting an attempt.** On `SIGTERM` or `SIGINT`,
+  `app/worker.py` stops claiming and stops `LISTEN`. Active handlers drain for `Shutdown.drain`,
+  then receive cancel for `Shutdown.cancel` while lease renewal continues. Claims acquired during
+  stop, and claims whose handlers exit cleanly on cancel, return to `ready` through
+  `JobClaims.returned`. `JobClaims.returned` fences on the claim token and active lease, keeps
+  `ready_at` (`LEAST(ready_at, now())`), and wakes waiting workers through `pg_notify`. Handlers
+  that outlive `Shutdown.cancel` log `attempt outlived cancel` and keep no lease past expiry, just as
+  `SIGKILL` and OOM kills do. Failing jobs still end as `attempts_spent`. Default `Shutdown` sums
+  to 7.5 s. Pool and meter shutdown run within `Shutdown.close`. When either passes its bound,
+  `stop timed out` names it. When closing the database passes its bound, remaining pool connections
+  terminate.
 - **An attempt that the database does not serve does not count.** It got no connection, or its
   connection ended. `attempted` answers `Deferred`, the line `database unavailable` names the
   refusal, and the job is ready again after the refusal's `Retry-After`.
@@ -186,11 +197,13 @@ More CPU for the same process does not help. One event loop uses one core.
   `tests/test_routed.py` do this. `tests/store/test_jobs_contract.py` holds `MemoryDatabase` to
   one event loop and held jobs. No variable chooses this. The substrate does.
 - **`JobsContract` in `tests/jobs_contract.py` holds the contract once.** Each binding runs it,
-  as `TaskStoreContract` does for the stores. What only Postgres keeps, the lease, the wake and
-  the fence, is in `tests/integration/test_jobs_on_postgres.py`.
-- **`DATABASE_INSTANCES` counts the worker processes too.** Each process holds
+  as `TaskStoreContract` does for the stores. `tests/worker/test_worker.py` verifies worker stop
+  coordination and claim return. What only Postgres keeps, the lease, the wake and the fence, is in
+  `tests/integration/test_jobs_on_postgres.py`.
+- **`DATABASE_INSTANCES` counts the worker processes too.** Each listening process holds
   `TEMPLATE_IN_PROCESS` in `app/store/budget.py` beside the template's pool: the worker's
-  `LISTEN` connection. In the development loop on Postgres, an unset `DATABASE_INSTANCES` is two.
+  `LISTEN` connection. `app/worker.py` passes `listens=True` to `wiring.build`; non-listening
+  processes reserve none. In the development loop on Postgres, an unset `DATABASE_INSTANCES` is two.
 - **The worker accepts a longer bound on a statement.** `build(serves_requests=False)` skips the
   rule of 0021 that refuses a bound whose answer reaches `REQUEST_BUDGET_SECONDS`, which is a
   rule of the web process.
@@ -279,7 +292,7 @@ More CPU for the same process does not help. One event loop uses one core.
   the renewal of each lease it holds, and a hold past the lease ends the attempt with
   `LeaseLost`. So `loop_watch` runs in the worker, and the lease is longer than its worst hold.
 - The application role reads every tenant id and every job kind in `job_claims`.
-- The web process reserves the worker's `LISTEN` connection in its share, and does not use it.
+- Only a process that listens reserves `TEMPLATE_IN_PROCESS` in its share; the web process does not.
 - Nothing checks that a handler is idempotent. A review does.
 - A job asked for `once_per` a key runs as the actor that asked first. A later ask that it takes
   records no actor of its own on the job.

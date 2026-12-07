@@ -354,9 +354,9 @@ things.
 _Avoid_: background process, consumer.
 
 **Loop**:
-A task that runs one round again and again until its process stops. Each loop runs through
-`app.loops.rounds`, which waits out a database outage within `UNAVAILABLE_WITHIN_SECONDS`. The
-event loop is another thing.
+A task that runs one round again and again until its process stops, or until `stop` is set. Each
+loop runs through `app.loops.rounds`, which waits out a database outage within
+`UNAVAILABLE_WITHIN_SECONDS`. The event loop is another thing.
 _Avoid_: background loop, poller, daemon.
 
 **Database outage**:

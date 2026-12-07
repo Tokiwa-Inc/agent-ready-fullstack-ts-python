@@ -1385,6 +1385,23 @@ What to expect, because it is not all free:
   - If you moved `backend/tests/integration/conftest.py`, Copier does not follow the move; port
     the template database fixture to your copy by hand.
 
+- **From 0.133.0 `SIGTERM` and `SIGINT` return active claims whose handlers stop without spending
+  attempts.** Non-listening processes stop reserving `TEMPLATE_IN_PROCESS`.
+  `tests/store/test_schema.py::test_every_entry_is_additive` now refuses `ALTER TABLE ... ADD
+  COLUMN ... NOT NULL` with no `DEFAULT` or `GENERATED` value.
+  After the update:
+  - `wiring.build_draws()` and `wiring.build()` default to `listens=False`. Any custom worker
+    entrypoint calling `JobClaims.listen()` must pass `listens=True` or explicit `draws` to
+    `wiring.build()`.
+  - `app/loops.py::rounds` returns `None` rather than `Never` and accepts `stop: asyncio.Event | None`.
+  - Give any new `NOT NULL` column in `app/store/ddl.py` a `DEFAULT` or `GENERATED` value. Every
+    entry is checked on its own, so a later repair entry does not clear an earlier entry. If a
+    shipped entry already ran without a default, exempt that shipped key in `tests/store/test_schema.py`
+    instead of editing shipped SQL.
+  - Keep `Shutdown` bounds (`drain + cancel + return_within + close`) inside your platform's
+    stop window. Default `Shutdown` sums to 7.5 s inside Cloud Run's 10 s `SIGTERM`-to-`SIGKILL`
+    window.
+
 **If you deleted an entry from `ddl.py`, read this before updating.** Deleting one used to be
 silent. It is not any more: every database that applied that entry reports a key your build no
 longer carries. The `serving` log line names the key, and `make schema` refuses to forget it.

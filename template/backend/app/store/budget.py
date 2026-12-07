@@ -17,8 +17,8 @@ RESERVING: Final = ("superuser_reserved_connections", "reserved_connections")
 `reserved_connections` exists from Postgres 16."""
 
 TEMPLATE_IN_PROCESS: Final[Mapping[str, int]] = {"the worker's LISTEN connection": 1}
-"""Each connection that one process of the template's holds beside the template's pool. Every
-process takes an equal share, so a web process keeps this one and does not use it."""
+"""Each connection that a listening process of the template's holds beside the template's pool:
+the worker's `LISTEN` connection. Processes that do not listen do not reserve it."""
 
 _LIMITS: Final = "SELECT name, setting::int FROM pg_settings WHERE name = ANY($1::text[])"
 

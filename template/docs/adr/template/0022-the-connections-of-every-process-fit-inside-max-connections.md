@@ -50,12 +50,14 @@ covered a full pool, not a server that refuses.
   it, and on a value that is not a whole number of at least one. The development loop on
   Postgres is two processes, the web process and the worker, so there an unset value is two.
   `tests/wiring/test_wiring.py` holds this.
-- **Each process holds `TEMPLATE_IN_PROCESS` beside the template's pool.** It is the worker's
-  `LISTEN` connection, in `app/store/budget.py`. Every process takes the same share, so the web
-  process keeps it and does not use it.
+- **A listening process holds `TEMPLATE_IN_PROCESS` beside the template's pool.** It is the
+  worker's `LISTEN` connection, in `app/store/budget.py`. `wiring.build_draws` adds it only when
+  `listens` is true (`app/worker.py`), so processes that do not listen do not reserve it.
+  `wiring.build` also accepts explicit per-role `Draws`.
   [0027](0027-work-that-outlives-its-request-is-a-job-that-a-worker-process-claims.md) says why.
 - **`Draws.pool` fixes the size of the template's pool.** The budget still holds it to the
-  share. `wiring.build_draws` never sets it; a test sets it for a pool of one.
+  share. `wiring.build_draws` and `wiring.build` let an entrypoint fix a small pool or pass its
+  own `Draws`.
 - **The budget is visible.** `PostgresDatabase.budget()` returns it once the pool is open, and the
   line `connections budgeted` names each number.
 - **A request that the database does not serve is refused, and only that request.** The pool
@@ -100,8 +102,10 @@ covered a full pool, not a server that refuses.
 - **Let a refused connection raise, and answer `500`.** A client retries a `500`. A `503` with
   `Retry-After` tells it when to ask again, and the contract names it.
 - **A pooler such as PgBouncer in front of Postgres.** It moves the limit and does not remove it.
-  It also changes what `SET` and a prepared statement mean, which the pool relies on. A
-  deployment may add one, and then sets `max_connections` to what the pooler allows.
+  It also changes what `SET`, prepared statements, startup parameters, `LISTEN`, and
+  `pg_settings.max_connections` mean, which `app/store/pg.py` and `app/store/budget.py` rely on.
+  Transaction-mode pooler support requires coordinated changes across `app/store/` and is not
+  assumed in place of direct connections.
 
 ## Consequences
 

@@ -28,6 +28,7 @@ from app.store.job_lifecycle import (
 from app.store.jobs import LEASES, Asked, Claim, LeaseLost, Leases, encoded
 from app.store.locations import JOBS
 from app.store.pg import (
+    WAKE,
     ConnectionLost,
     PostgresDatabase,
     actor_of,
@@ -76,6 +77,13 @@ _AGAIN = (
     "ready_at = now() + make_interval(secs => $2), attempts = attempts - $3 "
     f"WHERE id = $1 AND state IN ({_among(READY_AGAIN.leaves)})"
 )
+_RETURNED = (
+    f"UPDATE job_claims SET state = '{READY_AGAIN.arrives}', token = NULL, lease_ends = NULL, "
+    "ready_at = LEAST(ready_at, now()), attempts = attempts - 1 "
+    f"WHERE id = $1 AND token = $2 AND state IN ({_among(READY_AGAIN.leaves)}) "
+    "AND lease_ends > now() "
+    "RETURNING id"
+)
 _NEXT = (
     "SELECT extract(epoch FROM min(next) - now()) FROM ("
     f"SELECT ready_at AS next FROM job_claims WHERE state = '{CLAIM_READY}' "
@@ -89,7 +97,8 @@ class JobClaims:
     """The jobs of every tenant in one schema, as a worker claims them. `asked`, `done`, `dead`,
     `again` and `deferred` run inside `app.store.jobs.fenced`, and raise `LeaseLost` when the
     claim is no longer this attempt's. They raise `JobMoveRefused` when the job or its claim is in
-    no state the move leaves, and write nothing."""
+    no state the move leaves, and write nothing. `returned` runs on `lent()`, fences itself on the
+    claim's token and active lease, and raises `LeaseLost` when the move writes no row."""
 
     def __init__(self, database: PostgresDatabase, leases: Leases = LEASES) -> None:
         self.database: PostgresDatabase = database
@@ -155,6 +164,16 @@ class JobClaims:
         attempt."""
         async with self.database.scoped(claim.tenant_id) as conn:
             await _moved(conn, _AGAIN, claim, after, 1)
+
+    async def returned(self, claim: Claim) -> None:
+        """Make the job of `claim` ready again without counting the attempt, keep its place in
+        the queue, and wake the workers. Raises `LeaseLost` when the lease already ended, or
+        another worker claimed or ended the job."""
+        async with self.database.lent() as conn, conn.transaction():
+            moved = await conn.fetchval(_RETURNED, UUID(claim.id), claim.token)
+            if moved is None:
+                raise LeaseLost(f"attempt {claim.attempts} of job {claim.id} lost its lease")
+            await conn.execute(WAKE, wakes(self.database.schema))
 
     async def next_claim_within(self, kinds: Iterable[str]) -> float | None:
         """The seconds until a job of one of `kinds` is ready, or a lease of one ends: the next

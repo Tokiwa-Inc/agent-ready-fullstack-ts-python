@@ -35,9 +35,11 @@ The runner removes its database and network on exit.
 Run this beside the release suite, outside the commit gate. Reuse built images and deduplicate
 identical source images. An unchanged migration and write contract can bypass the image check
 only when that contract includes every input that can change compatibility. Before production
-migration, require a passing proof for the versions that can still serve. A proof against a
-different version does not authorize the upgrade. Projects own discovery, proof storage and
-promotion rules; the template does not choose a cloud provider.
+migration, require a passing proof for every build that can still serve, draining jobs included.
+`devtools/shapes.py check` takes multiple commits so a pipeline can verify all active revisions and
+running job commits together. `devtools/upgrade-check.sh` verifies the oldest running image against
+the candidate. A proof against a different version does not authorize the upgrade. Projects own
+discovery, proof storage and promotion rules; the template does not choose a cloud provider.
 
 Fixtures prove the cases they contain. Add historical values when narrowing a constraint,
 and exercise writes that an old worker can still make. The runner does not infer these cases.
@@ -49,8 +51,11 @@ storage keeps a key that its model does not name, and a value of an open enum or
 moves only an item in a value that the build knows. `make shapes-check`
 compares only with the merge base on main, and refuses only a change that breaks a reader.
 
-Open a stored enum or union in a release before the one that adds to it. The check cannot know
-which builds you run, so it cannot hold you to this.
+Open a stored enum or union in a release before the one that adds to it. Every active revision
+and running job must run the opened reader before any build writes the new value. Models that
+rewrite whole JSON columns across running builds need `extra="allow"` or partial SQL updates.
+Without either, an older build drops newer fields. The check cannot know which builds you run, so
+it cannot hold you to this.
 [adr/template/0036](adr/template/0036-a-build-keeps-a-stored-value-it-does-not-know-and-leaves-it-alone.md)
 says why.
 
@@ -437,11 +442,12 @@ pool  = share - IN_PROCESS
   Count each worker process too: they hold pools of the same size. Nothing can check this number
   against your platform. Production refuses to start without it, and the development loop on
   Postgres is two processes.
-- `IN_PROCESS` is `TEMPLATE_IN_PROCESS` in `app/store/budget.py`, the worker's `LISTEN`
-  connection, and what `app/connection_budget.py` names: each pool or connection one process
-  holds beside the template's pool, such as a second pool. Size each from its entry there. Both
-  processes take the same share, so the web process keeps the worker's `LISTEN` connection and
-  does not use it.
+- `IN_PROCESS` is `TEMPLATE_IN_PROCESS` in `app/store/budget.py` and what `app/connection_budget.py`
+  names. Only a process that passes `listens=True`, such as `app/worker.py`, reserves
+  `TEMPLATE_IN_PROCESS`. `app/connection_budget.py` sizes each pool or connection a process holds
+  beside the template's pool. Passing explicit `draws` to `wiring.build` sets a process's own
+  `DATABASE_INSTANCES`, `IN_PROCESS`, `OUTSIDE`, and `pool`. `budgeted` still holds the pool inside
+  Postgres `max_connections`.
 - `OUTSIDE` names each holder that is not one of the processes: the release step, an operator's
   session.
 
@@ -504,9 +510,17 @@ says why.
 - **Keep one worker running at least.** When no worker runs, each job stays `pending`. Alert on
   the age of the oldest job that is ready: `SELECT min(ready_at) FROM job_claims WHERE state =
   'ready'`.
-- **A worker that stops loses no job.** SIGTERM and SIGINT stop each attempt. Its lease ends
-  after `Leases.lease`, and another worker claims the job. Each claim counts one attempt. A
-  claim past `MAX_ATTEMPTS` ends the job `dead`, with the cause `attempts_spent`.
+- **A worker that stops gracefully returns its claims without spending attempts.** On `SIGTERM`
+  and `SIGINT`, the worker stops claiming and stops `LISTEN`. Active handlers drain for
+  `Shutdown.drain`, then receive cancel for `Shutdown.cancel` while lease renewal continues. Clean
+  returns keep `ready_at`, wake waiting workers through `pg_notify`, decrement `attempts`, and write
+  `claim returned`. Handlers that outlive `Shutdown.cancel` write `attempt outlived cancel` and
+  leave their leases to expire, as `SIGKILL` and OOM kills do. Default `Shutdown` sums to 7.5 s.
+  When meter or database shutdown passes `Shutdown.close`, `stop timed out` names it. When
+  database close passes its bound, the pool terminates. A claim past `MAX_ATTEMPTS` ends the job
+  `dead` with `attempts_spent`. Returning claims prevents premature `attempts_spent` across fast
+  deploys. Jobs longer than the deploy interval still need checkpointing or a job host that lets
+  running work finish.
 - **A worker waits out a database outage.** A restart, a failover or a proxy that stops ends each
   connection. Each loop of the worker waits the refusal's `Retry-After` and starts again, and the
   line `loop waits for the database` names the loop. The `LISTEN` connection opens again and
