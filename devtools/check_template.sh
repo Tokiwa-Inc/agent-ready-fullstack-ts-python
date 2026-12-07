@@ -738,6 +738,7 @@ need_grep '^DB_TEST_SUITE = tests/integration$' Makefile
 need backend/tests/tiers.py
 need backend/tests/conftest.py
 need_grep 'not in this run' backend/tests/conftest.py "The default run must say which tiers it left out. Without that line, a green make test hides a whole folder that never ran."
+need_grep 'refuse_blocking_subprocess' backend/tests/conftest.py "Without it, blocking subprocess calls inside synchronous helpers stay silent until high memory turns fork() into a step-limit flake."
 python3 - <<'PY' || fail "the skip scan did not pass; see above"
 import sys
 

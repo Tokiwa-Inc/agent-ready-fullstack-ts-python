@@ -1,19 +1,23 @@
-"""What asyncio's debug mode reports about the event loops a test runs on, and the CPU time
-each step on one uses.
+"""What asyncio's debug mode reports about the event loops a test runs on, the CPU time
+each step on one uses, and the blocking subprocess calls refused on a running event loop.
 
 `tests/conftest.py` turns debug mode on for every event loop the suite starts, measures every
-step, and calls `Reported.check` after each test.
+step, refuses blocking subprocess calls on any running event loop, and calls `Reported.check`
+after each test.
 """
 
 import asyncio
 import gc
 import logging
+import os
+import subprocess
 import threading
 import time
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import override
+from functools import wraps
+from typing import Any, Final, override
 
 from devtools.reference_core import REFERENCE_WORKLOAD_SECONDS, workload_seconds_here
 
@@ -100,6 +104,61 @@ def hold_the_event_loop(seconds: float) -> None:
     until = time.thread_time() + seconds
     while time.thread_time() < until:
         pass
+
+
+class BlockingSubprocessOnEventLoop(RuntimeError):
+    """A blocking subprocess call ran on a thread with a running event loop."""
+
+
+_BLOCKING_SUBPROCESS_TARGETS: Final[tuple[tuple[object, str, str], ...]] = (
+    (subprocess, "run", "subprocess.run"),
+    (subprocess, "call", "subprocess.call"),
+    (subprocess, "check_call", "subprocess.check_call"),
+    (subprocess, "check_output", "subprocess.check_output"),
+    (subprocess.Popen, "wait", "subprocess.Popen.wait"),
+    (subprocess.Popen, "communicate", "subprocess.Popen.communicate"),
+    (os, "system", "os.system"),
+    (os, "popen", "os.popen"),
+)
+
+_BLOCKING_SUBPROCESS: Final[tuple[tuple[object, str, str, Callable[..., Any]], ...]] = tuple(
+    (owner, name, qualified, getattr(owner, name))
+    for owner, name, qualified in _BLOCKING_SUBPROCESS_TARGETS
+)
+
+
+def _event_loop_running() -> bool:
+    try:
+        _ = asyncio.get_running_loop()
+    except RuntimeError:
+        return False
+    return True
+
+
+def _guarded(qualified: str, original: Callable[..., Any]) -> Callable[..., Any]:
+    @wraps(original)
+    def checked(*args: Any, **kwargs: Any) -> Any:
+        if _event_loop_running():
+            raise BlockingSubprocessOnEventLoop(
+                f"{qualified} ran on a thread with a running event loop. "
+                "A blocking subprocess call holds the event loop, and fork() copies the process "
+                "page tables on that thread as memory grows. "
+                "In app code, run the command with asyncio.create_subprocess_exec or "
+                "asyncio.to_thread inside app.waits.waiting, or move long work to a job in "
+                "app/jobs.py. "
+                "In a test, run it in a sync test or sync fixture, in asyncio.to_thread, or with "
+                "asyncio.create_subprocess_exec."
+            )
+        return original(*args, **kwargs)
+
+    return checked
+
+
+def refuse_blocking_subprocess() -> None:
+    """From now on, refuse blocking subprocess calls on any thread with a running event loop.
+    A second call replaces the wrappers with the same guard."""
+    for owner, name, qualified, original in _BLOCKING_SUBPROCESS:
+        setattr(owner, name, _guarded(qualified, original))
 
 
 class Reported(logging.Handler):

@@ -1402,6 +1402,22 @@ What to expect, because it is not all free:
     stop window. Default `Shutdown` sums to 7.5 s inside Cloud Run's 10 s `SIGTERM`-to-`SIGKILL`
     window.
 
+- **From 0.134.0 `tests/conftest.py` refuses blocking subprocess calls on a running event loop.**
+  `refuse_blocking_subprocess()` from `tests/event_loop.py` raises `BlockingSubprocessOnEventLoop`
+  when `subprocess.run`, `subprocess.call`, `subprocess.check_call`, `subprocess.check_output`,
+  `subprocess.Popen.wait`, `subprocess.Popen.communicate`, `os.system` or `os.popen` runs on a
+  thread with a running event loop, including through synchronous helpers. After the update:
+  - Move blocking subprocess calls and synchronous helpers (such as `_git()`) out of `async def`
+    tests into sync tests or sync fixtures, `await asyncio.to_thread(...)`, or
+    `await asyncio.create_subprocess_exec(...)`.
+  - In `app/`, run subprocesses in an `async def` via `await asyncio.create_subprocess_exec(...)`
+    or `await asyncio.to_thread(...)` inside `app.waits.waiting` (or move long work to a job in
+    `app/jobs.py` when it may exceed the request budget).
+  - If you merged `backend/tests/conftest.py` by hand, keep `refuse_blocking_subprocess()` beside
+    `measure_every_step(STEP_LIMIT)`.
+  - `docs/backend.md` is yours, so copy the updated bullet starting "A call that waits without
+    `await`".
+
 **If you deleted an entry from `ddl.py`, read this before updating.** Deleting one used to be
 silent. It is not any more: every database that applied that entry reports a key your build no
 longer carries. The `serving` log line names the key, and `make schema` refuses to forget it.

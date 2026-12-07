@@ -96,11 +96,17 @@ backend/
   loop for a wait, for I/O, and for an extension that releases the lock, such as `hashlib` on a
   large input. Bound other CPU work in a request by what the request answers. When it stays too
   large, do less of it, or run it in another process.
-- **A call that waits without `await` uses no CPU, so the tests do not report it.** ruff's
+- **A call that waits without `await` usually uses no CPU, so CPU checks miss it.** ruff's
   `ASYNC2` rules refuse a sleep, a file, a process or an HTTP request called directly in an
-  `async def`. Nothing refuses a wait inside a synchronous helper, a database driver or a socket
-  call. Keep each of those in a `def` route or in `asyncio.to_thread`, and a call to a system
-  outside the process in `asyncio.to_thread` inside `waiting`.
+  `async def`. Nothing in static lint refuses a wait inside a synchronous helper, a database driver
+  or a socket call. For a subprocess call, `fork()` also copies the process page tables on the
+  event loop thread as memory grows, so `tests/event_loop.py` refuses blocking `subprocess` calls,
+  `os.system` and `os.popen` on any running event loop at run time, including through synchronous
+  helpers. Keep a database driver or socket wait in a `def` route or in `asyncio.to_thread`, and
+  run any call to a system outside the process — subprocesses included — in an `async def` route
+  inside `app.waits.waiting`, using `asyncio.create_subprocess_exec` or `asyncio.to_thread` (note
+  that `create_subprocess_exec` still spawns via `Popen` on the loop thread, so it yields between
+  spawns and avoids waiting synchronously rather than eliminating `fork()`).
 - **A deployment reports a held event loop too.** While the app serves, the lifespan runs
   `app/loop_watch.py`. A tick every `TICK_SECONDS` adds how late it ran to the
   `asyncio.event_loop.delay` histogram, in seconds, when telemetry is on. When the loop's
