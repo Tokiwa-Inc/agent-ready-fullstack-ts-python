@@ -85,3 +85,4 @@ jobs:
           uv sync --all-groups
 
       - run: make db-test
+      - run: make pool-test

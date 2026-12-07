@@ -78,7 +78,7 @@ In production one start sent about 790 statements and took 4.4 s to 6.3 s.
   so it ends the snapshot on the same connection. `UnitPerRequest` gives the connection back at
   `http.response.start`, which ends a snapshot that no event ended. A read after the start runs
   alone.
-- **A write in a request ends the snapshot before it runs.** `scoped`, `connection()` and
+- **A write in a request ends the snapshot before it runs.** `scoped`, `unscoped()` and
   `lent()` each end it, on the connection of the unit. The next read opens a new snapshot, which
   sees the write and keeps nothing from the old one. A write inside a read raises
   `BlockInsideABlock`.
@@ -104,8 +104,8 @@ In production one start sent about 790 statements and took 4.4 s to 6.3 s.
   exact repeat of a read. A repeat that reaches the database is a read for each item, a read
   again after a write, or a write sent twice.
   `tests/integration/test_routes_read_a_fixed_count.py` records the text of each statement that
-  reaches the database, without `SET_TENANT_AND_ACTING` and `SET_ACTING`, and the code that sent
-  it. It fails on a route that sends one text more than once, at one row or past a page, and names
+  reaches the database, skipping `SET LOCAL` bookkeeping ([0039](0039-transaction-pooling-keeps-sessions-unpinned.md)),
+  and the code that sent it. It fails on a route that sends one text more than once, at one row or past a page, and names
   the route, the text and each sender. `REPEATS_A_STATEMENT` in `tests/integration/filled.py`
   names each GET route that did so when the project recorded it, with its reason, by the rules of
   `GROWS_WITH_ROWS`. `WRITES_REPEAT_A_STATEMENT` does the same for write routes. The template
@@ -152,7 +152,7 @@ In production one start sent about 790 statements and took 4.4 s to 6.3 s.
 
 ## Consequences
 
-- A request sends 2 round trips to open its snapshot, `BEGIN` and `SET_TENANT_AND_ACTING`,
+- A request sends 2 round trips to open its snapshot, `BEGIN` and the `SET LOCAL` tenant/acting script,
   one for each statement that it does not keep, and one to end it, `COMMIT`. A store call in a
   snapshot costs one round trip, where it cost 5 before
   [0034](0034-a-unit-of-work-holds-one-connection.md) and 4 after it.

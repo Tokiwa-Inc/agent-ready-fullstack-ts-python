@@ -1,34 +1,23 @@
 """Who acts on the rows a connection writes, as the settings `audit_row_change` reads.
 
-Each transaction of a store sets them, in the statement that sets the tenant. A
-connection from `PostgresDatabase.connection` has them set for its session, and the pool's reset
-clears them when it comes back. `docs/adr/template/0017`.
+Each transaction of a store sets the tenant and acting GUCs locally with `SET LOCAL` and literal
+quoting in one statement without parameters. `docs/adr/template/0017`, `0039`.
 """
 
+from collections.abc import Sequence
 from typing import Final
 
 from app.identity.shared import Actor
+from app.store.conn import local_setting_sql, quote_literal
 from app.store.ddl import ACTING_GUCS, TENANT_GUC
-
-SET_ACTING: Final = "SELECT " + ", ".join(
-    f"set_config('{name}', ${index}, false)" for index, name in enumerate(ACTING_GUCS, start=1)
-)
-"""Sets every one of `ACTING_GUCS` for the session, in order, from one parameter each."""
-
-SET_TENANT_AND_ACTING: Final = "SELECT " + ", ".join(
-    f"set_config('{name}', ${index}, true)"
-    for index, name in enumerate((TENANT_GUC, *ACTING_GUCS), start=1)
-)
-"""Sets the tenant, then every one of `ACTING_GUCS`, for the transaction, from one parameter
-each: the first statement in each transaction of a store."""
 
 MIGRATION_ACTOR: Final = Actor(issuer="release", subject="migrate", name="The release step")
 """Who `make migrate` and `deploy/schema.sql` act as. A row an entry writes is recorded under it."""
 
 
 def acting(actor: Actor | None, request_id: str | None, trace_id: str | None) -> tuple[str, ...]:
-    """The values `SET_ACTING` takes, in the order of `ACTING_GUCS`: empty for each one not
-    known."""
+    """The values `local_tenant_and_acting_sql` and `MIGRATION_ACTING_SQL` bind in the order of
+    `ACTING_GUCS`: empty for each one not known."""
     acted_for = None if actor is None else actor.on_behalf_of
     named = {
         "app.actor_issuer": "" if actor is None else actor.issuer,
@@ -43,12 +32,25 @@ def acting(actor: Actor | None, request_id: str | None, trace_id: str | None) ->
     return tuple(named[name] for name in ACTING_GUCS)
 
 
-def _literal(value: str) -> str:
-    return "'" + value.replace("'", "''") + "'"
+def local_tenant_and_acting_sql(
+    tenant_id: str,
+    values: Sequence[str],
+    *,
+    prefix: Sequence[str] = (),
+) -> str:
+    """One `; `-joined `SET LOCAL` script setting optional prefix GUCs, tenant, and acting."""
+    statements = [
+        *prefix,
+        *(
+            local_setting_sql(name, value)
+            for name, value in zip((TENANT_GUC, *ACTING_GUCS), (tenant_id, *values), strict=True)
+        ),
+    ]
+    return "; ".join(statements)
 
 
 MIGRATION_ACTING_SQL: Final = "SELECT " + ", ".join(
-    f"set_config('{name}', {_literal(value)}, false)"
+    f"set_config('{name}', {quote_literal(value)}, false)"
     for name, value in zip(ACTING_GUCS, acting(MIGRATION_ACTOR, None, None), strict=True)
 )
-"""`SET_ACTING` for `MIGRATION_ACTOR`, as one statement with no parameters."""
+"""Session acting setup for `MIGRATION_ACTOR` in `deploy/schema.sql`, with no parameters."""

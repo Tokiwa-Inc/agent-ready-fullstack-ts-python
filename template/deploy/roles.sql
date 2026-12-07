@@ -28,6 +28,7 @@ $app$;
 -- with. A role that is a member of it and logs in as itself does not get them.
 ALTER ROLE app_app SET statement_timeout = 5000;
 ALTER ROLE app_app SET idle_in_transaction_session_timeout = 10000;
+ALTER ROLE app_app SET search_path = "app";
 
 -- The schema, owned so that the default privileges below actually bind.
 CREATE SCHEMA IF NOT EXISTS "app" AUTHORIZATION app_owner;

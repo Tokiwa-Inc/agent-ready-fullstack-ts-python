@@ -14,28 +14,31 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app.deployment import DATABASE_URL_ENV
 from app.identity.shared import SENTINEL_TENANT
-from app.store.conn import SCHEMA_ENV, resolve_schema
+from app.store.conn import SCHEMA_ENV, local_search_path_sql, local_setting_sql, resolve_schema
 from app.store.ddl import TENANT_GUC
 
 TENANTS = ("acme", "globex", SENTINEL_TENANT)
 
 
-async def scoped(conn: Any, tenant: str, sql: str, *args: Any) -> Any:
+async def scoped(conn: Any, schema: str, tenant: str, sql: str, *args: Any) -> Any:
     async with conn.transaction():
-        await conn.execute("SELECT set_config($1, $2, true)", TENANT_GUC, tenant)
+        await conn.execute(
+            f"{local_search_path_sql(schema)}; {local_setting_sql(TENANT_GUC, tenant)}"
+        )
         return await conn.fetchval(sql, *args)
 
 
 async def demo(dsn: str, schema: str) -> None:
     import asyncpg
 
-    conn: Any = await asyncpg.connect(dsn=dsn, server_settings={"search_path": schema})
+    conn: Any = await asyncpg.connect(dsn=dsn, statement_cache_size=0)
     try:
         for tenant in TENANTS:
-            await scoped(conn, tenant, "DELETE FROM tasks RETURNING 1")
+            await scoped(conn, schema, tenant, "DELETE FROM tasks RETURNING 1")
         for tenant in TENANTS:
             await scoped(
                 conn,
+                schema,
                 tenant,
                 "INSERT INTO tasks (id, tenant_id, title) VALUES (gen_random_uuid(), $1, $2) "
                 "RETURNING id",
@@ -44,9 +47,11 @@ async def demo(dsn: str, schema: str) -> None:
             )
         print(f"\nthree tenants have written to {schema}.tasks. each one reads:\n")
         for tenant in TENANTS:
-            count = await scoped(conn, tenant, "SELECT count(*) FROM tasks")
+            count = await scoped(conn, schema, tenant, "SELECT count(*) FROM tasks")
             print(f"  {tenant:<10} {count} row(s)")
-        loose = await conn.fetchval("SELECT count(*) FROM tasks")
+        async with conn.transaction():
+            await conn.execute(local_search_path_sql(schema))
+            loose = await conn.fetchval("SELECT count(*) FROM tasks")
         print(f"  {'(no tenant)':<10} {loose} row(s)   <- the policy, failing closed")
         print(
             "\nNo query above carried a WHERE clause. The policy in app/store/ddl.py did it,\n"

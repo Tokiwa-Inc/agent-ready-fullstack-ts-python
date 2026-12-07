@@ -154,14 +154,24 @@ class _FakeDatabase(PostgresDatabase):
         return Checked(version="0001", newer=())
 
     @override
-    async def dedicated(self) -> Any:
+    async def listen_connection(self) -> Any:
         if self._on_listen is not None:
             self._on_listen.set()
         raise ConnectionRefused("database unavailable for test", retry_after=10)
 
     @override
+    async def dedicated(self) -> Any:
+        raise ConnectionRefused("database unavailable for test", retry_after=10)
+
+    @override
     @asynccontextmanager
     async def lent(self) -> AsyncGenerator[Any]:
+        yield await self.dedicated()
+
+    @override
+    @asynccontextmanager
+    async def unscoped(self, *, readonly: bool = False) -> AsyncGenerator[Any]:
+        _ = readonly
         yield await self.dedicated()
 
     @override

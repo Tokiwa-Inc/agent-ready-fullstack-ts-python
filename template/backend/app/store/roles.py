@@ -141,6 +141,7 @@ def emit_roles_sql(schema: str | None = None) -> str:
             f"ALTER ROLE {app} SET statement_timeout = {milliseconds(TIMEOUTS.statement)};",
             f"ALTER ROLE {app} SET idle_in_transaction_session_timeout = "
             f"{milliseconds(TIMEOUTS.idle_in_transaction)};",
+            f"ALTER ROLE {app} SET search_path = {name};",
             "",
             "-- The schema, owned so that the default privileges below actually bind.",
             f"CREATE SCHEMA IF NOT EXISTS {name} AUTHORIZATION {owner};",

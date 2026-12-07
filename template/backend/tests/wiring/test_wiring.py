@@ -14,13 +14,17 @@ from app.deployment import (
     ADMISSION_STREAMS_ENV,
     CONNECT_TIMEOUT_ENV,
     DATABASE_URL_ENV,
+    DIRECT_POOLING,
     ENVIRONMENT_ENV,
     HEADERS_ENV,
     HELD_REPORTED_AFTER_ENV,
     IDLE_IN_TRANSACTION_TIMEOUT_ENV,
     INSTANCES_ENV,
+    LISTEN_URL_ENV,
     NOT_READ,
     OTLP_ENDPOINT_ENV,
+    POOL_SIZE_ENV,
+    POOLING_ENV,
     PRODUCTION,
     PROTOCOL_ENV,
     READS_MAX_PARTS_ENV,
@@ -31,17 +35,20 @@ from app.deployment import (
     SEMCONV_ENV,
     SERVICE_NAME_ENV,
     STATEMENT_TIMEOUT_ENV,
+    TRANSACTION_POOLING,
     TRUST_INBOUND_CONTEXT_ENV,
     UNIT_OF_WORK_MODE_ENV,
 )
 from app.migrate import OWNER_URL_ENV
 from app.store.budget import TEMPLATE_IN_PROCESS, Draws
-from app.store.pg import PostgresDatabase
+from app.store.pg import Pooling, PostgresDatabase
 from app.store.timeouts import TIMEOUTS, Timeouts
 from app.wiring import (
+    DEFAULT_TRANSACTION_POOL_SIZE,
     AdmissionMisconfigured,
     InstancesMisconfigured,
     OwnerCredentialVisible,
+    PoolingMisconfigured,
     ReadsMisconfigured,
     TelemetryMisconfigured,
     TelemetrySettings,
@@ -50,6 +57,9 @@ from app.wiring import (
     build,
     build_admission,
     build_draws,
+    build_listen_dsn,
+    build_pool_size,
+    build_pooling,
     build_reads,
     build_service_version,
     build_telemetry,
@@ -492,3 +502,121 @@ def test_a_unit_of_work_mode_without_a_database_refuses_to_start(
 
     with pytest.raises(UnitOfWorkMisconfigured, match=DATABASE_URL_ENV):
         build()
+
+
+@pytest.mark.parametrize(
+    ("said", "expected"),
+    [(None, DIRECT_POOLING), ("direct", DIRECT_POOLING), ("transaction", TRANSACTION_POOLING)],
+)
+def test_build_pooling_reads_configured_mode(
+    monkeypatch: pytest.MonkeyPatch, said: str | None, expected: str
+) -> None:
+    if said is not None:
+        monkeypatch.setenv(POOLING_ENV, said)
+
+    assert build_pooling() == expected
+
+
+def test_build_pooling_refuses_unknown_mode(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(POOLING_ENV, "session")
+
+    with pytest.raises(PoolingMisconfigured, match="'session'"):
+        build_pooling()
+
+
+@pytest.mark.parametrize(
+    ("pooling", "said", "expected"),
+    [
+        (DIRECT_POOLING, None, None),
+        (TRANSACTION_POOLING, None, DEFAULT_TRANSACTION_POOL_SIZE),
+        (DIRECT_POOLING, "4", 4),
+        (TRANSACTION_POOLING, " 16 ", 16),
+    ],
+)
+def test_build_pool_size_defaults_and_overrides(
+    monkeypatch: pytest.MonkeyPatch, pooling: Pooling, said: str | None, expected: int | None
+) -> None:
+    if said is not None:
+        monkeypatch.setenv(POOL_SIZE_ENV, said)
+
+    assert build_pool_size(pooling) == expected
+
+
+@pytest.mark.parametrize("said", ["0", "-2", "1.5", "ten"])
+def test_build_pool_size_refuses_invalid_numbers(
+    monkeypatch: pytest.MonkeyPatch, said: str
+) -> None:
+    monkeypatch.setenv(POOL_SIZE_ENV, said)
+
+    with pytest.raises(PoolingMisconfigured, match=POOL_SIZE_ENV):
+        build_pool_size("transaction")
+
+
+def test_build_listen_dsn_enforces_direct_url_in_transaction_mode(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    dsn = "postgres://app_app@pooler.internal:6432/app"
+    assert build_listen_dsn("transaction", dsn, listens=False) is None
+
+    with pytest.raises(PoolingMisconfigured, match=LISTEN_URL_ENV):
+        build_listen_dsn("transaction", dsn, listens=True)
+
+    monkeypatch.setenv(LISTEN_URL_ENV, dsn)
+    with pytest.raises(PoolingMisconfigured, match="matches"):
+        build_listen_dsn("transaction", dsn, listens=False)
+
+    monkeypatch.setenv(
+        LISTEN_URL_ENV,
+        "postgresql://other:secret@POOLER.INTERNAL:6432/app?sslmode=disable",
+    )
+    with pytest.raises(PoolingMisconfigured, match="matches"):
+        build_listen_dsn("transaction", dsn, listens=False)
+
+    monkeypatch.setenv(LISTEN_URL_ENV, "postgres://app_app@direct.internal:5432/app")
+    assert build_listen_dsn("transaction", dsn, listens=True) == (
+        "postgres://app_app@direct.internal:5432/app"
+    )
+
+
+def test_production_transaction_pooling_allows_unset_instances_without_dropping_validation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(ENVIRONMENT_ENV, PRODUCTION)
+    monkeypatch.setenv(DATABASE_URL_ENV, "postgres://app_app@pooler.internal:6432/app")
+    monkeypatch.setenv(POOLING_ENV, TRANSACTION_POOLING)
+
+    database = build()
+
+    assert isinstance(database, PostgresDatabase)
+    assert database.pooling == TRANSACTION_POOLING
+    assert database.draws.pool == DEFAULT_TRANSACTION_POOL_SIZE
+    assert database.draws.instances == 1
+
+    monkeypatch.setenv(INSTANCES_ENV, "0")
+    with pytest.raises(InstancesMisconfigured, match=INSTANCES_ENV):
+        build()
+
+
+@pytest.mark.parametrize(
+    ("variable", "said"),
+    [
+        (POOLING_ENV, TRANSACTION_POOLING),
+        (POOL_SIZE_ENV, "8"),
+        (LISTEN_URL_ENV, "postgres://app_app@direct.internal:5432/app"),
+    ],
+)
+def test_pooling_env_without_database_url_refuses_to_start(
+    monkeypatch: pytest.MonkeyPatch, variable: str, said: str
+) -> None:
+    monkeypatch.setenv(variable, said)
+
+    with pytest.raises(PoolingMisconfigured, match=DATABASE_URL_ENV):
+        build()
+
+
+def test_build_refuses_both_draws_and_pool_size_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(DATABASE_URL_ENV, "postgres://app_app@db.internal:5432/app")
+    monkeypatch.setenv(POOL_SIZE_ENV, "8")
+
+    with pytest.raises(PoolingMisconfigured, match=POOL_SIZE_ENV):
+        build(draws=Draws(instances=1, in_process={}, outside={}, pool=4))

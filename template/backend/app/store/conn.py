@@ -13,7 +13,11 @@ some other component's `tasks` and skip, which is silent corruption rather than 
 import hashlib
 import os
 import re
+from collections.abc import Awaitable, Callable
 from typing import Any, Protocol, runtime_checkable
+from urllib.parse import parse_qsl, urlsplit
+
+type PasswordProvider = Callable[[], str | Awaitable[str]]
 
 DEFAULT_SCHEMA = "app"
 """Never `public`. Two things sharing `public` collide on the first table name they agree on."""
@@ -24,6 +28,7 @@ _IDENT = re.compile(r"^[a-z_][a-z0-9_]{0,55}$")
 """56 characters, not Postgres' 63. `roles.py` derives `<schema>_owner` from this name,
 and an identifier over 63 bytes is *truncated* rather than refused -- so two schemas long
 enough to collide after truncation would silently share a role."""
+_SETTING = re.compile(r"^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)?$")
 
 
 class InvalidSchemaName(ValueError):
@@ -32,6 +37,10 @@ class InvalidSchemaName(ValueError):
     The name is interpolated into DDL — no driver parameterises an identifier — so it is
     validated at the boundary rather than escaped and hoped for.
     """
+
+
+class InvalidSettingName(ValueError):
+    """A setting name is not a lowercase SQL GUC identifier."""
 
 
 @runtime_checkable
@@ -60,9 +69,39 @@ def quote_ident(name: str) -> str:
     return f'"{name}"'
 
 
+def quote_literal(value: str) -> str:
+    """Single-quote a string literal for SQL `SET LOCAL` under `standard_conforming_strings`."""
+    if "\x00" in value:
+        raise ValueError("SQL string literal cannot contain NUL bytes")
+    return "'" + value.replace("'", "''") + "'"
+
+
 def search_path_sql(schema: str | None = None) -> str:
     """`SET search_path` to this project's schema alone. See the module docstring for alone."""
     return f"SET search_path TO {quote_ident(resolve_schema(schema))}"
+
+
+def local_search_path_sql(schema: str | None = None) -> str:
+    """`SET LOCAL search_path` to this project's schema alone for the current transaction."""
+    return f"SET LOCAL search_path TO {quote_ident(resolve_schema(schema))}"
+
+
+def local_setting_sql(name: str, value: str) -> str:
+    """`SET LOCAL` for one validated GUC, literal-quoted without parameters."""
+    if len(name) > 63 or _SETTING.fullmatch(name) is None:
+        raise InvalidSettingName(name)
+    return f"SET LOCAL {name} = {quote_literal(value)}"
+
+
+def _target_key(dsn: str) -> tuple[str, int, str]:
+    parsed = urlsplit(dsn.strip())
+    host = (parsed.hostname or "").lower() or dict(parse_qsl(parsed.query)).get("host", "")
+    return (host, parsed.port or 5432, parsed.path.lstrip("/"))
+
+
+def same_target(first: str, second: str) -> bool:
+    """Return whether two Postgres URIs target the same host, port, and database."""
+    return _target_key(first) == _target_key(second)
 
 
 def migration_lock(schema: str | None = None) -> int:

@@ -23,7 +23,7 @@ import os
 import sys
 from typing import Any, Final
 
-from app.store.conn import SCHEMA_ENV
+from app.store.conn import SCHEMA_ENV, PasswordProvider
 from app.store.migrate import apply
 
 OWNER_URL_ENV: Final = "DATABASE_OWNER_URL"
@@ -41,18 +41,26 @@ Postgres -- it applies as whoever connected, which is the bootstrap path.
 """
 
 
-async def _apply(dsn: str, schema: str | None) -> str:
-    conn: Any = await _connect(dsn)
+async def _apply(
+    dsn: str,
+    schema: str | None,
+    *,
+    password: PasswordProvider | None = None,
+) -> str:
+    conn: Any = await connect(dsn, password=password)
     try:
         return await apply(conn, schema)
     finally:
         await conn.close()
 
 
-async def _connect(dsn: str) -> Any:
+async def connect(dsn: str, *, password: PasswordProvider | None = None) -> Any:
     import asyncpg
 
-    return await asyncpg.connect(dsn=dsn)
+    kwargs: dict[str, Any] = {"dsn": dsn}
+    if password is not None:
+        kwargs["password"] = password
+    return await asyncpg.connect(**kwargs)
 
 
 def main(argv: list[str]) -> int:

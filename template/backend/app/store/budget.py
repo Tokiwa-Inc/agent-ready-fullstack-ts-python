@@ -74,9 +74,9 @@ class Draws:
 class ConnectionBudget:
     """The share of each process, and the size of the template's pool inside it."""
 
-    limits: ServerLimits
+    limits: ServerLimits | None
     draws: Draws
-    per_process: int
+    per_process: int | None
     pool: int
 
 
@@ -112,6 +112,13 @@ def budgeted(limits: ServerLimits, draws: Draws) -> ConnectionBudget:
             f"raise max_connections."
         )
     return ConnectionBudget(limits=limits, draws=draws, per_process=per_process, pool=pool)
+
+
+def pooled_budget(draws: Draws) -> ConnectionBudget:
+    """Fixed client pool size when an external transaction pooler fronts Postgres."""
+    if draws.pool is None:
+        raise ValueError("pooled_budget requires a positive draws.pool")
+    return ConnectionBudget(limits=None, draws=draws, per_process=None, pool=draws.pool)
 
 
 def _named(held: Mapping[str, int]) -> str:

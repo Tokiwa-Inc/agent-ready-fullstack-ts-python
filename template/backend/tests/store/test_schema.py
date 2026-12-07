@@ -784,9 +784,12 @@ def test_every_created_index_leads_with_the_tenant() -> None:
 
 def test_the_committed_roles_sql_is_what_the_generator_emits() -> None:
     assert ROLES_SQL.exists(), f"{ROLES_SQL} is missing; run `make roles`"
-    assert ROLES_SQL.read_text() == emit_roles_sql(DEFAULT_SCHEMA), (
+    emitted = emit_roles_sql(DEFAULT_SCHEMA)
+    assert ROLES_SQL.read_text() == emitted, (
         "deploy/roles.sql does not match app/store/roles.py. Run `make roles` and commit it."
     )
+    assert 'ALTER ROLE app_app SET search_path = "app";' in emitted
+    assert 'ALTER ROLE billing_app SET search_path = "billing";' in emit_roles_sql("billing")
 
 
 def test_the_role_names_derive_from_the_schema() -> None:

@@ -36,9 +36,10 @@ import pytest
 from app.identity.shared import Actor
 from app.jobs import kinds
 from app.store import Database
-from app.store.acting import SET_ACTING, acting
+from app.store.acting import acting
 from app.store.budget import Draws
 from app.store.conn import resolve_schema
+from app.store.ddl import ACTING_GUCS
 from app.store.migrate import MIGRATION_BOUNDS, MigrationBounds, apply
 from app.store.roles import app_role, emit_roles_sql, owner_role
 from tests.clock import elapse
@@ -88,10 +89,14 @@ THE_SUITE = Actor(issuer="a-test", subject="the-suite", name="The suite")
 """Who a connection the suite opens itself acts as, so the audit triggers let it write."""
 
 
+_SET_SESSION_ACTING = "SELECT " + ", ".join(
+    f"set_config('{name}', ${index}, false)" for index, name in enumerate(ACTING_GUCS, start=1)
+)
+
+
 async def acting_on(conn: Any, actor: Actor = THE_SUITE) -> Any:
-    """`conn`, acting as `actor` for the rest of its session, as `connection()` sets each
-    connection it lends."""
-    await conn.execute(SET_ACTING, *acting(actor, None, None))
+    """`conn`, acting as `actor` for the rest of its session."""
+    await conn.execute(_SET_SESSION_ACTING, *acting(actor, None, None))
     return conn
 
 

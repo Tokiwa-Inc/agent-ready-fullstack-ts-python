@@ -4,8 +4,8 @@ import pytest
 
 from app.audit_events import UnrecordableActor, acting_as, current_actor
 from app.identity.shared import Actor
-from app.store.acting import MIGRATION_ACTING_SQL, SET_ACTING, acting
-from app.store.ddl import ACTING_GUCS
+from app.store.acting import MIGRATION_ACTING_SQL, acting, local_tenant_and_acting_sql
+from app.store.ddl import ACTING_GUCS, TENANT_GUC
 
 PERSON = Actor(issuer="a-test", subject="a-person", name="A person")
 AGENT = Actor(issuer="tasks", subject="an-agent", name="An agent", on_behalf_of=PERSON)
@@ -52,6 +52,8 @@ def test_no_actor_sets_every_setting_empty() -> None:
 
 
 def test_every_setting_is_set_by_both_statements() -> None:
+    statement = local_tenant_and_acting_sql("acme", acting(AGENT, "a-request", None))
+    assert f"SET LOCAL {TENANT_GUC} = 'acme'" in statement
     for name in ACTING_GUCS:
-        assert f"set_config('{name}'," in SET_ACTING
+        assert f"SET LOCAL {name} = " in statement
         assert f"set_config('{name}'," in MIGRATION_ACTING_SQL

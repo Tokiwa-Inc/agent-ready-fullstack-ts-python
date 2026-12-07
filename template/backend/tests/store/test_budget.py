@@ -5,7 +5,7 @@ from collections.abc import Callable
 
 import pytest
 
-from app.store.budget import Draws, OverBudget, ServerLimits, budgeted
+from app.store.budget import Draws, OverBudget, ServerLimits, budgeted, pooled_budget
 
 SERVER = ServerLimits(max_connections=100, reserved=3)
 
@@ -64,3 +64,19 @@ def test_draws_that_leave_the_pool_nothing_refuse_to_start() -> None:
 def test_draws_that_hold_no_connection_are_refused(draws: Callable[[], Draws]) -> None:
     with pytest.raises(ValueError, match="no connection|fewer than no|lends none"):
         draws()
+
+
+def test_pooled_budget_takes_fixed_pool_without_server_limits() -> None:
+    draws = Draws(instances=3, in_process={"listener": 1}, outside={}, pool=10)
+
+    budget = pooled_budget(draws)
+
+    assert budget.limits is None
+    assert budget.per_process is None
+    assert budget.pool == 10
+    assert budget.draws == draws
+
+
+def test_pooled_budget_refuses_unset_pool() -> None:
+    with pytest.raises(ValueError, match="positive draws.pool"):
+        pooled_budget(Draws(instances=1, in_process={}, outside={}))

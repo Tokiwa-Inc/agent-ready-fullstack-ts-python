@@ -102,10 +102,9 @@ covered a full pool, not a server that refuses.
 - **Let a refused connection raise, and answer `500`.** A client retries a `500`. A `503` with
   `Retry-After` tells it when to ask again, and the contract names it.
 - **A pooler such as PgBouncer in front of Postgres.** It moves the limit and does not remove it.
-  It also changes what `SET`, prepared statements, startup parameters, `LISTEN`, and
-  `pg_settings.max_connections` mean, which `app/store/pg.py` and `app/store/budget.py` rely on.
-  Transaction-mode pooler support requires coordinated changes across `app/store/` and is not
-  assumed in place of direct connections.
+  [0039](0039-transaction-pooling-keeps-sessions-unpinned.md) adds `DATABASE_POOLING=transaction`
+  for deployments behind external transaction poolers; the default `direct` mode keeps this
+  decision's `max_connections` budget.
 
 ## Consequences
 

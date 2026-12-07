@@ -82,6 +82,15 @@ INSTANCES_ENV: Final = "DATABASE_INSTANCES"
 that drains during a rollout included. Meaningful only beside `DATABASE_URL`, and required there in
 production. `docs/adr/template/0022`."""
 
+POOLING_ENV: Final = "DATABASE_POOLING"
+DIRECT_POOLING: Final = "direct"
+TRANSACTION_POOLING: Final = "transaction"
+POOL_SIZE_ENV: Final = "DATABASE_POOL_SIZE"
+LISTEN_URL_ENV: Final = "DATABASE_LISTEN_URL"
+POOLING_ENVS: Final = (POOLING_ENV, POOL_SIZE_ENV, LISTEN_URL_ENV)
+"""Every variable `wiring.build_pooling`, `wiring.build_pool_size`, and `wiring.build_listen_dsn`
+read. Meaningful only beside `DATABASE_URL`. `docs/adr/template/0039`."""
+
 UNIT_OF_WORK_MODE_ENV: Final = "UNIT_OF_WORK_MODE"
 """`enforce`, the default, refuses a block that a unit of work cannot run on its one connection,
 and a wait inside a block. `evaluate` reports each, lends the block a second connection, and holds

@@ -37,7 +37,7 @@ def sending_a_value_to_postgres(app: FastAPI) -> FastAPI:
     async def sent(request: Request, body: Widget) -> None:
         database = database_of(request)
         assert isinstance(database, PostgresDatabase)
-        async with database.connection() as conn:
+        async with database.lent() as conn:
             await conn.fetchval("SELECT $1::text", body.name)
 
     return app
@@ -108,7 +108,7 @@ def test_a_query_exports_only_inside_a_traced_request() -> None:
 async def outside_any_request(app: FastAPI) -> None:
     database = app.state.database
     assert isinstance(database, PostgresDatabase)
-    async with database.connection() as conn:
+    async with database.lent() as conn:
         await conn.fetchval("SELECT 1")
 
 
@@ -127,7 +127,7 @@ def test_the_pool_reports_its_connections_by_state_the_most_it_will_open_and_eac
         database = app.state.database
         assert isinstance(database, PostgresDatabase)
         assert client.portal is not None
-        with client.portal.wrap_async_context_manager(database.connection()):
+        with client.portal.wrap_async_context_manager(database.lent()):
             collected = metrics.get_metrics_data()
 
     [waited] = histogram(collected, telemetry.CONNECTION_WAIT, pool=provisioned.schema)

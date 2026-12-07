@@ -292,10 +292,16 @@ its response starts, or it waits through `app.waits.waiting`, `SharedWork.joined
 _Avoid_: session, transaction (a block may open one), request scope.
 
 **Block**:
-One use of the database by a unit of work: `lent`, `connection`, `reading` or `scoped` of
+One use of the database by a unit of work: `lent`, `unscoped`, `reading` or `scoped` of
 `PostgresDatabase`. The blocks of a unit run one at a time. A block takes a connection when it
 starts and gives it back when it ends, except in an HTTP request.
 _Avoid_: lend, checkout, unit.
+
+**Transaction pooling**:
+Running the backend behind an external transaction pooler (`DATABASE_POOLING=transaction`) with
+transaction-local session settings and a separate direct URL (`DATABASE_LISTEN_URL`) for worker
+`LISTEN`. `docs/adr/template/0039`.
+_Avoid_: session pinning, pool sharing.
 
 **Connection budget**:
 The share of the server's `max_connections` that each process may hold, and the template's pool

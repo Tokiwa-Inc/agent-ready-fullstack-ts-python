@@ -22,8 +22,7 @@ from app import waits
 from app.deps import admitted, resolved_principal
 from app.identity.shared import Principal
 from app.models import PAGE_MAX
-from app.store.acting import SET_ACTING, SET_TENANT_AND_ACTING
-from app.store.ddl import TENANT_TABLES
+from app.store.ddl import TENANT_GUC, TENANT_TABLES
 from app.store.pg import Pool, PostgresDatabase
 from app.units import Holder
 from tests.integration.conftest import ONE_PROCESS, Provisioned
@@ -38,9 +37,11 @@ _SERVING: ContextVar[bool] = ContextVar("serving_a_request", default=False)
 """Whether the running task serves a request of `served`, or was started by one."""
 
 
-BOOKKEEPING: Final = frozenset({SET_TENANT_AND_ACTING, SET_ACTING})
-"""The statements that each unit of work and each snapshot sends to set who reads, which
-`Count.asked` leaves out."""
+def is_bookkeeping(query: str) -> bool:
+    """Whether `query` is a transaction-scoped `SET LOCAL` statement that `Count.asked` skips."""
+    return query.startswith("SET LOCAL ") and (
+        f"SET LOCAL {TENANT_GUC} = " in query or "SET LOCAL search_path TO " in query
+    )
 
 
 @dataclass
@@ -63,7 +64,7 @@ class Count:
 
     def sent(self, query: str) -> None:
         self.statements += 1
-        if query not in BOOKKEEPING:
+        if not is_bookkeeping(query):
             self.asked.setdefault(query, []).append(_sender())
 
     def repeated(self) -> dict[str, list[str]]:
