@@ -18,6 +18,15 @@ TIERS = (
         needs="a Postgres daemon",
     ),
     Tier(
+        runs="make pool-test",
+        path=f"{PYTEST_ROOT}/pooling",
+        holds="test_*.py",
+        declares="def test_",
+        selected_by="Makefile",
+        names="tests/pooling",
+        needs="Docker, to run Postgres behind PgBouncer in transaction mode",
+    ),
+    Tier(
         runs="make observe-test",
         path=f"{PYTEST_ROOT}/observe",
         holds="test_*.py",

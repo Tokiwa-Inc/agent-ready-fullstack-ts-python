@@ -312,20 +312,10 @@ async def written_outside_a_transaction(lent: Any, title: str) -> None:
 async def test_a_connection_lent_again_names_nobody(one_connection: Any) -> None:
     """The same connection, lent again, does not carry the actor it had."""
     with acting_as(PERSON):
-        await written_outside_a_transaction(one_connection.connection(), "acted")
+        await written_outside_a_transaction(one_connection.scoped(ACME), "acted")
 
     with pytest.raises(asyncpg.RaiseError, match="names no actor"):
         await written_outside_a_transaction(one_connection.lent(), "nobody")
-
-
-async def test_a_connection_lent_outside_a_transaction_names_who_acts(
-    one_connection: Any, admin: Any
-) -> None:
-    with acting_as(PERSON):
-        await written_outside_a_transaction(one_connection.connection(), "outside a transaction")
-
-    [row] = await admin.fetch(_EVENTS)
-    assert row["actor_subject"] == PERSON.subject
 
 
 async def test_a_database_from_before_request_events_is_repaired(

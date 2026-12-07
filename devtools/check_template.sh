@@ -645,7 +645,7 @@ done
 echo "==> assert the shape of both halves"
 need Makefile
 for target in install hooks pre-commit gate gate-commit suite test-commit secrets lint lint-check test test-fast test-contract \
-              test-e2e test-e2e-live db-test observe observe-test db db-demo migrate roles \
+              test-e2e test-e2e-live db-test pool-test observe observe-test db db-demo migrate roles \
               schema dev \
               dev-frontend dev-backend \
               openapi openapi-check shapes-check conformance-debt build build-e2e upgrade clean; do
@@ -654,6 +654,7 @@ done
 need_grep '^gate: secrets lint-check openapi-check shapes-check test$' Makefile
 need_no_grep '^gate:.*test-e2e' Makefile "A gate that needs a browser is a gate people learn to commit around."
 need_no_grep '^gate:.*db-test' Makefile
+need_no_grep '^gate:.*pool-test' Makefile
 need_no_grep '^gate:.*observe-test' Makefile
 need_no_grep '^gate:.*test-contract-db' Makefile
 need_exec devtools/gate.sh
@@ -661,6 +662,10 @@ need_exec devtools/worktree-tree.sh
 need_exec devtools/hold-the-gate.pl
 need_exec devtools/cpus.sh
 need_exec devtools/watch-memory.pl
+need_exec devtools/pool-test.sh
+need_grep 'POOL_MODE=transaction' devtools/pool-test.sh "pool-test.sh must configure PgBouncer in transaction pooling mode."
+need_grep 'MAX_PREPARED_STATEMENTS=0' devtools/pool-test.sh "pool-test.sh must disable server-side prepared statements in PgBouncer."
+need_grep 'POSTGRES_INITDB_ARGS=--no-sync' devtools/pool-test.sh "container initdb without --no-sync spends seconds syncing a throwaway cluster."
 need_grep 'DATABASE_URL="postgres://app_app@' devtools/contract-test-db.sh "The contract suite on Postgres serves as the application role, with its password in PGPASSWORD rather than in the URL. A superuser bypasses every policy. A password in a URL with a variable host fails pre-push secret scans."
 need_grep 'initdb.*--no-sync' devtools/db-test.sh "initdb without --no-sync spends seconds syncing a throwaway cluster."
 need_grep 'POSTGRES_INITDB_ARGS=--no-sync' devtools/db-test.sh "container initdb without --no-sync spends seconds syncing a throwaway cluster."
@@ -717,7 +722,7 @@ with tempfile.TemporaryDirectory() as tmp:
         sys.exit(2)
 
 root = Path("devtools")
-for expected in ("contract-test-db.sh", "db-test.sh"):
+for expected in ("contract-test-db.sh", "db-test.sh", "pool-test.sh"):
     if not (root / expected).is_file():
         print(f"check: {root / expected} is missing", file=sys.stderr)
         sys.exit(2)
@@ -729,12 +734,13 @@ PY
 [ "$EMBEDDED_STATUS" -ne 3 ] || fail "a script under devtools/ embeds a password in a Postgres URL. Pass it through PGPASSWORD instead: a password in a URL with a variable host fails pre-push secret scans."
 [ "$EMBEDDED_STATUS" -eq 0 ] || fail "the check of Postgres passwords under devtools/ could not run or failed its self-test."
 need backend/tests/test_gate.py
-need_grep '^norecursedirs = \["integration", "observe"\]' backend/pyproject.toml "A test that needs a server lives in a tier. A test that skips itself exits 0 like a test that passed."
+need_grep '^norecursedirs = \["integration", "observe", "pooling"\]' backend/pyproject.toml "A test that needs a server lives in a tier. A test that skips itself exits 0 like a test that passed."
 for banned in logging structlog opentelemetry; do
     grep -q "^\"$banned\".msg = " backend/pyproject.toml \
         || { echo "pyproject.toml no longer bans importing $banned. The ban keeps app/log.py and app/telemetry.py the only writers of what leaves the process." >&2; exit 1; }
 done
 need_grep '^DB_TEST_SUITE = tests/integration$' Makefile
+need_grep '^POOL_TEST_SUITE = tests/pooling$' Makefile
 need backend/tests/tiers.py
 need backend/tests/conftest.py
 need_grep 'not in this run' backend/tests/conftest.py "The default run must say which tiers it left out. Without that line, a green make test hides a whole folder that never ran."
@@ -758,7 +764,7 @@ for path, marker in found:
 sys.exit(1 if found else 0)
 PY
 TEST_FOLDERS="admission asks audit_events deployment devtools environment errors failures identity integration lifespan loop_watch loops
-              log main models observe pacing reads responses routes serve shapes slow started store telemetry waits wiring worker"
+              log main models observe pacing pooling reads responses routes serve shapes slow started store telemetry waits wiring worker"
 need_only d backend/tests $TEST_FOLDERS
 for folder in $TEST_FOLDERS; do
     need "backend/tests/$folder/__init__.py"
@@ -774,6 +780,8 @@ sed 's/#.*//' .github/workflows/ci.yml | grep -q 'sh devtools/install.sh$' \
     || fail "ci.yml no longer runs 'sh devtools/install.sh' outside a comment. A workflow that installs its own way drifts from make install."
 sed 's/#.*//' .github/workflows/ci.yml | grep -q 'make db-test' \
     || fail "ci.yml no longer runs 'make db-test' outside a comment, so tenant isolation is checked against a real Postgres nowhere after a push."
+sed 's/#.*//' .github/workflows/ci.yml | grep -q 'make pool-test' \
+    || fail "ci.yml no longer runs 'make pool-test' outside a comment, so transaction pooling is checked against PgBouncer nowhere after a push."
 
 echo "==> assert the gate's own checks fail on what they are for"
 python3 - <<'PY' || fail "a check in test_gate.py or test_workflow.py did not refuse what it is written to refuse. A text check can pass on a string that means nothing, so each one must fail on the tree it exists to catch."
@@ -1140,7 +1148,8 @@ need_only f docs/adr/template \
     0035-every-place-that-one-build-writes-and-another-reads-has-a-location-and-a-shape.md \
     0036-a-build-keeps-a-stored-value-it-does-not-know-and-leaves-it-alone.md \
     0037-the-work-that-a-write-starts-does-not-grow-with-the-tenant-s-rows.md \
-    0038-each-query-keeps-its-own-copy-and-a-render-plans-for-two-reads-that-disagree.md
+    0038-each-query-keeps-its-own-copy-and-a-render-plans-for-two-reads-that-disagree.md \
+    0039-transaction-pooling-keeps-sessions-unpinned.md
 
 echo "==> assert tenant isolation is wired, not just described"
 need_grep 'FORCE ROW LEVEL SECURITY' deploy/schema.sql "Under ENABLE alone, a table's owner bypasses its own policies and reads every row."
@@ -1173,8 +1182,8 @@ awk '{ cmd = joined ? cmd " " $0 : $0; joined = /\\$/ }
          if (f[i] ~ /^--publish-all/ || f[i] ~ /^-[a-zA-Z]*P/) exit 1
          if (f[i] ~ /^(-[a-zA-Z]*p|--publish)$/ && f[i + 1] !~ /^127\.0\.0\.1:/) exit 1
          if (f[i] ~ /^(-[a-zA-Z]*p|--publish=)./ && f[i] !~ /^(-[a-zA-Z]*p|--publish=)127\.0\.0\.1:/) exit 1
-         if (f[i] ~ /;$/ || f[i] ~ /^(&&|\|\||\|)$/) on = 0 } }' Makefile \
-    || fail "a docker run in the Makefile publishes a port beyond 127.0.0.1"
+         if (f[i] ~ /;$/ || f[i] ~ /^(&&|\|\||\|)$/) on = 0 } }' Makefile devtools/db-test.sh devtools/pool-test.sh \
+    || fail "a docker run in Makefile, devtools/db-test.sh, or devtools/pool-test.sh publishes a port beyond 127.0.0.1"
 need_no_grep 'localhost:\$(' Makefile
 
 need backend/devtools/schema.py
@@ -2207,12 +2216,19 @@ if docker info >/dev/null 2>&1; then
     run "make db-test" env -u TEST_DATABASE_URL make db-test
     POSTGRES_RAN=yes
     echo "    postgres: yes (container) -- store contract and migration suites ran"
+    run "make pool-test" env -u TEST_DATABASE_URL -u TEST_PGBOUNCER_URL make pool-test
+    need_nothing_outlived "make pool-test"
+    leaked_pool_containers="$(docker ps -a --filter 'name=^pool-test-' --format '{{.Names}}')"
+    [ -z "$leaked_pool_containers" ] || fail "make pool-test leaked Docker containers: $leaked_pool_containers"
+    leaked_pool_networks="$(docker network ls --filter 'name=^pool-test-' --format '{{.Name}}')"
+    [ -z "$leaked_pool_networks" ] || fail "make pool-test leaked Docker networks: $leaked_pool_networks"
+    echo "    postgres: yes (pgbouncer) -- transaction pooling suite ran"
     run "contract suite (live backend on Postgres, a worker beside it)" \
-        env -u BACKEND_PORT -u FRONTEND_PORT -u DATABASE_URL make test-contract-db
+        env -u BACKEND_PORT -u FRONTEND_PORT -u DATABASE_URL -u DATABASE_POOLING -u DATABASE_POOL_SIZE -u DATABASE_LISTEN_URL make test-contract-db
     need_nothing_outlived "the contract suite on Postgres"
     echo "    postgres: yes (container) -- the contract suite crossed two processes"
 else
-    echo "    postgres: NO DOCKER -- neither make db-test nor make test-contract-db ran in a container."
+    echo "    postgres: NO DOCKER -- neither make db-test, make pool-test, nor make test-contract-db ran in a container."
 fi
 NO_DOCKER="$WORK/no-docker"
 mkdir -p "$NO_DOCKER"
@@ -2289,6 +2305,12 @@ if env -i HOME="$HOME" PATH="$NO_DOCKER" "$(command -v make)" db-test >"$WORK/st
 fi
 grep -q "$REFUSAL" "$WORK/step.log" \
     || { cat "$WORK/step.log" >&2; fail "make db-test with no Docker and no initdb did not say what to install."; }
+POOL_REFUSAL='^pool-test: Docker does not answer\. Start Docker, or set TEST_DATABASE_URL and TEST_PGBOUNCER_URL\.$'
+if env -i HOME="$HOME" PATH="$NO_DOCKER" "$(command -v make)" pool-test >"$WORK/step.log" 2>&1; then
+    fail "make pool-test passed with no Docker, so it ran no PgBouncer."
+fi
+grep -q "$POOL_REFUSAL" "$WORK/step.log" \
+    || { cat "$WORK/step.log" >&2; fail "make pool-test with no Docker did not say what to start or set."; }
 if [ -z "$POSTGRES_RAN" ]; then
     echo "    backend/tests/integration/ did not run, so neither did the Postgres half of the store"
     echo "    contract. Everything about the schema that a fake connection can answer did"

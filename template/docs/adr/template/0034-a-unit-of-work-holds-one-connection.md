@@ -47,7 +47,7 @@ start. No check sees such a wait.
   `app/units.py`, `app/read_snapshots.py` and `app/waits.py` are below it, and none of them is in an
   import cycle with the store. `test_the_waits_and_the_unit_of_work_reach_nothing_in_the_store` holds
   this.
-- **A unit holds at most `HOLDS` connection of each database at a time.** `lent`, `connection`,
+- **A unit holds at most `HOLDS` connection of each database at a time.** `lent`, `unscoped`,
   `reading` and `scoped` of `PostgresDatabase` each run a block through `units.block`. `Pool` in
   `app/store/pg.py` is the one place that takes a connection from asyncpg and gives it back, and
   `PostgresDatabase` keeps it private. So no store can take a second connection in a unit.
@@ -62,7 +62,8 @@ start. No check sees such a wait.
 - **An HTTP request reads one snapshot on its connection until it writes.**
   [0033](0033-a-request-reads-one-snapshot-until-it-writes-and-sends-each-statement-once.md) says
   what a snapshot is and what it keeps. A read of another tenant points the snapshot at that tenant
-  with one statement, `SET_TENANT_AND_ACTING`, in the same transaction. The snapshot keeps the
+  with one `SET LOCAL` script ([0039](0039-transaction-pooling-keeps-sessions-unpinned.md)), in
+  the same transaction. The snapshot keeps the
   answers of each tenant apart. A block that does not read the snapshot, such as a write, ends it
   first.
 - **Each `scoped` block opens a transaction of its own, and so does each `reading` block outside
@@ -126,26 +127,28 @@ start. No check sees such a wait.
   also changes what 0017 records and what `ConnectionLost` means. A project that needs several
   writes to commit together writes them in one `scoped`.
 - **A snapshot for each tenant.** One connection holds one transaction at a time. A new snapshot
-  costs `BEGIN`, `SET_TENANT_AND_ACTING` and `COMMIT`, where pointing the open one at another tenant
+  costs `BEGIN`, the `SET LOCAL` script and `COMMIT`, where pointing the open one at another tenant
   costs one statement.
 - **Keep the connection from the first block to the end of every unit.** Each wait between two
   blocks then holds it, and only a wait through `waits.waiting` gives it back. A lint that bans
   each other kind of wait, such as `asyncio.Event` or `asyncio.sleep`, is a list that a project
   must keep complete. A connection for each transaction, as in SQLAlchemy's `Session`, Rails 7.2
   and Go's `database/sql`, needs no list.
-- **A reset that does nothing.** asyncpg's `create_pool(reset=...)` can skip `RESET ALL`. A
-  session `SET`, from `connection()` or from a project's own block, then reaches the next unit
-  that takes the connection: another tenant, or another actor. The reset costs one round trip.
+- **A reset that does nothing.** asyncpg's `create_pool(reset=...)` skips `RESET ALL` in
+  `transaction` mode ([0039](0039-transaction-pooling-keeps-sessions-unpinned.md)), which is safe
+  because `connection()` is gone and every store block uses `SET LOCAL` inside a transaction. In
+  `direct` mode asyncpg keeps `RESET ALL`.
 - **A larger pool.** The bound `Tn × (Cm − 1) + 1` grows with the requests that run at once, so a
   burst passes any size.
 
 ## Consequences
 
-- A `GET /tasks` makes 9 round trips where it made 10: `BEGIN`, `SET_TENANT_AND_ACTING`, the page
-  and `COMMIT` for the snapshot; `BEGIN`, `SET_TENANT_AND_ACTING`, the insert and `COMMIT` for the
-  request event; and one reset. A session check that reads saves its reset in a request.
+- A `GET /tasks` makes 9 round trips in `direct` mode where it made 10 (or 8 without `RESET ALL` in
+  `transaction` mode): `BEGIN`, the `SET LOCAL` script, the page and `COMMIT` for the snapshot;
+  `BEGIN`, the `SET LOCAL` script, the insert and `COMMIT` for the request event. A session check
+  that reads saves its reset in a request.
 - A unit other than an HTTP request holds a connection only while a block runs. Each block costs
-  one reset.
+  one reset in `direct` mode, and none in `transaction` mode.
 - An HTTP request holds its connection from its first block until its response starts or it
   calls `units.return_the_connection`. A `POST /tasks` writes and records its request event on
   one connection, with one reset. Another wait between its blocks, such as on an
@@ -159,9 +162,9 @@ start. No check sees such a wait.
 - Each renewal of a lease is a unit of work of its own, so a job can take a second connection for
   a moment while a block of its attempt holds one. The attempt never waits for the renewal, so the
   two cannot lock the pool.
-- A session setting on the connection lasts until the connection goes back: the actor that
-  `connection()` names, a `SET` of the project's, and a session advisory lock. Outside an HTTP
-  request, that is the end of the block. The pool's reset clears it then.
+- Any session-scoped setting issued directly on a `lent()` connection lasts until the pool's
+  reset clears it in `direct` mode, or pins/leaks under transaction pooling. Use `SET LOCAL`
+  inside an explicit transaction instead ([0039](0039-transaction-pooling-keeps-sessions-unpinned.md)).
 - A block that took a second connection inside a block now raises `BlockInsideABlock`. A project
   runs `UNIT_OF_WORK_MODE=evaluate` until `unit of work would refuse` names no line.
 - Two reads with a wait between them read two snapshots, which may see different data.

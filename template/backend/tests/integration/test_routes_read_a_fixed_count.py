@@ -450,7 +450,7 @@ class Overlap:
 
 
 async def holds(database: PostgresDatabase, holding: asyncio.Event, until: asyncio.Event) -> None:
-    async with database.connection() as conn:
+    async with database.lent() as conn:
         _ = await conn.fetchval("SELECT 1")
         holding.set()
         await until.wait()

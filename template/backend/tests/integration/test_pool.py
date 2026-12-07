@@ -21,9 +21,9 @@ from app.identity.shared import SENTINEL_TENANT
 from app.jobs import kinds
 from app.models import CreateTaskBody
 from app.store import Checked, Connections
-from app.store.acting import SET_ACTING, SET_TENANT_AND_ACTING
 from app.store.budget import Draws, OverBudget
 from app.store.conn import SCHEMA_ENV
+from app.store.ddl import ACTING_GUCS, TENANT_GUC
 from app.store.migrate import known_version
 from app.store.pg import (
     AcquireTimedOut,
@@ -102,7 +102,7 @@ async def test_a_statement_that_runs_too_long_is_cancelled_by_postgres(
 ) -> None:
     database = one_connection_under(Timeouts(statement=SHORT))
 
-    async with database.connection() as conn:
+    async with database.lent() as conn:
         with pytest.raises(driver().QueryCanceledError, match="statement timeout"):
             await conn.execute("SELECT pg_sleep(3)")
         conn.terminate()
@@ -114,7 +114,7 @@ async def test_a_transaction_left_idle_is_ended_by_postgres_and_its_connection_r
     database = one_connection_under(Timeouts(idle_in_transaction=SHORT))
 
     with pytest.raises(ConnectionLost, match="InterfaceError"):
-        async with database.connection() as conn:
+        async with database.lent() as conn:
             await conn.transaction().start()
             await elapse(1)
             await conn.execute("SELECT 1")
@@ -130,7 +130,7 @@ async def test_a_transaction_ended_by_postgres_while_the_loop_was_busy_gives_its
 
     async def held() -> None:
         with pytest.raises(ConnectionLost):
-            async with database.connection() as conn, conn.transaction():
+            async with database.lent() as conn, conn.transaction():
                 await conn.execute("SELECT 1")
                 begun.set()
                 await elapse(0.05)
@@ -155,7 +155,7 @@ async def test_a_request_that_finds_every_connection_in_use_waits_then_raises(
     timed: list[float] = []
     database.time_waits(timed.append)
 
-    async with database.connection():
+    async with database.lent():
         started = time.monotonic()
         with pytest.raises(AcquireTimedOut, match="all 1 stayed in use"):
             await asyncio.wait_for(database.check(), timeout=TIMEOUTS.acquire / 2)
@@ -182,7 +182,10 @@ async def test_a_store_call_sets_the_tenant_and_who_acts_in_one_statement(
         sent.clear()
         _ = await store.list(None)
 
-    assert (len(sent), sent.count(SET_TENANT_AND_ACTING), sent.count(SET_ACTING)) == (5, 1, 0), sent
+    local_sets = [q for q in sent if q.startswith(f"SET LOCAL {TENANT_GUC} = ")]
+    assert len(sent) == 5, sent
+    assert len(local_sets) == 1, sent
+    assert all(f"SET LOCAL {name} = " in local_sets[0] for name in ACTING_GUCS), local_sets[0]
 
 
 async def test_the_pool_times_each_wait_that_ends_in_a_connection(
@@ -191,9 +194,9 @@ async def test_the_pool_times_each_wait_that_ends_in_a_connection(
     timed: list[float] = []
     one_connection.time_waits(timed.append)
 
-    async with one_connection.connection():
+    async with one_connection.lent():
         pass
-    async with one_connection.connection():
+    async with one_connection.lent():
         pass
 
     assert len(timed) == 2
@@ -203,7 +206,7 @@ async def test_the_pool_times_each_wait_that_ends_in_a_connection(
 async def test_a_connection_lent_out_is_counted_as_used_until_it_comes_back(
     provisioned: Provisioned, one_connection: PostgresDatabase
 ) -> None:
-    async with one_connection.connection():
+    async with one_connection.lent():
         lent = one_connection.connections()
     returned = one_connection.connections()
 
@@ -233,7 +236,7 @@ async def test_the_bounds_a_deployment_sets_are_the_ones_postgres_holds(
     assert isinstance(database, PostgresDatabase)
     await database.check()
     try:
-        async with database.connection() as conn:
+        async with database.lent() as conn:
             statement = await conn.fetchval("SHOW statement_timeout")
             idle = await conn.fetchval("SHOW idle_in_transaction_session_timeout")
     finally:
@@ -319,7 +322,7 @@ async def test_a_connection_the_server_refuses_is_a_refusal_of_one_request(
     timed: list[float] = []
     async with _connection_limit(provisioned, 1):
         try:
-            async with database.connection():
+            async with database.lent():
                 database.time_waits(timed.append)
                 with pytest.raises(ConnectionRefused, match="TooManyConnectionsError") as refused:
                     await database.check()
@@ -346,7 +349,7 @@ async def test_a_connection_ended_during_a_statement_is_lost_and_gives_its_slot_
 ) -> None:
     for _ in range(KILLS):
         with pytest.raises(ConnectionLost) as lost:
-            async with one_connection.connection() as conn:
+            async with one_connection.lent() as conn:
                 pid = await conn.fetchval("SELECT pg_backend_pid()")
                 ending = asyncio.get_running_loop().create_task(
                     _ended_after(provisioned.admin_dsn, pid)
@@ -371,11 +374,11 @@ async def test_a_pooled_session_that_postgres_ended_is_refused_or_replaced(
 ) -> None:
     """Any other error stops each loop of a worker. `docs/adr/template/0027`."""
     for _ in range(ENDINGS):
-        async with one_connection.connection() as conn:
+        async with one_connection.lent() as conn:
             pid = await conn.fetchval("SELECT pg_backend_pid()")
         await end_session(provisioned.admin_dsn, pid)
         with contextlib.suppress(ConnectionRefused, ConnectionLost):
-            async with one_connection.connection() as conn:
+            async with one_connection.lent() as conn:
                 _ = await conn.fetchval("SELECT 1")
 
     assert await one_connection.check() == Checked(known_version(), ())

@@ -486,6 +486,31 @@ lends that block a second connection instead, holds the connection across a wait
 and writes `unit of work would refuse`, which names the route and the code. Run `evaluate` until
 the line stops, fix each place it names, then unset the variable. `enforce` is the default.
 
+## Transaction pooling
+
+Direct connections are the default (`DATABASE_POOLING=direct`). When an external transaction
+pooler such as PgBouncer, AWS RDS Proxy, or Cloud SQL Managed Pooling sits between the
+processes and Postgres, set `DATABASE_POOLING=transaction`:
+
+| Variable | Effect under `DATABASE_POOLING=transaction` | Ships with |
+|---|---|---|
+| `DATABASE_POOLING` | Selects `direct` or `transaction` mode | `direct` |
+| `DATABASE_POOL_SIZE` | Client pool `max_size` per process (in `direct` mode, fixes `Draws.pool` within the process's share of `max_connections`) | `10` in `transaction` mode; computed from `max_connections` in `direct` mode |
+| `DATABASE_LISTEN_URL` | Direct Postgres URL for `LISTEN`/`NOTIFY` (required on workers) | unset |
+
+In `transaction` mode, the pool omits startup `server_settings`, sets `statement_cache_size=0`,
+skips `RESET ALL`, sizes from `pooled_budget` without reading `max_connections` from Postgres
+(`DATABASE_INSTANCES` may be omitted), and prepends `SET LOCAL search_path`, `statement_timeout`,
+and `idle_in_transaction_session_timeout` at the start of every transaction. `deploy/roles.sql`
+sets `ALTER ROLE <schema>_app SET search_path = "<schema>";` so direct and pooled backend sessions
+start on the schema.
+
+For cloud proxies that require short-lived IAM auth tokens signed per destination host, pass
+async or sync `password` and `listen_password` callbacks on `PostgresDatabase` (or `password` on
+`app.migrate.connect`). When `listen_dsn` is set, `listen_connection()` calls `listen_password`
+independently and never falls back to `password`.
+[adr/template/0039](adr/template/0039-transaction-pooling-keeps-sessions-unpinned.md) says why.
+
 ## The worker
 
 Work that may outlast the request budget is a job. A route asks for it and answers `202`, and the
@@ -495,7 +520,10 @@ request. The web process starts no job loop. `docs/backend.md` says how to write
 says why.
 
 - **Run the worker as a service of its own,** with the image of the web process and the same
-  `DATABASE_URL`, `DB_SCHEMA` and `DATABASE_INSTANCES`. It needs no port and no ingress. On
+  `DATABASE_URL` and `DB_SCHEMA`, plus `DATABASE_INSTANCES` (optional when
+  `DATABASE_POOLING=transaction`) and `DATABASE_LISTEN_URL` pointing directly at Postgres when
+  `DATABASE_POOLING=transaction`, because `LISTEN` cannot run through a transaction pooler. It
+  needs no port and no ingress. On
   Cloud Run, a worker pool. Two processes in one container share its CPU, and a platform that
   scales on CPU then starts instances for requests because of the work of jobs.
 - **Give the worker CPU while no request is open.** It claims jobs while nobody has the app

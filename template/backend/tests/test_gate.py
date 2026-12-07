@@ -363,7 +363,7 @@ def test_the_python_tier_is_selected_whole_and_not_by_a_list():
         selects = [
             expanded(line)
             for line in recipe_of(tier.target)
-            if "pytest" in line or "devtools/db-test.sh" in line
+            if "pytest" in line or "devtools/db-test.sh" in line or "devtools/pool-test.sh" in line
         ]
         assert selects, f"`{tier.runs}` runs no pytest"
         for line in selects:

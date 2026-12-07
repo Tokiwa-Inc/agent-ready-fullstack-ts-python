@@ -44,24 +44,17 @@ each store method records its own event holds only for the stores that remember 
 - **A write with no actor is refused.** The trigger reads the actor from connection settings,
   `ACTING_GUCS`, and raises when no actor issuer or subject is set.
   `test_a_write_with_no_actor_is_refused_and_changes_nothing` holds this.
-- **A transaction names who acts in the statement that sets the tenant.** `scoped` in
-  `app/store/pg.py` runs in a block of the unit of work
+- **A transaction names who acts in the statement that sets the tenant.** `scoped` and `reading` in
+  `app/store/pg.py` run in a block of the unit of work
   ([0034](0034-a-unit-of-work-holds-one-connection.md)), on a connection that names
-  nobody. The first statement of its transaction, `SET_TENANT_AND_ACTING`, sets the tenant and every
-  one of `ACTING_GUCS` for the transaction. A store call then costs 4 round trips: `BEGIN`, that
-  statement, its own statement and `COMMIT`. The pool's reset costs one more when the connection
-  goes back.
+  nobody. Their first step executes `local_tenant_and_acting_sql`, a single `; `-joined
+  `SET LOCAL` script setting the tenant and every one of `ACTING_GUCS` with literal quoting so
+  transaction poolers stay unpinned ([0039](0039-transaction-pooling-keeps-sessions-unpinned.md)).
   `test_a_store_call_sets_the_tenant_and_who_acts_in_one_statement` holds this.
-- **A connection from `connection()` names who acts for its session.** `connection()` sets
-  every one of `ACTING_GUCS` on each connection it lends, for a project's own transaction or a
-  statement outside one. `test_a_connection_lent_outside_a_transaction_names_who_acts` holds
-  this. A connection from `lent()` names nobody until a transaction or `connection()` does, so a
-  write on it is refused. The session setting lasts until the connection goes back to the pool.
-- **Each setting comes from the task that acts.** The values are `audit_events.current_actor()` and
-  the request id and trace id in `app/log.py`. Each one is empty when nothing is known. The pool's
-  reset clears each session setting when a connection comes back, so a connection lent to another
-  unit of work does not carry the actor it had. `test_a_connection_lent_again_names_nobody` holds
-  this: a write on `lent()` is refused after `connection()` named who acts on the same connection.
+- **No connection helper sets acting for the whole session.** [0039](0039-transaction-pooling-keeps-sessions-unpinned.md)
+  removes `PostgresDatabase.connection()` and `SET_ACTING`. A connection from `lent()` or `unscoped()`
+  names nobody, so a write to an audited table on it fails. `test_a_connection_lent_again_names_nobody`
+  holds this: a write on `lent()` fails after `scoped()` wrote on the same pooled connection.
 - **The store takes no actor.** No method of `TaskStore` in `app/store/__init__.py` has one.
   Nothing a project writes passes one, so nothing can pass the wrong one or forget to.
 - **A request acts as its principal.** `audit_events.serve` names the principal on the request
@@ -136,7 +129,8 @@ each store method records its own event holds only for the stores that remember 
   project. It also costs one round trip on each lend. A project generated from this template
   measured about 5 ms for each round trip to Cloud SQL through its proxy, and 6 round trips for
   each store call. `scoped` already sets the tenant in one place, so it names who acts in the
-  same statement. `connection()` keeps the session setting for a project's own transactions.
+  same statement ([0039](0039-transaction-pooling-keeps-sessions-unpinned.md) later removed `connection()`
+  so every transaction uses `SET LOCAL`).
 - **The actor set for the transaction in every opener, and no reset when a connection comes
   back.** A project's own opener of a transaction must set the actor too. A session setting or a
   session advisory lock that a project takes on a pooled connection then passes to the next unit
@@ -164,9 +158,9 @@ each store method records its own event holds only for the stores that remember 
 
 - A project gets row events for every table it lists in `TENANT_TABLES`, and request events for
   every route under the identity dependency, with no code of its own.
-- Every write costs one insert for each tenant the statement wrote. A transaction costs no
-  statement of its own to name who acts. Every connection that `connection()` lends costs one.
-  Every request a principal makes costs one insert.
+- Every write costs one insert for each tenant the statement wrote. A transaction costs one
+  `SET LOCAL` script to set the tenant and who acts, and each request a principal makes costs one
+  request-event insert.
 - A key value that holds `:` makes a composite key read in more than one way.
 - Every entrypoint that writes outside a request must name an actor, or its first write fails.
 - A release that runs `make migrate` before it replaces the previous release's instances

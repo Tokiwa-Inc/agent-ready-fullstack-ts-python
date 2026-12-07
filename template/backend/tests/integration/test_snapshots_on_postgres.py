@@ -20,7 +20,7 @@ from app.models import CreateTaskBody
 from app.reads import PART
 from app.routes import public
 from app.store import Database
-from app.store.acting import SET_TENANT_AND_ACTING, acting
+from app.store.acting import acting, local_tenant_and_acting_sql
 from app.store.pg import PostgresDatabase
 from app.store.timeouts import Timeouts
 from tests.event_loop import Reported
@@ -61,7 +61,7 @@ async def created_elsewhere(database: Any) -> None:
     conn = await database.dedicated()
     try:
         async with conn.transaction():
-            await conn.execute(SET_TENANT_AND_ACTING, TENANT, *acting(THE_SUITE, None, None))
+            await conn.execute(local_tenant_and_acting_sql(TENANT, acting(THE_SUITE, None, None)))
             await conn.execute(INSERT, TENANT, "elsewhere")
     finally:
         await conn.close()
@@ -112,8 +112,10 @@ async def test_a_write_on_the_connection_of_lent_ends_the_snapshot_so_the_next_r
     async with a_get():
         before = await counted(database)
         with acting_as(THE_SUITE):
-            async with database.connection() as conn, conn.transaction():
-                await conn.execute(SET_TENANT_AND_ACTING, TENANT, *acting(THE_SUITE, None, None))
+            async with database.lent() as conn, conn.transaction():
+                await conn.execute(
+                    local_tenant_and_acting_sql(TENANT, acting(THE_SUITE, None, None))
+                )
                 await conn.execute(INSERT, TENANT, "on the connection of lent")
         seen = await counted(database)
 

@@ -53,7 +53,7 @@ class TestThePostgresSubstrate(JobsContract):
                 if claim is not None:
                     await run(claims, claim)
                     continue
-                async with database.connection() as conn:
+                async with database.unscoped(readonly=True) as conn:
                     if await conn.fetchval(_LEFT) == 0:
                         return
                 await elapse(QUICK.retry)

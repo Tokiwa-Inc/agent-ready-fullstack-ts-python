@@ -199,8 +199,9 @@ ignore = [
     "S603", # https://docs.astral.sh/ruff/rules/subprocess-without-shell-equals-true/
     "S607", # https://docs.astral.sh/ruff/rules/start-process-with-partial-path/
     # Every f-string holding SQL, which in app/store/ is a column list or a table name composed
-    # from module constants and identifiers `resolve_schema` validated. A value reaches a query
-    # only as an asyncpg `$n` parameter.
+    # from module constants and identifiers `resolve_schema` validated, or `SET LOCAL` statements
+    # built from validated identifiers and `quote_literal`. A value reaches a query only as an
+    # asyncpg `$n` parameter or through `quote_literal`.
     "S608", # https://docs.astral.sh/ruff/rules/hardcoded-sql-expression/
 ]
 
@@ -327,7 +328,7 @@ pythonpath = ["."]
 # skips itself on a missing daemon, because a skipped test exits 0 and reads exactly like a
 # passing one. `make db-test` starts the server and names the folder, and a folder named on
 # the command line is collected whatever this setting says.
-norecursedirs = ["integration", "observe"]
+norecursedirs = ["integration", "observe", "pooling"]
 filterwarnings = []
 # `auto`, so an `async def test_` runs without a decorator on every one of them. The store
 # is async because Postgres is, and a marker repeated on every test is noise a setting

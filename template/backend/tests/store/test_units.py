@@ -290,9 +290,23 @@ def bare(pool: Pool) -> Any:
     return units.block(pool, pool, Need("bare"), enforced=True)
 
 
+def unscoped_read(pool: Pool) -> Any:
+    return units.block(pool, pool, Need("read"), enforced=True)
+
+
+def unscoped_write(pool: Pool) -> Any:
+    return units.block(pool, pool, Need("write"), enforced=True)
+
+
 @pytest.mark.parametrize(
     ("outer", "inner"),
-    [(reading, scoped), (scoped_a, scoped_b), (bare, reading)],
+    [
+        (reading, scoped),
+        (scoped_a, scoped_b),
+        (bare, reading),
+        (scoped_a, unscoped_read),
+        (unscoped_write, scoped_a),
+    ],
 )
 async def test_a_block_whose_transaction_the_outer_block_cannot_share_is_refused(
     outer: Any, inner: Any

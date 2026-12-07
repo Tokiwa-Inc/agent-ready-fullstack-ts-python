@@ -44,9 +44,10 @@ silent.
   one. Without that constraint, one row with an empty `tenant_id` is readable by every connection
   that did not set a tenant. `test_an_empty_tenant_is_not_a_wildcard` and
   `test_an_empty_tenant_cannot_be_stored` hold this.
-- The store sets the tenant for one transaction only, with `set_config(..., true)` in
-  `PostgresTaskStore._scoped` in `app/store/pg.py`. A session setting outlives its transaction,
-  and the next request on that pooled connection inherits the tenant.
+- The store sets the tenant for one transaction only, with `SET LOCAL` and `quote_literal` via
+  `local_tenant_and_acting_sql` in `app/store/acting.py` (see
+  [0039](0039-transaction-pooling-keeps-sessions-unpinned.md)). A session setting outlives its
+  transaction, and the next request on that pooled connection inherits the tenant.
   `test_the_tenant_does_not_survive_its_transaction` holds this.
 - `store()` raises `TenantUnset` on an empty tenant, on both substrates. Under the policy an
   unset tenant matches no rows, and no rows looks like a true answer.

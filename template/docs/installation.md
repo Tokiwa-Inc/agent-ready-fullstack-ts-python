@@ -1446,6 +1446,30 @@ What to expect, because it is not all free:
   - `docs/development.md` is yours, so copy the updated bullet starting "`make build-e2e`
     prebuilds the mock E2E bundle" if you document the tiers.
 
+- **From 0.137.0 the store layer supports external transaction poolers (`DATABASE_POOLING=transaction`).**
+  Every scoped transaction sets `app.tenant_id` and `ACTING_GUCS` with `SET LOCAL` and
+  `quote_literal` in one Simple Query round trip. `PostgresDatabase.connection()` and `SET_ACTING`
+  are gone, replaced by `unscoped(readonly=...)` and `lent()`. `PostgresDatabase` defaults to
+  `min_size=0` and `idle_lifetime=60.0`. `roles.py` and `deploy/roles.sql` emit
+  `ALTER ROLE ... SET search_path`. `ConnectionBudget.limits` and `ConnectionBudget.per_process`
+  now accept `None` (`ServerLimits | None`, `int | None`). After the update:
+  - Replace each `database.connection()` call with `database.scoped(...)`, `database.unscoped()`,
+    or `async with database.lent() as conn, conn.transaction():`.
+  - Remove imports of `SET_ACTING` and `SET_TENANT_AND_ACTING`. Use `local_tenant_and_acting_sql`
+    from `app.store.acting`, or `local_setting_sql` and `local_search_path_sql` from
+    `app.store.conn`.
+  - Add the `pool-test` `Tier` entry for `tests/pooling` in `backend/tests/tiers.py` (which
+    Copier excludes on update, while `backend/pyproject.toml` updates `norecursedirs`).
+  - Re-run `make roles` if you commit `deploy/roles.sql`, and apply `ALTER ROLE ... SET search_path`
+    to existing databases.
+  - Handle `None` on `ConnectionBudget.limits` and `ConnectionBudget.per_process` if custom code
+    reads `database.budget()`.
+  - `docs/backend.md` and `docs/development.md` are yours, so copy the updated bullet starting
+    "A unit of work holds one connection" from `docs/backend.md` and the `make pool-test` notes
+    from `docs/development.md`.
+  - Run `make pool-test` beside `make db-test` after changing `app/store/` or `deploy/`.
+  [adr/template/0039](adr/template/0039-transaction-pooling-keeps-sessions-unpinned.md) says why.
+
 **If you deleted an entry from `ddl.py`, read this before updating.** Deleting one used to be
 silent. It is not any more: every database that applied that entry reports a key your build no
 longer carries. The `serving` log line names the key, and `make schema` refuses to forget it.

@@ -31,7 +31,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from structlog.typing import EventDict, Processor, WrappedLogger
 
 from app import response_limits
-from app.deployment import ACKNOWLEDGED_ENV
+from app.deployment import ACKNOWLEDGED_ENV, DIRECT_POOLING
 from app.identity.shared import Principal
 from app.models import ClientEvent
 from app.refusal import Bound
@@ -120,14 +120,15 @@ def serving(substrate: str, schema: str, newer: Sequence[str]) -> None:
 
 def connections_budgeted(
     *,
-    max_connections: int,
-    reserved: int,
+    max_connections: int | None,
+    reserved: int | None,
     outside: dict[str, int],
     instances: int,
     in_process: dict[str, int],
     pool: int,
+    pooling: str = DIRECT_POOLING,
 ) -> None:
-    """The connection budget the pool opened under. `docs/adr/template/0022`."""
+    """The connection budget the pool opened under. `docs/adr/template/0022`, `0039`."""
     _LOG.info(
         "connections budgeted",
         max_connections=max_connections,
@@ -136,6 +137,7 @@ def connections_budgeted(
         instances=instances,
         in_process=in_process,
         pool=pool,
+        pooling=pooling,
     )
 
 

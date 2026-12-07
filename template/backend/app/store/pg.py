@@ -1,28 +1,20 @@
 """`Database` and `TaskStore` over asyncpg.
 
-**The search path is a startup parameter, not a statement.** asyncpg runs `RESET ALL` when a
-pooled connection is released, and `RESET ALL` *restores* startup parameters while *clearing*
-session `SET`s. So a `SET search_path` issued from a connect hook survives exactly one
-checkout and every checkout after it resolves against `public` — silently, because the first
-query on each connection works, which is what makes it look like an intermittent bug in
-whatever ran second. `resolve_schema` has already refused anything that is not a bare
-lowercase identifier, so the name cannot carry anything the startup packet would misread.
+**The search path and bounds match the pooling mode.** In `direct` mode they are startup
+parameters on the session, so asyncpg's `RESET ALL` restores them automatically. In `transaction`
+mode the wrapper omits startup parameters on pooled connections; `ALTER ROLE ... SET` sets the role
+default while `SET LOCAL` sets `search_path`, timeouts, tenant, and acting inside each transaction.
+`docs/adr/template/0039`.
 
-**The tenant is `SET LOCAL`, never `SET`.** A session-scoped setting outlives the transaction
-that made it, and the next request handed that pooled connection inherits it — one tenant
-reading another's rows, with nothing in any log to say so. `set_config(..., true)` is the
-local form and every statement below runs inside a transaction that has issued it.
+**The tenant and actor are `SET LOCAL`, never `set_config`.** Every store transaction runs one
+`; `-joined `SET LOCAL` script with `quote_literal` so PgBouncer, Cloud SQL Managed Pooling, and
+AWS RDS Proxy stay unpinned. `docs/adr/template/0017`, `0039`.
 
-**The actor is set in the statement that sets the tenant.** `scoped` sets every setting
-`audit_row_change` reads, from `audit_events.current_actor()` and the request's ids, for its
-transaction, in the one statement that sets the tenant. `connection()` sets them for the session
-of each connection it lends, and the pool's reset clears them when it comes back. A connection
-lent again does not carry the actor it had.
-
-**The pool is sized from the connection budget.** Before it opens, the pool reads the server's
-limits on one connection of its own, and takes what remains of the process's share. A pool that
-would get no connection refuses to start. A request that gets no connection, or whose connection
-ends, raises `DatabaseUnavailable`, which `app/main.py` answers with a `503`. `docs/adr/template/0022`.
+**The pool size comes from `budget.py`.** Direct mode reads Postgres `max_connections` once via
+`server_limits` and checks the budget. Transaction mode uses the declared client pool size
+(`DATABASE_POOL_SIZE`) without sizing from Postgres server limits, clears prepared statements
+(`statement_cache_size=0`), skips `RESET ALL`, and requires a direct `listen_dsn` for `LISTEN`.
+`docs/adr/template/0022`, `0039`.
 
 **A connection that ends while it is lent is `ConnectionLost`.** asyncpg names the end in several
 ways: `ConnectionDoesNotExistError` during a statement, and an `InterfaceError` that says the
@@ -31,12 +23,11 @@ connection ended, and not the type of the error.
 
 **Every wait has a bound.** A statement, an answer, a transaction left idle, and a wait for a
 connection each raise once `Timeouts` says so. `docs/deployment.md` says why a platform's
-request timeout is not one of them. The bounds on the statement and the idle transaction are
-startup parameters, for the reason the search path is one.
+request timeout is not one of them.
 
-**No environment variable is read here.** The DSN and the schema are constructor arguments and
-`wiring.py` is the only reader, which is what lets one process hold two of these at once —
-what the contract suite does.
+**No environment variable is read here.** The DSN, pooling mode, schema, and callbacks are
+constructor arguments and `wiring.py` is the only reader, which is what lets one process hold
+two of these at once — what the contract suite does.
 """
 
 import asyncio
@@ -45,7 +36,7 @@ import math
 import time
 from collections.abc import AsyncGenerator, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
-from typing import Any, Final
+from typing import Any, Final, Literal
 from uuid import UUID, uuid4
 
 from app import log, units
@@ -55,6 +46,7 @@ from app.audit_events import (
     RequestEvent,
     current_actor,
 )
+from app.deployment import DIRECT_POOLING, TRANSACTION_POOLING
 from app.locations import TASKS
 from app.models import (
     CreateTaskBody,
@@ -75,9 +67,15 @@ from app.store import (
     TenantUnset,
     numbered,
 )
-from app.store.acting import SET_ACTING, SET_TENANT_AND_ACTING, acting
-from app.store.budget import ConnectionBudget, Draws, budgeted, server_limits
-from app.store.conn import resolve_schema
+from app.store.acting import acting, local_tenant_and_acting_sql
+from app.store.budget import ConnectionBudget, Draws, budgeted, pooled_budget, server_limits
+from app.store.conn import (
+    PasswordProvider,
+    local_search_path_sql,
+    local_setting_sql,
+    resolve_schema,
+    same_target,
+)
 from app.store.jobs import (
     Kinds,
     LeaseLost,
@@ -153,6 +151,59 @@ class ConnectionLost(DatabaseUnavailable):
     `Timeouts.idle_in_transaction` ends this way too."""
 
 
+class ListenRequiresDirectConnection(RuntimeError):
+    """`LISTEN`/`NOTIFY` needs a direct `listen_dsn` distinct from `dsn` in transaction pooling."""
+
+
+type Pooling = Literal["direct", "transaction"]
+DEFAULT_IDLE_LIFETIME: Final = 60.0
+
+
+async def _no_reset(_conn: Any) -> None:
+    return None
+
+
+def _validate_listen_config(
+    listen_dsn: str | None, listen_password: PasswordProvider | None
+) -> None:
+    if listen_dsn == "":
+        raise ValueError("listen_dsn cannot be empty")
+    if listen_password is not None and listen_dsn is None:
+        raise ValueError("listen_password requires listen_dsn")
+
+
+def _validate_pool_config(
+    pooling: Pooling,
+    min_size: int,
+    draws: Draws,
+    idle_lifetime: float,
+    listen_dsn: str | None,
+    listen_password: PasswordProvider | None,
+) -> None:
+    if pooling not in (DIRECT_POOLING, TRANSACTION_POOLING):
+        raise ValueError(f"unknown pooling mode: {pooling!r}")
+    if pooling == TRANSACTION_POOLING and draws.pool is None:
+        raise ValueError("transaction pooling requires a positive draws.pool")
+    if min_size < 0:
+        raise ValueError(f"min_size must be non-negative, got {min_size!r}")
+    if not math.isfinite(idle_lifetime) or idle_lifetime < 0:
+        raise ValueError(f"idle_lifetime must be non-negative and finite, got {idle_lifetime!r}")
+    _validate_listen_config(listen_dsn, listen_password)
+
+
+def _build_transaction_prefix(pooling: Pooling, schema: str, timeouts: Timeouts) -> tuple[str, ...]:
+    if pooling == DIRECT_POOLING:
+        return ()
+    return (
+        local_search_path_sql(schema),
+        local_setting_sql("statement_timeout", milliseconds(timeouts.statement)),
+        local_setting_sql(
+            "idle_in_transaction_session_timeout",
+            milliseconds(timeouts.idle_in_transaction),
+        ),
+    )
+
+
 def _driver() -> Any:
     """asyncpg, declared as the untyped boundary it is and imported where it is needed.
 
@@ -175,8 +226,8 @@ def _who_acts() -> tuple[str, ...]:
 
 def _refused_by_the_server() -> tuple[type[BaseException], ...]:
     """What a new connection raises when it does not open: the server refuses it, a session ends
-    before the pool lends it, or the socket does not connect. A wrong password or database is
-    none of these: no retry fixes it."""
+    before the pool lends it, or the socket does not connect. A wrong password, missing role, or
+    missing database is none of these: no retry fixes it."""
     asyncpg = _driver()
     return (
         asyncpg.TooManyConnectionsError,
@@ -443,13 +494,37 @@ class Pool:
     """
 
     def __init__(
-        self, *, dsn: str, schema: str, draws: Draws, min_size: int, timeouts: Timeouts
+        self,
+        *,
+        dsn: str,
+        schema: str,
+        draws: Draws,
+        min_size: int,
+        timeouts: Timeouts,
+        pooling: Pooling = DIRECT_POOLING,
+        idle_lifetime: float = DEFAULT_IDLE_LIFETIME,
+        listen_dsn: str | None = None,
+        password: PasswordProvider | None = None,
+        listen_password: PasswordProvider | None = None,
     ) -> None:
-        self._dsn: str = dsn
+        clean_dsn = dsn.strip()
+        clean_listen_dsn = None if listen_dsn is None else listen_dsn.strip()
+        _validate_pool_config(
+            pooling, min_size, draws, idle_lifetime, clean_listen_dsn, listen_password
+        )
+        self._dsn: str = clean_dsn
         self._schema: str = schema
         self.draws: Draws = draws
         self._min_size: int = min_size
         self._timeouts: Timeouts = timeouts
+        self._pooling: Pooling = pooling
+        self._idle_lifetime: float = idle_lifetime
+        self._listen_dsn: str | None = clean_listen_dsn
+        self._password: PasswordProvider | None = password
+        self._listen_password: PasswordProvider | None = listen_password
+        self._transaction_prefix: tuple[str, ...] = _build_transaction_prefix(
+            pooling, schema, timeouts
+        )
         self._budget: ConnectionBudget | None = None
         self._pool: Any = None
         self._opening: asyncio.Lock = asyncio.Lock()
@@ -479,22 +554,64 @@ class Pool:
             "idle_in_transaction_session_timeout": milliseconds(self._timeouts.idle_in_transaction),
         }
 
+    def transaction_prefix(self) -> tuple[str, ...]:
+        """`SET LOCAL` schema and timeout statements prepended to each transaction when pooled."""
+        return self._transaction_prefix
+
+    def _connection_options(
+        self,
+        password: PasswordProvider | None,
+        *,
+        pooled: bool,
+        for_pool: bool = False,
+    ) -> dict[str, Any]:
+        options: dict[str, Any] = {
+            "timeout": self._timeouts.connect,
+            "command_timeout": self._timeouts.answer,
+        }
+        if password is not None:
+            options["password"] = password
+        if pooled:
+            options["statement_cache_size"] = 0
+            if for_pool:
+                options["reset"] = _no_reset
+            return options
+        options["server_settings"] = self._server_settings()
+        return options
+
+    def _pool_kwargs(self, budget: ConnectionBudget) -> dict[str, Any]:
+        return {
+            "dsn": self._dsn,
+            "min_size": min(self._min_size, budget.pool),
+            "max_size": budget.pool,
+            "max_inactive_connection_lifetime": self._idle_lifetime,
+            **self._connection_options(
+                self._password,
+                pooled=self._pooling == TRANSACTION_POOLING,
+                for_pool=True,
+            ),
+        }
+
     async def _budgeted(self) -> ConnectionBudget:
-        """The budget under the server's limits, read on one connection that closes before the
-        pool opens. Raises `OverBudget` when the draws do not fit."""
-        conn = await self.dedicated()
-        try:
-            limits = await server_limits(conn)
-        finally:
-            await conn.close()
-        budget = budgeted(limits, self.draws)
+        """The budget under the server's limits in direct mode, or declared pool size in
+        transaction pooling mode."""
+        if self._pooling == TRANSACTION_POOLING:
+            budget = pooled_budget(self.draws)
+        else:
+            conn = await self.dedicated()
+            try:
+                limits = await server_limits(conn)
+            finally:
+                await conn.close()
+            budget = budgeted(limits, self.draws)
         log.connections_budgeted(
-            max_connections=limits.max_connections,
-            reserved=limits.reserved,
+            max_connections=None if budget.limits is None else budget.limits.max_connections,
+            reserved=None if budget.limits is None else budget.limits.reserved,
             outside=dict(self.draws.outside),
             instances=self.draws.instances,
             in_process=dict(self.draws.in_process),
             pool=budget.pool,
+            pooling=self._pooling,
         )
         return budget
 
@@ -525,13 +642,7 @@ class Pool:
         """The asyncpg pool with its first connections open. Raises `ConnectionRefused` when they
         do not open within `Timeouts.connect`, or the server refuses one. Then the connections
         that opened end."""
-        pool = _driver().create_pool(
-            dsn=self._dsn,
-            min_size=min(self._min_size, budget.pool),
-            max_size=budget.pool,
-            command_timeout=self._timeouts.answer,
-            server_settings=self._server_settings(),
-        )
+        pool = _driver().create_pool(**self._pool_kwargs(budget))
         try:
             async with asyncio.timeout(self._timeouts.connect):
                 return await pool
@@ -625,21 +736,42 @@ class Pool:
             retry_after=self.retry_after,
         )
 
-    async def dedicated(self) -> Any:
+    async def _open_connection(
+        self, dsn: str, password: PasswordProvider | None, *, pooled: bool
+    ) -> Any:
         self._refuse_terminated()
+        kwargs: dict[str, Any] = {
+            "dsn": dsn,
+            **self._connection_options(password, pooled=pooled),
+        }
         try:
-            conn = await _driver().connect(
-                dsn=self._dsn,
-                timeout=self._timeouts.connect,
-                command_timeout=self._timeouts.answer,
-                server_settings=self._server_settings(),
-            )
+            conn = await _driver().connect(**kwargs)
         except _refused_by_the_server() as refused:
             raise self.refused(refused) from refused
         if self._terminated:
             conn.terminate()
             self._refuse_terminated()
         return conn
+
+    async def dedicated(self) -> Any:
+        return await self._open_connection(
+            self._dsn,
+            self._password,
+            pooled=self._pooling == TRANSACTION_POOLING,
+        )
+
+    async def listen_connection(self) -> Any:
+        """A direct Postgres connection outside the pool for `LISTEN`/`NOTIFY`."""
+        if self._pooling == TRANSACTION_POOLING and (
+            self._listen_dsn is None or same_target(self._listen_dsn, self._dsn)
+        ):
+            raise ListenRequiresDirectConnection(
+                "LISTEN/NOTIFY requires a direct Postgres connection; set DATABASE_LISTEN_URL "
+                "or pass listen_dsn in transaction pooling mode."
+            )
+        dsn = self._listen_dsn if self._listen_dsn is not None else self._dsn
+        password = self._listen_password if self._listen_dsn is not None else self._password
+        return await self._open_connection(dsn, password, pooled=False)
 
     def connections(self) -> Connections:
         pool = self._pool
@@ -687,8 +819,8 @@ def _opening(pool: Any) -> int:
 
 class PostgresDatabase:
     """The pool, the schema, and the lifecycle. Each store reaches the pool through a block of
-    the running unit of work: `lent`, `connection`, `reading` or `scoped`.
-    `docs/adr/template/0034`."""
+    the running unit of work: `lent`, `unscoped`, `reading` or `scoped`.
+    `docs/adr/template/0034`, `0039`."""
 
     name: str = "postgres"
 
@@ -699,17 +831,28 @@ class PostgresDatabase:
         draws: Draws,
         kinds: Callable[["PostgresDatabase"], Kinds],
         schema: str | None = None,
-        min_size: int = 1,
+        min_size: int = 0,
         timeouts: Timeouts = TIMEOUTS,
         enforced: bool = True,
+        pooling: Pooling = DIRECT_POOLING,
+        idle_lifetime: float = DEFAULT_IDLE_LIFETIME,
+        listen_dsn: str | None = None,
+        password: PasswordProvider | None = None,
+        listen_password: PasswordProvider | None = None,
     ) -> None:
         self.schema: str = resolve_schema(schema)
+        self.pooling: Final[Pooling] = pooling
         self._pool: Final = Pool(
             dsn=dsn,
             schema=self.schema,
             draws=draws,
             min_size=min_size,
             timeouts=timeouts,
+            pooling=pooling,
+            idle_lifetime=idle_lifetime,
+            listen_dsn=listen_dsn,
+            password=password,
+            listen_password=listen_password,
         )
         self.enforced: Final = enforced
         """Whether a block that the unit of work cannot run on its one connection raises
@@ -734,9 +877,15 @@ class PostgresDatabase:
         return self._pool.retry_after
 
     async def dedicated(self) -> Any:
-        """A connection of its own, outside the pool and its budget, with the same search path
-        and bounds. The caller closes it. Raises `ConnectionRefused` when it does not open."""
+        """A connection of its own, outside the pool and its budget. The caller closes it. Raises
+        `ConnectionRefused` when it does not open."""
         return await self._pool.dedicated()
+
+    async def listen_connection(self) -> Any:
+        """A direct Postgres connection outside the pool for `LISTEN`/`NOTIFY`. Raises
+        `ListenRequiresDirectConnection` in transaction pooling when no direct `listen_dsn` was
+        configured, and `ConnectionRefused` when it does not open."""
+        return await self._pool.listen_connection()
 
     def connections(self) -> Connections:
         """The pool's connections now. Before the pool opens and after it closes, none in use.
@@ -782,13 +931,18 @@ class PostgresDatabase:
         `Timeouts.acquire`. Raises `BlockInsideABlock` as `app.units.Held.refusal` says."""
         return self._block(Need("bare"))
 
+    def unscoped(self, *, readonly: bool = False) -> AbstractAsyncContextManager[Any]:
+        """An explicit transaction without tenant scoping, for job claims and schema checks."""
+        return self._block(
+            Need("read" if readonly else "write"),
+            lambda conn: self._unscoped_transaction(conn, readonly=readonly),
+        )
+
     @asynccontextmanager
-    async def connection(self) -> AsyncGenerator[Any]:
-        """The connection of `lent`, which names who acts for its session. The pool's reset
-        clears it when the connection goes back: when the block ends, or, in an HTTP request, when
-        the unit gives it back. Raises as `lent` raises."""
-        async with self.lent() as conn:
-            await conn.execute(SET_ACTING, *_who_acts())
+    async def _unscoped_transaction(self, conn: Any, *, readonly: bool) -> AsyncGenerator[Any]:
+        async with conn.transaction(readonly=readonly):
+            if prefix := self._pool.transaction_prefix():
+                await conn.execute("; ".join(prefix))
             yield conn
 
     def reading(self, tenant_id: str) -> AbstractAsyncContextManager[Any]:
@@ -811,7 +965,7 @@ class PostgresDatabase:
             return self._block(alone, transaction)
 
         async def switched(conn: Any) -> None:
-            await conn.execute(SET_TENANT_AND_ACTING, tenant_id, *_who_acts())
+            await self._set_scope(conn, tenant_id, with_prefix=False)
 
         return self._block(
             Need("snapshot", tenant_id),
@@ -855,10 +1009,14 @@ class PostgresDatabase:
             enforced=self.enforced,
         )
 
+    async def _set_scope(self, conn: Any, tenant_id: str, *, with_prefix: bool = True) -> None:
+        prefix = self._pool.transaction_prefix() if with_prefix else ()
+        await conn.execute(local_tenant_and_acting_sql(tenant_id, _who_acts(), prefix=prefix))
+
     @asynccontextmanager
     async def _snapshot(self, conn: Any, tenant_id: str) -> AsyncGenerator[Any]:
         async with conn.transaction(isolation="repeatable_read", readonly=True):
-            await conn.execute(SET_TENANT_AND_ACTING, tenant_id, *_who_acts())
+            await self._set_scope(conn, tenant_id)
             yield conn
 
     @asynccontextmanager
@@ -866,7 +1024,7 @@ class PostgresDatabase:
         self, conn: Any, tenant_id: str, *, readonly: bool
     ) -> AsyncGenerator[Any]:
         async with conn.transaction(readonly=readonly):
-            await conn.execute(SET_TENANT_AND_ACTING, tenant_id, *_who_acts())
+            await self._set_scope(conn, tenant_id)
             claim = fence()
             if claim is not None and (
                 await conn.fetchval(_HOLD_CLAIM, UUID(claim.id), claim.token) is None
@@ -875,11 +1033,11 @@ class PostgresDatabase:
             yield conn
 
     async def check(self) -> Checked:
-        async with self.lent() as conn:
+        async with self.unscoped(readonly=True) as conn:
             return await check(conn, self.schema)
 
     async def schema_version(self) -> str | None:
-        async with self.lent() as conn:
+        async with self.unscoped(readonly=True) as conn:
             return await schema_version(conn, self.schema)
 
     async def close(self) -> None:

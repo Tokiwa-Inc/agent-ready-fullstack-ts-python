@@ -190,17 +190,17 @@ words. A decision record's file name is made the same way, after its number. The
 
 ## The tiers
 
-`make test-e2e`, `make test-e2e-live`, `make db-test` and `make observe-test` are deliberately
-outside the gate. Each needs something fetched or started first, and people skip a gate that
-needs a browser or a daemon.
+`make test-e2e`, `make test-e2e-live`, `make db-test`, `make pool-test` and `make observe-test` are
+deliberately outside the gate. Each needs something fetched or started first, and people skip a
+gate that needs a browser or a daemon.
 
 {% if github_ci -%}
-`ci.yml` runs `db-test` in a job of its own after a push. Nothing runs the others, so nothing
+`ci.yml` runs `db-test` and `pool-test` in a job of their own after a push. Nothing runs the others, so nothing
 tells you that you did not run them: `test-e2e` after a UI change, `observe-test` after touching
-`app/telemetry.py`. Run `db-test` yourself after touching `app/store/` or `deploy/` too, because
+`app/telemetry.py`. Run `db-test` and `pool-test` yourself after touching `app/store/` or `deploy/` too, because
 a failure after a push reaches you late.
 {%- else -%}
-Nothing runs them, so nothing tells you that you did not run them: `db-test` after touching
+Nothing runs them, so nothing tells you that you did not run them: `db-test` and `pool-test` after touching
 `app/store/` or `deploy/`, `test-e2e` after a UI change, `observe-test` after touching
 `app/telemetry.py`. `db-test` needs only Docker or the Postgres server binaries, so it is the
 tier to add to your CI first.
@@ -211,6 +211,9 @@ tier to add to your CI first.
   without overwriting assets or the Vite cache. `make test-e2e` serves `frontend/dist-e2e/` on
   `/preview/`. Set `E2E_PREBUILT=1` to skip the rebuild when `frontend/dist-e2e/index.html`
   already exists; if that file is absent, Playwright builds it fresh.
+- **`make pool-test` runs `tests/pooling` behind a transaction pooler.** It starts `DB_TEST_IMAGE`
+  and `POOL_TEST_IMAGE` on a private Docker network through `devtools/pool-test.sh`, or uses
+  `TEST_DATABASE_URL` and `TEST_PGBOUNCER_URL` when set.
 - **`make test-contract-db` runs the contract suite on Postgres, as `app_app`.** A superuser
   bypasses row-level security, so a run on the superuser's connection passes against a database
   with no policy in force. Keep the application role.
@@ -229,9 +232,10 @@ tier to add to your CI first.
 - **Each tier's container takes an ephemeral port and a name that holds the shell's PID.** With a
   fixed port or name, two checkouts that run a tier at once fail, or one deletes the other's
   database.
-- **A tier that waits on a container starts it through `devtools/with-container.sh`.** Without
+- **A single-container tier starts through `devtools/with-container.sh`.** Without
   Docker the tier fails at once, and a wait that does not end in time fails with the container's
-  last log lines.
+  last log lines. `devtools/pool-test.sh` follows the same contract across a Postgres container and
+  a PgBouncer container on one network.
 
 ## The comment ban
 

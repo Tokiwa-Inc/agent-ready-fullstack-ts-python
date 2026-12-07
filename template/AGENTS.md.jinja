@@ -110,8 +110,8 @@ fans out to both. Each half works without the other's toolchain.
   it there, so the next update does not conflict. A conflict in a file this project rewrote is
   resolved here. [docs/installation.md](docs/installation.md) lists the steps after an update.
 - The tiers are outside the gate, so nothing tells you that you skipped one. Run `make db-test`
-  after touching `app/store/` or `deploy/`, `make observe-test` after touching
-  `app/telemetry.py`, and `make test-e2e` after a UI change.
+  and `make pool-test` after touching `app/store/` or `deploy/`, `make observe-test` after
+  touching `app/telemetry.py`, and `make test-e2e` after a UI change.
 - After a UI change, run the app and look at it. A screenshot is evidence; reading markup is a
   guess.
 

@@ -97,8 +97,8 @@ class JobClaims:
     """The jobs of every tenant in one schema, as a worker claims them. `asked`, `done`, `dead`,
     `again` and `deferred` run inside `app.store.jobs.fenced`, and raise `LeaseLost` when the
     claim is no longer this attempt's. They raise `JobMoveRefused` when the job or its claim is in
-    no state the move leaves, and write nothing. `returned` runs on `lent()`, fences itself on the
-    claim's token and active lease, and raises `LeaseLost` when the move writes no row."""
+    no state the move leaves, and write nothing. `returned` runs on `unscoped()`, fences itself on
+    the claim's token and active lease, and raises `LeaseLost` when the move writes no row."""
 
     def __init__(self, database: PostgresDatabase, leases: Leases = LEASES) -> None:
         self.database: PostgresDatabase = database
@@ -110,7 +110,7 @@ class JobClaims:
         attempt."""
         token = uuid4()
         asked_at = time.monotonic()
-        async with self.database.lent() as conn, conn.transaction():
+        async with self.database.unscoped() as conn:
             row = await conn.fetchrow(_CLAIM, token, self.leases.lease, list(kinds))
         if row is None:
             return None
@@ -128,7 +128,7 @@ class JobClaims:
         this process's `time.monotonic` clock at or before that end. Raises `LeaseLost` when the
         lease already ended, or another worker claimed the job."""
         asked_at = time.monotonic()
-        async with self.database.lent() as conn:
+        async with self.database.unscoped() as conn:
             renewed = await conn.fetchval(_RENEW, UUID(claim.id), claim.token, self.leases.lease)
         if renewed is None:
             raise LeaseLost(f"attempt {claim.attempts} of job {claim.id} lost its lease")
@@ -169,7 +169,7 @@ class JobClaims:
         """Make the job of `claim` ready again without counting the attempt, keep its place in
         the queue, and wake the workers. Raises `LeaseLost` when the lease already ended, or
         another worker claimed or ended the job."""
-        async with self.database.lent() as conn, conn.transaction():
+        async with self.database.unscoped() as conn:
             moved = await conn.fetchval(_RETURNED, UUID(claim.id), claim.token)
             if moved is None:
                 raise LeaseLost(f"attempt {claim.attempts} of job {claim.id} lost its lease")
@@ -179,7 +179,7 @@ class JobClaims:
         """The seconds until a job of one of `kinds` is ready, or a lease of one ends: the next
         claim that time alone makes possible. Zero or less when a job is ready now. `None` when
         none is coming."""
-        async with self.database.lent() as conn:
+        async with self.database.unscoped(readonly=True) as conn:
             seconds = await conn.fetchval(_NEXT, list(kinds))
         return None if seconds is None else float(seconds)
 
@@ -189,7 +189,7 @@ class JobClaims:
         `app.store.budget.TEMPLATE_IN_PROCESS` counts it. Returns when it ends after it heard for
         `retry_after` seconds or more. Raises `ConnectionRefused` when it does not open, and
         `ConnectionLost` when it ends sooner."""
-        conn: Any = await self.database.dedicated()
+        conn: Any = await self.database.listen_connection()
         opened = time.monotonic()
         ended = asyncio.Event()
 

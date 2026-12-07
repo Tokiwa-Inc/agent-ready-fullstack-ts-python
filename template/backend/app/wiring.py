@@ -17,7 +17,7 @@ between the two -- `env -u DATABASE_OWNER_URL uvicorn`.
 import math
 import os
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Final
 from urllib.parse import unquote
@@ -42,12 +42,17 @@ from app.deployment import (
     BUNDLE_ENV,
     CONNECT_TIMEOUT_ENV,
     DATABASE_URL_ENV,
+    DIRECT_POOLING,
     HELD_REPORTED_AFTER_ENV,
     IDLE_IN_TRANSACTION_TIMEOUT_ENV,
     INSTANCES_ENV,
+    LISTEN_URL_ENV,
     NEEDS_THE_ENDPOINT,
     NOT_READ,
     OTLP_ENDPOINT_ENV,
+    POOL_SIZE_ENV,
+    POOLING_ENV,
+    POOLING_ENVS,
     PROTOCOL_ENV,
     READS_MAX_PARTS_ENV,
     READS_PART_BOUND_SECONDS_ENV,
@@ -61,6 +66,7 @@ from app.deployment import (
     STABLE_SEMCONV,
     STATEMENT_TIMEOUT_ENV,
     TIMEOUTS_ENV,
+    TRANSACTION_POOLING,
     TRUST_INBOUND_CONTEXT_ENV,
     UNIT_OF_WORK_MODE_ENV,
     in_development,
@@ -70,9 +76,9 @@ from app.identity.shared import SENTINEL_TENANT
 from app.migrate import OWNER_URL_ENV
 from app.store import Database
 from app.store.budget import TEMPLATE_IN_PROCESS, Draws
-from app.store.conn import SCHEMA_ENV
+from app.store.conn import SCHEMA_ENV, same_target
 from app.store.memory import MemoryDatabase
-from app.store.pg import PostgresDatabase
+from app.store.pg import Pooling, PostgresDatabase
 from app.store.timeouts import SMALLEST_BOUND, TIMEOUTS, Timeouts
 from app.waits import REQUEST_BUDGET_SECONDS
 
@@ -134,6 +140,11 @@ class UnitOfWorkMisconfigured(RuntimeError):
 class InstancesMisconfigured(RuntimeError):
     """`DATABASE_INSTANCES` is missing in production, or is not a number of processes, so the
     process refuses to start."""
+
+
+class PoolingMisconfigured(RuntimeError):
+    """`DATABASE_POOLING`, `DATABASE_POOL_SIZE`, or `DATABASE_LISTEN_URL` is invalid for this
+    substrate or mode, so the process refuses to start."""
 
 
 class OwnerCredentialVisible(RuntimeError):
@@ -421,12 +432,35 @@ def _rate(variable: str, shipped: float) -> float:
 DEVELOPMENT_PROCESSES: Final = 2
 """The processes of the development loop on Postgres: the web process and the worker."""
 
+DEFAULT_TRANSACTION_POOL_SIZE: Final = 10
+"""The client pool size per process when `DATABASE_POOLING=transaction` and `DATABASE_POOL_SIZE`
+is unset."""
+
+
+def _resolve_instances(said: str, *, require_instances: bool) -> int:
+    if not said:
+        if not in_development() and require_instances:
+            raise InstancesMisconfigured(
+                f"{INSTANCES_ENV} is unset, and production sizes each pool from it. Set it to the "
+                f"most processes that hold connections at once, the workers and the processes of a "
+                f"revision that drains during a rollout included: twice the most instances of "
+                f"each, when a rollout overlaps them all."
+            )
+        return DEVELOPMENT_PROCESSES if in_development() else 1
+    if not said.isdecimal() or int(said) < 1:
+        raise InstancesMisconfigured(
+            f"{INSTANCES_ENV}={said!r} is not a number of processes. Give a whole number of at "
+            f"least 1."
+        )
+    return int(said)
+
 
 def build_draws(
     *,
     listens: bool = False,
     in_process: Mapping[str, int] | None = None,
     pool: int | None = None,
+    require_instances: bool = True,
 ) -> Draws:
     """Everything that holds connections to the database: `DATABASE_INSTANCES` processes, each
     holding `TEMPLATE_IN_PROCESS` when `listens` and `in_process` (defaulting to
@@ -435,22 +469,10 @@ def build_draws(
 
     The development loop on Postgres is two processes, the web process and the worker, so there
     an unset `DATABASE_INSTANCES` is two. Raises `InstancesMisconfigured` when production leaves
-    it unset, on a value that is not a whole number of at least one, or when `listens` is true
-    and `in_process` repeats a key of `TEMPLATE_IN_PROCESS`.
+    it unset while `require_instances` is true, on a value that is not a whole number of at
+    least one, or when `listens` is true and `in_process` repeats a key of `TEMPLATE_IN_PROCESS`.
     """
-    said = stated(INSTANCES_ENV)
-    if said == "" and not in_development():
-        raise InstancesMisconfigured(
-            f"{INSTANCES_ENV} is unset, and production sizes each pool from it. Set it to the "
-            f"most processes that hold connections at once, the workers and the processes of a "
-            f"revision that drains during a rollout included: twice the most instances of each, "
-            f"when a rollout overlaps them all."
-        )
-    if said != "" and not (said.isdecimal() and int(said) >= 1):
-        raise InstancesMisconfigured(
-            f"{INSTANCES_ENV}={said!r} is not a number of processes. Give a whole number of at "
-            f"least 1."
-        )
+    instances = _resolve_instances(stated(INSTANCES_ENV), require_instances=require_instances)
     template_draws = TEMPLATE_IN_PROCESS if listens else {}
     project_draws = connection_budget.IN_PROCESS if in_process is None else in_process
     if overlap := template_draws.keys() & project_draws.keys():
@@ -459,11 +481,96 @@ def build_draws(
             f"listens=False."
         )
     return Draws(
-        instances=DEVELOPMENT_PROCESSES if said == "" else int(said),
+        instances=instances,
         in_process={**template_draws, **project_draws},
         outside=dict(connection_budget.OUTSIDE),
         pool=pool,
     )
+
+
+_POOLING_MODES: Final[dict[str, Pooling]] = {
+    DIRECT_POOLING: DIRECT_POOLING,
+    TRANSACTION_POOLING: TRANSACTION_POOLING,
+}
+
+
+def build_pooling() -> Pooling:
+    """How Postgres connections are pooled: `DATABASE_POOLING`, `direct` when unset."""
+    mode = stated(POOLING_ENV) or DIRECT_POOLING
+    resolved = _POOLING_MODES.get(mode)
+    if resolved is not None:
+        return resolved
+    raise PoolingMisconfigured(
+        f"{POOLING_ENV}={mode!r}: say {DIRECT_POOLING!r} for direct Postgres connections, or "
+        f"{TRANSACTION_POOLING!r} for an external transaction pooler."
+    )
+
+
+def build_pool_size(pooling: Pooling) -> int | None:
+    """The declared client pool size (`DATABASE_POOL_SIZE`), defaulting in transaction mode."""
+    said = stated(POOL_SIZE_ENV)
+    if not said:
+        return DEFAULT_TRANSACTION_POOL_SIZE if pooling == TRANSACTION_POOLING else None
+    if not said.isdecimal() or int(said) < 1:
+        raise PoolingMisconfigured(
+            f"{POOL_SIZE_ENV}={said!r} is not a pool size. Give a whole number of at least 1."
+        )
+    return int(said)
+
+
+def build_listen_dsn(pooling: Pooling, dsn: str, *, listens: bool) -> str | None:
+    """Direct Postgres URL for `LISTEN`/`NOTIFY` (`DATABASE_LISTEN_URL`), when configured."""
+    said = stated(LISTEN_URL_ENV)
+    if not said and listens and pooling == TRANSACTION_POOLING:
+        raise PoolingMisconfigured(
+            f"{LISTEN_URL_ENV} is unset with {POOLING_ENV}={TRANSACTION_POOLING!r} on a "
+            f"listening process. Set {LISTEN_URL_ENV} to a direct Postgres URL."
+        )
+    if said and pooling == TRANSACTION_POOLING and same_target(said, dsn):
+        raise PoolingMisconfigured(
+            f"{LISTEN_URL_ENV} matches {DATABASE_URL_ENV} under {POOLING_ENV}="
+            f"{TRANSACTION_POOLING!r}. Point {LISTEN_URL_ENV} at Postgres, not the pooler."
+        )
+    return said or None
+
+
+_POSTGRES_ONLY_ENVS: Final[tuple[tuple[tuple[str, ...], type[RuntimeError], str], ...]] = (
+    (TIMEOUTS_ENV, TimeoutsMisconfigured, "has no wait to bound"),
+    ((INSTANCES_ENV,), InstancesMisconfigured, "holds no connection"),
+    ((UNIT_OF_WORK_MODE_ENV,), UnitOfWorkMisconfigured, "lends no connection"),
+    (POOLING_ENVS, PoolingMisconfigured, "holds no connection"),
+)
+
+
+def _refuse_without_dsn(draws: Draws | None) -> None:
+    if draws is not None:
+        raise InstancesMisconfigured(
+            f"draws set and {DATABASE_URL_ENV} unset: the in-memory substrate "
+            f"holds no connection. Omit draws, or set {DATABASE_URL_ENV}."
+        )
+    for variables, error_cls, reason in _POSTGRES_ONLY_ENVS:
+        if said := [one for one in variables if stated(one)]:
+            raise error_cls(
+                f"{', '.join(said)} set and {DATABASE_URL_ENV} unset: the in-memory "
+                f"substrate {reason}. Unset it, or set {DATABASE_URL_ENV}."
+            )
+
+
+def _resolve_draws(
+    *, listens: bool, draws: Draws | None, pooling: Pooling, pool_size: int | None
+) -> Draws:
+    if draws is None:
+        return build_draws(
+            listens=listens,
+            pool=pool_size,
+            require_instances=pooling == DIRECT_POOLING,
+        )
+    if stated(POOL_SIZE_ENV):
+        raise PoolingMisconfigured(
+            f"{POOL_SIZE_ENV} and draws cannot both be set: set pool on Draws or unset "
+            f"{POOL_SIZE_ENV}."
+        )
+    return replace(draws, pool=draws.pool or pool_size)
 
 
 def build(
@@ -491,35 +598,23 @@ def build(
         )
     dsn = os.environ.get(DATABASE_URL_ENV)
     if dsn is None or dsn.strip() == "":
-        said = [one for one in TIMEOUTS_ENV if stated(one)]
-        if said:
-            raise TimeoutsMisconfigured(
-                f"{', '.join(said)} set and {DATABASE_URL_ENV} unset: the in-memory substrate "
-                f"has no wait to bound. Unset it, or set {DATABASE_URL_ENV}."
-            )
-        if stated(INSTANCES_ENV):
-            raise InstancesMisconfigured(
-                f"{INSTANCES_ENV} set and {DATABASE_URL_ENV} unset: the in-memory substrate "
-                f"holds no connection. Unset it, or set {DATABASE_URL_ENV}."
-            )
-        if draws is not None:
-            raise InstancesMisconfigured(
-                f"draws set and {DATABASE_URL_ENV} unset: the in-memory substrate "
-                f"holds no connection. Omit draws, or set {DATABASE_URL_ENV}."
-            )
-        if stated(UNIT_OF_WORK_MODE_ENV):
-            raise UnitOfWorkMisconfigured(
-                f"{UNIT_OF_WORK_MODE_ENV} set and {DATABASE_URL_ENV} unset: the in-memory "
-                f"substrate lends no connection. Unset it, or set {DATABASE_URL_ENV}."
-            )
+        _refuse_without_dsn(draws)
         return MemoryDatabase(seed_tenant=SENTINEL_TENANT, kinds=jobs.kinds)
+    pooling = build_pooling()
+    pool_size = build_pool_size(pooling)
+    listen_dsn = build_listen_dsn(pooling, dsn, listens=listens)
+    resolved_draws = _resolve_draws(
+        listens=listens, draws=draws, pooling=pooling, pool_size=pool_size
+    )
     return PostgresDatabase(
         dsn=dsn,
         schema=os.environ.get(SCHEMA_ENV),
-        draws=build_draws(listens=listens) if draws is None else draws,
+        draws=resolved_draws,
         kinds=jobs.kinds,
         timeouts=build_timeouts(serves_requests=serves_requests),
         enforced=build_unit_of_work_enforced(),
+        pooling=pooling,
+        listen_dsn=listen_dsn,
     )
 
 
