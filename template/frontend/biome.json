@@ -4,6 +4,7 @@
     "includes": [
       "**",
       "!dist/**",
+      "!dist-e2e/**",
       "!node_modules/**",
       "!public/mockServiceWorker.js",
       "!src/components/ui/**",

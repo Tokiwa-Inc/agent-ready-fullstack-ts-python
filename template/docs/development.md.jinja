@@ -206,6 +206,11 @@ Nothing runs them, so nothing tells you that you did not run them: `db-test` aft
 tier to add to your CI first.
 {%- endif %}
 
+- **`make build-e2e` prebuilds the mock E2E bundle into `frontend/dist-e2e/`.** It uses
+  `VITE_CACHE_DIR=node_modules/.vite-e2e`, so it can run beside `make build` (`frontend/dist/`)
+  without overwriting assets or the Vite cache. `make test-e2e` serves `frontend/dist-e2e/` on
+  `/preview/`. Set `E2E_PREBUILT=1` to skip the rebuild when `frontend/dist-e2e/index.html`
+  already exists; if that file is absent, Playwright builds it fresh.
 - **`make test-contract-db` runs the contract suite on Postgres, as `app_app`.** A superuser
   bypasses row-level security, so a run on the superuser's connection passes against a database
   with no policy in force. Keep the application role.
