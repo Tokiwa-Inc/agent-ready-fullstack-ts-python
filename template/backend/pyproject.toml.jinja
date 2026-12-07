@@ -245,6 +245,7 @@ ignore = [
 # A task started in a request is still in the request, so app.waits.waiting refuses its long wait.
 "asyncio.create_task".msg = "Ask for a job (app/jobs.py) for work that may outlast the request budget, start short work the caller does not wait for with app.waits.beside, share work several callers await with app.waits.SharedWork, and await concurrent work in an asyncio.TaskGroup."
 "asyncio.ensure_future".msg = "Ask for a job (app/jobs.py) for work that may outlast the request budget, start short work the caller does not wait for with app.waits.beside, share work several callers await with app.waits.SharedWork, and await concurrent work in an asyncio.TaskGroup."
+"asyncio.gather".msg = "Await concurrent work in an asyncio.TaskGroup, catching an expected failure at its own item rather than with return_exceptions=True. Wait on existing tasks with asyncio.wait."
 "fastapi.BackgroundTasks".msg = "FastAPI's BackgroundTasks run inside the request. Ask for a job (app/jobs.py), or start short work with app.waits.beside."
 "fastapi.background".msg = "FastAPI's BackgroundTasks run inside the request. Ask for a job (app/jobs.py), or start short work with app.waits.beside."
 "starlette.background".msg = "Starlette's BackgroundTasks run inside the request. Ask for a job (app/jobs.py), or start short work with app.waits.beside."

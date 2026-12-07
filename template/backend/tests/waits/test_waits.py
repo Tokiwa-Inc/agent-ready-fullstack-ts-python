@@ -6,6 +6,8 @@ under the budget."""
 import ast
 import asyncio
 import math
+from collections.abc import Coroutine
+from typing import Any
 
 import pytest
 from fastapi import APIRouter, BackgroundTasks
@@ -333,17 +335,25 @@ async def test_shared_work_acts_as_the_actor_that_started_it() -> None:
         assert await shared.joined("plan", its_actor) == ACTOR
 
 
+async def _caught[E: Exception](work: Coroutine[Any, Any, Any], expected: type[E]) -> E:
+    try:
+        _ = await work
+    except expected as error:
+        return error
+    raise AssertionError(f"expected {expected.__name__}")
+
+
 async def test_a_failure_of_shared_work_raises_in_each_caller_and_writes_its_traceback(
     logged: Logged,
 ) -> None:
     log.configure(None)
     shared: SharedWork[str, None] = SharedWork(SHARED)
 
-    failures = await asyncio.gather(
-        shared.joined("plan", fails), shared.joined("plan", fails), return_exceptions=True
-    )
+    async with asyncio.TaskGroup() as callers:
+        first = callers.create_task(_caught(shared.joined("plan", fails), ConnectionRefusedError))
+        second = callers.create_task(_caught(shared.joined("plan", fails), ConnectionRefusedError))
 
-    assert [type(failure) for failure in failures] == [ConnectionRefusedError] * 2
+    assert [type(first.result()), type(second.result())] == [ConnectionRefusedError] * 2
     [line] = [one for one in logged() if one["message"] == "shared work failed"]
     assert line["severity"] == "ERROR"
     assert line["work"] == SHARED

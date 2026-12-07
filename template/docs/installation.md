@@ -1418,6 +1418,19 @@ What to expect, because it is not all free:
   - `docs/backend.md` is yours, so copy the updated bullet starting "A call that waits without
     `await`".
 
+- **From 0.135.0 `make lint` refuses `asyncio.gather`.** Ruff `TID251` bans `asyncio.gather` in
+  `app/`, `tests/` and `devtools/`. Unawaited calls schedule unstructured tasks, bare calls orphan
+  siblings on the first error, and `return_exceptions=True` catches `BaseException` (including
+  `CancelledError`) into return values that a caller can drop. After the update:
+  - Replace `await asyncio.gather(...)` with `async with asyncio.TaskGroup() as group:`, starting
+    each coroutine with `group.create_task(...)`.
+  - Where siblings must continue after an expected failure, catch that failure inside a per-item
+    helper inside `asyncio.TaskGroup` rather than passing `return_exceptions=True`.
+  - Where waiting on existing `asyncio.Task` objects, replace `await asyncio.gather(*tasks)` with
+    `await asyncio.wait(tasks)` followed by `task.result()` for each task.
+  - `docs/backend.md` is yours, so copy the updated bullet starting "Each task has one of five
+    homes".
+
 **If you deleted an entry from `ddl.py`, read this before updating.** Deleting one used to be
 silent. It is not any more: every database that applied that entry reports a key your build no
 longer carries. The `serving` log line names the key, and `make schema` refuses to forget it.

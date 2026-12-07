@@ -72,7 +72,9 @@ async def sized(provisioned: Provisioned) -> AsyncIterator[Sized]:
     try:
         yield bounded
     finally:
-        await asyncio.gather(*(asyncio.wait_for(one.close(), timeout=5) for one in opened))
+        async with asyncio.TaskGroup() as group:
+            for one in opened:
+                _ = group.create_task(asyncio.wait_for(one.close(), timeout=5))
 
 
 @pytest.fixture
@@ -127,19 +129,21 @@ async def test_a_transaction_ended_by_postgres_while_the_loop_was_busy_gives_its
     begun = asyncio.Event()
 
     async def held() -> None:
-        async with database.connection() as conn, conn.transaction():
-            await conn.execute("SELECT 1")
-            begun.set()
-            await elapse(0.05)
-            await conn.execute("SELECT 1")
+        with pytest.raises(ConnectionLost):
+            async with database.connection() as conn, conn.transaction():
+                await conn.execute("SELECT 1")
+                begun.set()
+                await elapse(0.05)
+                await conn.execute("SELECT 1")
 
     async def busy() -> None:
         await asyncio.wait_for(begun.wait(), timeout=5)
         hold_the_event_loop(1)
 
-    ended, _ = await asyncio.gather(held(), busy(), return_exceptions=True)
+    async with asyncio.TaskGroup() as group:
+        _ = group.create_task(held())
+        _ = group.create_task(busy())
 
-    assert isinstance(ended, ConnectionLost)
     assert await database.check() == Checked(known_version(), ())
     assert asyncio_reports.held_on_purpose() != []
 
