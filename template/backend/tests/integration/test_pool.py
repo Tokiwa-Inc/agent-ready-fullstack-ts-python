@@ -7,8 +7,8 @@ import asyncio
 import contextlib
 import math
 import time
-from collections.abc import AsyncIterator, Callable
-from contextlib import AbstractAsyncContextManager
+from collections.abc import AsyncGenerator, AsyncIterator, Callable
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from typing import Any
 from uuid import uuid4
 
@@ -285,14 +285,27 @@ async def test_draws_the_server_cannot_hold_refuse_to_open(provisioned: Provisio
         await database.check()
 
 
+async def _set_connection_limit(provisioned: Provisioned, limit: int) -> None:
+    admin = await connect(provisioned.admin_dsn)
+    try:
+        await admin.execute(f'ALTER ROLE "{provisioned.app}" CONNECTION LIMIT {limit}')
+    finally:
+        await admin.close()
+
+
+@asynccontextmanager
+async def _connection_limit(provisioned: Provisioned, limit: int) -> AsyncGenerator[None]:
+    """Sets `CONNECTION LIMIT` on `provisioned.app` and restores `-1` on exit."""
+    await _set_connection_limit(provisioned, limit)
+    try:
+        yield
+    finally:
+        await _set_connection_limit(provisioned, -1)
+
+
 async def test_a_connection_the_server_refuses_is_a_refusal_of_one_request(
     provisioned: Provisioned,
 ) -> None:
-    admin = await connect(provisioned.admin_dsn)
-    try:
-        await admin.execute(f'ALTER ROLE "{provisioned.app}" CONNECTION LIMIT 1')
-    finally:
-        await admin.close()
     database = PostgresDatabase(
         dsn=provisioned.app_dsn,
         schema=provisioned.schema,
@@ -300,15 +313,16 @@ async def test_a_connection_the_server_refuses_is_a_refusal_of_one_request(
         kinds=kinds,
     )
     timed: list[float] = []
-    try:
-        async with database.connection():
-            database.time_waits(timed.append)
-            with pytest.raises(ConnectionRefused, match="TooManyConnectionsError") as refused:
-                await database.check()
-            assert timed == []
-        assert await database.check() == Checked(known_version(), ())
-    finally:
-        await database.close()
+    async with _connection_limit(provisioned, 1):
+        try:
+            async with database.connection():
+                database.time_waits(timed.append)
+                with pytest.raises(ConnectionRefused, match="TooManyConnectionsError") as refused:
+                    await database.check()
+                assert timed == []
+            assert await database.check() == Checked(known_version(), ())
+        finally:
+            await database.close()
 
     assert refused.value.retry_after == math.ceil(TIMEOUTS.acquire)
     assert len(timed) == 1

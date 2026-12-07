@@ -544,7 +544,8 @@ async def _listening(provisioned: Provisioned) -> set[int]:
     admin = await connect(provisioned.admin_dsn)
     try:
         rows = await admin.fetch(
-            "SELECT pid FROM pg_stat_activity WHERE usename = $1 AND query LIKE 'LISTEN %'",
+            "SELECT pid FROM pg_stat_activity "
+            "WHERE datname = current_database() AND usename = $1 AND query LIKE 'LISTEN %'",
             provisioned.app,
         )
     finally:
@@ -553,14 +554,15 @@ async def _listening(provisioned: Provisioned) -> set[int]:
 
 
 async def _end_every_session(provisioned: Provisioned, *, then_refuse: bool = False) -> int:
-    """End each session of the application role, as a restart of Postgres does. With
-    `then_refuse`, the role gets no new session until `_admit` runs."""
+    """End each session of the application role on this database, as a restart of Postgres does.
+    With `then_refuse`, the role gets no new session until `_admit` runs."""
     admin = await connect(provisioned.admin_dsn)
     try:
         if then_refuse:
             await admin.execute(f'ALTER ROLE "{provisioned.app}" CONNECTION LIMIT 0')
         return await admin.fetchval(
-            "SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE usename = $1",
+            "SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity "
+            "WHERE datname = current_database() AND usename = $1",
             provisioned.app,
         )
     finally:

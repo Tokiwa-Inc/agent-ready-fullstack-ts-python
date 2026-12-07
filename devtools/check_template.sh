@@ -17,8 +17,8 @@ fail() { echo "check: $*" >&2; exit 1; }
 need() { [ -f "$1" ] || fail "expected file: $1${2:+. $2}"; }
 need_exec() { [ -x "$1" ] || fail "expected executable file: $1${2:+. $2}"; }
 need_absent() { [ ! -e "$1" ] || fail "expected no such file: $1${2:+. $2}"; }
-need_grep() { grep -q "$1" "$2" || fail "expected /$1/ in $2${3:+. $3}"; }
-need_no_grep() { ! grep -q "$1" "$2" || fail "unexpected /$1/ in $2${3:+. $3}"; }
+need_grep() { grep -q -- "$1" "$2" || fail "expected /$1/ in $2${3:+. $3}"; }
+need_no_grep() { ! grep -q -- "$1" "$2" || fail "unexpected /$1/ in $2${3:+. $3}"; }
 need_only() {
     kind="$1" dir="$2"
     shift 2
@@ -154,6 +154,26 @@ cleanup() {
         fi
     fi
 
+    for pid_var in "${pg_parallel_p1:-}" "${pg_parallel_p2:-}"; do
+        if [ -n "$pid_var" ]; then
+            kill "$pid_var" 2>/dev/null || true
+            wait "$pid_var" 2>/dev/null || true
+        fi
+    done
+
+    if [ -n "${pg_parallel_dir:-}" ] && [ -n "${pg_parallel_bin:-}" ]; then
+        "$pg_parallel_bin/pg_ctl" -D "$pg_parallel_dir/data" -m immediate -w stop >/dev/null 2>&1 || true
+        if running_pg="$(ps -eo pid=,args= 2>/dev/null)"; then
+            stray_pg="$(printf '%s\n' "$running_pg" | grep -F "$pg_parallel_dir" || true)"
+            if [ -n "$stray_pg" ]; then
+                printf '%s\n' "$stray_pg" | while read -r pid _; do
+                    kill -KILL "$pid" 2>/dev/null || true
+                done
+            fi
+        fi
+        rm -rf "$pg_parallel_dir" 2>/dev/null || true
+    fi
+
     if ! rm -rf "$WORK" 2>/dev/null; then
         echo "check: $WORK could not be removed and is left behind." >&2
     fi
@@ -210,6 +230,7 @@ need_exec devtools/dev.sh "Rendering can drop the executable bit"
 need_exec devtools/contract-test.sh "Rendering can drop the executable bit"
 need_exec devtools/with-container.sh "Rendering can drop the executable bit"
 need_exec devtools/contract-test-db.sh "Rendering can drop the executable bit"
+need_exec devtools/db-test.sh "Rendering can drop the executable bit"
 need_exec devtools/install.sh "Rendering can drop the executable bit"
 
 echo "==> assert every document is named, and names only documents that exist"
@@ -641,6 +662,14 @@ need_exec devtools/hold-the-gate.pl
 need_exec devtools/cpus.sh
 need_exec devtools/watch-memory.pl
 need_grep 'DATABASE_URL="postgres://app_app@' devtools/contract-test-db.sh "The contract suite on Postgres serves as the application role, with its password in PGPASSWORD rather than in the URL. A superuser bypasses every policy. A password in a URL with a variable host fails pre-push secret scans."
+need_grep 'initdb.*--no-sync' devtools/db-test.sh "initdb without --no-sync spends seconds syncing a throwaway cluster."
+need_grep 'POSTGRES_INITDB_ARGS=--no-sync' devtools/db-test.sh "container initdb without --no-sync spends seconds syncing a throwaway cluster."
+need_grep 'pytest "\$@"' devtools/db-test.sh "db-test.sh must forward all pytest arguments so multi-file DB_TEST_SUITE runs."
+need_grep 'server_settings\[@\]' devtools/db-test.sh "the Docker path must pass the shared throwaway Postgres tuning."
+need_grep 'server_settings\[\*\]' devtools/db-test.sh "the local initdb path must pass the shared throwaway Postgres tuning."
+for setting in fsync=off synchronous_commit=off full_page_writes=off jit=off autovacuum=off max_wal_size=2GB checkpoint_timeout=1h; do
+    need_grep "$setting" devtools/db-test.sh "a throwaway test server should set $setting on both paths."
+done
 EMBEDDED_STATUS=0
 python3 - <<'PY' || EMBEDDED_STATUS=$?
 import re
@@ -2126,6 +2155,60 @@ REFUSAL='^db-test: Docker does not answer, and initdb and pg_ctl are not on PATH
 if env -u TEST_DATABASE_URL PATH="$NO_DOCKER:$PATH" make db-test >"$WORK/step.log" 2>&1; then
     POSTGRES_RAN=yes
     echo "    postgres: yes (initdb) -- the same suites ran on a local server, with no Docker"
+    if command -v initdb >/dev/null 2>&1 && command -v pg_ctl >/dev/null 2>&1; then
+        pg_parallel_bin="$(dirname "$(command -v initdb)")"
+    else
+        pg_parallel_bin="$(pg_config --bindir)"
+    fi
+    pg_parallel_dir="$(mktemp -d /tmp/check-pg-parallel.XXXXXX)"
+    "$pg_parallel_bin/initdb" -D "$pg_parallel_dir/data" -U postgres --auth=trust -E UTF8 --locale=C --no-sync >"$WORK/pg-init.log" 2>&1 \
+        || { cat "$WORK/pg-init.log" >&2; fail "parallel check initdb failed"; }
+    "$pg_parallel_bin/pg_ctl" -D "$pg_parallel_dir/data" -l "$WORK/pg-server.log" -w \
+        -o "-c listen_addresses='' -c unix_socket_directories='$pg_parallel_dir' -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c jit=off -c autovacuum=off -c max_wal_size=2GB -c checkpoint_timeout=1h" start >"$WORK/pg-start.log" 2>&1 \
+        || { cat "$WORK/pg-start.log" "$WORK/pg-server.log" >&2; fail "parallel check pg_ctl start failed"; }
+    PARALLEL_DSN="postgresql://postgres@/postgres?host=$pg_parallel_dir"
+    env TEST_DATABASE_URL="$PARALLEL_DSN" make db-test DB_TEST_SUITE="tests/integration/test_pool.py tests/integration/test_isolation.py" >"$WORK/pg-p1.log" 2>&1 &
+    pg_parallel_p1=$!
+    env TEST_DATABASE_URL="$PARALLEL_DSN" make db-test DB_TEST_SUITE="tests/integration/test_jobs_on_postgres.py tests/integration/test_postgres.py" >"$WORK/pg-p2.log" 2>&1 &
+    pg_parallel_p2=$!
+    p1_rc=0
+    p2_rc=0
+    wait "$pg_parallel_p1" || p1_rc=$?
+    pg_parallel_p1=""
+    wait "$pg_parallel_p2" || p2_rc=$?
+    pg_parallel_p2=""
+    if [ "$p1_rc" -ne 0 ] || [ "$p2_rc" -ne 0 ]; then
+        cat "$WORK/pg-p1.log" "$WORK/pg-p2.log" >&2
+        fail "concurrent make db-test runs against one TEST_DATABASE_URL failed (exit codes $p1_rc, $p2_rc)"
+    fi
+    TEST_DATABASE_URL="$PARALLEL_DSN" backend/.venv/bin/python - <<'PY' || fail "concurrent make db-test runs leaked test databases or roles"
+import asyncio
+import os
+import sys
+import asyncpg
+
+async def check_clean() -> None:
+    conn = await asyncpg.connect(dsn=os.environ["TEST_DATABASE_URL"])
+    try:
+        dbs = [r["datname"] for r in await conn.fetch("SELECT datname FROM pg_database WHERE left(datname, 5) = 'test_'")]
+        roles = [r["rolname"] for r in await conn.fetch("SELECT rolname FROM pg_roles WHERE left(rolname, 5) = 'test_'")]
+    finally:
+        await conn.close()
+    if dbs or roles:
+        print(f"leaked databases={dbs!r}, roles={roles!r}", file=sys.stderr)
+        raise SystemExit(1)
+
+asyncio.run(check_clean())
+PY
+    "$pg_parallel_bin/pg_ctl" -D "$pg_parallel_dir/data" -m immediate -w stop >/dev/null \
+        || fail "parallel check pg_ctl stop failed"
+    running_pg="$(ps -eo pid=,args=)"
+    stray_pg="$(printf '%s\n' "$running_pg" | grep -F "$pg_parallel_dir" || true)"
+    [ -z "$stray_pg" ] || fail "parallel check postgres outlived pg_ctl stop: $stray_pg"
+    rm -rf "$pg_parallel_dir"
+    pg_parallel_dir=""
+    pg_parallel_bin=""
+    echo "    postgres: yes (parallel) -- concurrent runs on one server left zero leaked databases or roles"
 elif grep -q "$REFUSAL" "$WORK/step.log"; then
     [ -z "${CI:-}" ] || fail "make db-test found no initdb on CI, so the server it starts without Docker runs nowhere."
     echo "    postgres: NO INITDB -- the server that make db-test starts without Docker did not run."
