@@ -98,6 +98,8 @@ fans out to both. Each half works without the other's toolchain.
   `BUDGET` holds it.
 - A test that passes on one run of a tree and fails on another is a bug. Find the race or the
   random input, and fix it. Do not add a retry, a sleep or a longer timeout to get green.
+  Wait on concurrent work or a child process through a signal it writes — an `asyncio.Event`, a
+  pipe or a file — never a sleep or a short timeout.
 - When a complexity gate fails, split the function. Do not raise a threshold to get green.
 - When the startup gate fails, import the package where it is used. Do not record a rise to get
   green.

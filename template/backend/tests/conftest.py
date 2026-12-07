@@ -13,6 +13,11 @@ Any other record asyncio logs from WARNING up is an error too, except its line t
 long in wall time. A record logged between two tests, by a fixture wider than one test, is an
 error at teardown of the next test, or of the last one.
 
+**A blocking subprocess call on a running event loop fails at once.** `refuse_blocking_subprocess()`
+refuses `subprocess.run`, `subprocess.call`, `subprocess.check_call`, `subprocess.check_output`,
+`subprocess.Popen.wait`, `subprocess.Popen.communicate`, `os.system` and `os.popen` on any thread
+with a running event loop, including through synchronous helpers.
+
 **The app starts only in `tests/started/` and in a tier.** Anywhere else, entering the lifespan
 of `create_app` raises `StartedOutsideItsFolder`, which names the test and where it belongs. The
 check is made when the lifespan starts, so an app built at import is checked too. A started app
@@ -67,6 +72,7 @@ from tests.event_loop import (
     Reported,
     StepLimit,
     measure_every_step,
+    refuse_blocking_subprocess,
     reported,
     step_limit_on_this_machine,
 )
@@ -80,6 +86,7 @@ STARTED: Final = "started"
 
 STEP_LIMIT = step_limit_on_this_machine()
 measure_every_step(STEP_LIMIT)
+refuse_blocking_subprocess()
 
 pytest_plugins = ["pytester"]
 

@@ -180,8 +180,10 @@ select = [
     # this project uses safely rather than on the unsafe spelling of it.
     "S", # https://docs.astral.sh/ruff/rules/#flake8-bandit-s
     # A sleep, a file, a process or an HTTP request called without `await` in an `async def`.
-    # It holds the event loop and uses no CPU, so the tests' guard, which counts CPU time,
-    # cannot see it. A wait inside a synchronous helper or a driver is not on this list.
+    # Most blocking waits use no CPU, so a CPU-time guard alone cannot see them; for subprocesses,
+    # fork() also copies page tables on the loop thread as memory grows. A wait inside a
+    # synchronous helper or a driver is invisible to static lint, so `tests/event_loop.py`
+    # refuses blocking subprocess calls on any running event loop at run time.
     "ASYNC2", # https://docs.astral.sh/ruff/rules/#flake8-async-async
 ]
 ignore = [
