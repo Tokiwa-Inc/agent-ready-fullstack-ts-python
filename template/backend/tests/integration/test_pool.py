@@ -524,3 +524,24 @@ async def test_a_unit_that_asks_one_pool_for_a_second_connection_is_refused(
                     pass
     finally:
         await pool.close()
+
+
+async def test_a_terminated_database_closes_connections_and_refuses_new_work(
+    provisioned: Provisioned, logged: Logged
+) -> None:
+    log.configure(None)
+    database = PostgresDatabase(
+        dsn=provisioned.app_dsn,
+        schema=provisioned.schema,
+        draws=Draws(instances=1, in_process={}, outside={}, pool=2),
+        kinds=kinds,
+        timeouts=Timeouts(held=SHORT),
+    )
+    async with a_unit("GET /holds"), database.lent() as conn:
+        _ = await conn.fetchval("SELECT 1")
+        database.terminate()
+    await elapse(SHORT * 2)
+
+    assert [one for one in logged() if one["message"] == "connection held"] == []
+    with pytest.raises(RuntimeError, match="terminated"):
+        _ = await database.check()

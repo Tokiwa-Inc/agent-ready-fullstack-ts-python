@@ -35,7 +35,7 @@ backend/
   app/loop_watch.py   reports a held event loop, in every deployment
   app/waits.py        bounds each wait outside the process; beside runs short work nobody awaits
   app/pacing.py       every wait on time, named for why it waits
-  app/loops.py        rounds: each loop that runs until its process stops, through a database outage
+  app/loops.py        rounds: each loop that runs until its process stops or `stop` is set, through a database outage
   app/jobs.py         each kind of job, and its handler -- yours
   app/worker.py       the worker process, `python -m app.worker`: claims and runs the jobs
   app/migrate.py      the entrypoint `make migrate` runs

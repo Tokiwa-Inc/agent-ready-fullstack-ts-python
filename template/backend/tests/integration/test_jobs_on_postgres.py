@@ -10,6 +10,7 @@ the lease ends.
 import asyncio
 import math
 import os
+import signal
 import sys
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from pathlib import Path
@@ -37,10 +38,16 @@ from app.store.jobs import (
 from app.store.pg import ConnectionLost, PostgresDatabase
 from app.store.pg_jobs import JobClaims
 from app.store.timeouts import Timeouts
-from app.worker import run, work
+from app.worker import Shutdown, run, work
 from tests.clock import elapse
 from tests.conftest import Logged
-from tests.integration.conftest import ONE_PROCESS, Provisioned, acting_on, connect, end_session
+from tests.integration.conftest import (
+    ONE_PROCESS,
+    Provisioned,
+    acting_on,
+    connect,
+    end_session,
+)
 from tests.jobs_contract import ASKER, contract_kinds
 from tests.pages import every_task
 
@@ -108,7 +115,9 @@ def acting() -> Iterator[Actor]:
 
 
 @pytest.fixture
-async def opened(provisioned: Provisioned) -> AsyncIterator[Callable[[Run], PostgresDatabase]]:
+async def opened(
+    provisioned: Provisioned,
+) -> AsyncIterator[Callable[[Run], PostgresDatabase]]:
     """Each call opens a database on the one schema, whose jobs of `A_KIND` the handler runs."""
     held: list[PostgresDatabase] = []
 
@@ -321,7 +330,7 @@ async def test_a_handler_that_runs_past_its_lease_keeps_its_claim(
     assert (job.state, job.outcome) == ("done", {"ended": True})
 
 
-@pytest.mark.parametrize("ending", ["done", "dead", "again", "deferred"])
+@pytest.mark.parametrize("ending", ["done", "dead", "again", "deferred", "returned"])
 async def test_an_end_whose_lease_ended_writes_nothing_after_another_worker_claims_the_job(
     opened: Callable[[Run], PostgresDatabase], ending: str
 ) -> None:
@@ -337,6 +346,7 @@ async def test_an_end_whose_lease_ended_writes_nothing_after_another_worker_clai
         "dead": lambda claim: claims.dead(claim, "TooLate", reported),
         "again": claims.again,
         "deferred": lambda claim: claims.deferred(claim, 0.01),
+        "returned": claims.returned,
     }
 
     end = ends[ending]
@@ -684,7 +694,8 @@ async def _attempts_of(provisioned: Provisioned, id: str) -> int:
     admin = await connect(provisioned.admin_dsn)
     try:
         return await admin.fetchval(
-            f'SELECT attempts FROM "{provisioned.schema}".job_claims WHERE id = $1', UUID(id)
+            f'SELECT attempts FROM "{provisioned.schema}".job_claims WHERE id = $1',
+            UUID(id),
         )
     finally:
         await admin.close()
@@ -732,7 +743,10 @@ async def test_a_worker_in_another_process_ends_a_job_that_this_process_asked_fo
     provisioned: Provisioned,
 ) -> None:
     database = PostgresDatabase(
-        dsn=provisioned.app_dsn, schema=provisioned.schema, draws=ONE_PROCESS, kinds=contract_kinds
+        dsn=provisioned.app_dsn,
+        schema=provisioned.schema,
+        draws=ONE_PROCESS,
+        kinds=contract_kinds,
     )
     worker = await asyncio.create_subprocess_exec(
         sys.executable,
@@ -792,3 +806,221 @@ async def test_a_job_that_an_earlier_release_ended_reads_as_a_cause(
         Failure(cause=AttemptsSpent.cause),
         Failure(cause=Internal.cause),
     ]
+
+
+async def _claim_row(provisioned: Provisioned, id: str) -> dict[str, Any]:
+    admin = await connect(provisioned.admin_dsn)
+    try:
+        row = await admin.fetchrow(
+            f'SELECT state, token, lease_ends, attempts, ready_at FROM "{provisioned.schema}".job_claims '
+            "WHERE id = $1",
+            UUID(id),
+        )
+        assert row is not None
+        return dict(row)
+    finally:
+        await admin.close()
+
+
+async def test_an_ended_job_and_an_expired_lease_are_not_returned(
+    opened: Callable[[Run], PostgresDatabase], provisioned: Provisioned
+) -> None:
+    database = opened(ends_at_once)
+    claims = JobClaims(database, SHORT)
+    ended_job = await database.jobs(SENTINEL_TENANT).ask(A_KIND, {})
+    ended_claim = await claims.claim([A_KIND])
+    assert ended_claim is not None
+    with fenced(ended_claim):
+        await claims.done(ended_claim, {"ended": True})
+    ended_before = await _claim_row(provisioned, ended_job.id)
+    with pytest.raises(LeaseLost):
+        await claims.returned(ended_claim)
+    assert await _claim_row(provisioned, ended_job.id) == ended_before
+
+    expired_job = await database.jobs(SENTINEL_TENANT).ask(A_KIND, {})
+    expired = await claims.claim([A_KIND])
+    assert expired is not None
+    await elapse(SHORT.lease + 0.2)
+    expired_before = await _claim_row(provisioned, expired_job.id)
+    with pytest.raises(LeaseLost):
+        await claims.returned(expired)
+    assert await _claim_row(provisioned, expired_job.id) == expired_before
+
+
+async def test_returning_a_claim_keeps_its_earlier_ready_at_ahead_of_later_jobs(
+    opened: Callable[[Run], PostgresDatabase], provisioned: Provisioned
+) -> None:
+    database = opened(ends_at_once)
+    claims = JobClaims(database, LONG)
+    first = await database.jobs(SENTINEL_TENANT).ask(A_KIND, {"key": "first"})
+    before = (await _claim_row(provisioned, first.id))["ready_at"]
+    claimed = await claims.claim([A_KIND])
+    assert claimed is not None and claimed.id == first.id
+    await elapse(0.05)
+    _ = await database.jobs(SENTINEL_TENANT).ask(A_KIND, {"key": "second"})
+
+    await claims.returned(claimed)
+
+    after = await _claim_row(provisioned, first.id)
+    assert (after["state"], after["attempts"], after["ready_at"]) == (
+        "ready",
+        0,
+        before,
+    )
+    reclaimed = await claims.claim([A_KIND])
+    assert reclaimed is not None and reclaimed.id == first.id
+
+
+async def _run_and_stop(
+    database: PostgresDatabase,
+    key: str,
+    shutdown: Shutdown,
+    *,
+    before_stop: Callable[[], Awaitable[None]] | None = None,
+) -> None:
+    STARTED.pop(key, None)
+    stop = asyncio.Event()
+    worker = asyncio.get_running_loop().create_task(
+        work(
+            JobClaims(database, LONG),
+            at_once=1,
+            sweep=3600.0,
+            stop=stop,
+            shutdown=shutdown,
+        )
+    )
+    try:
+        await until(lambda: _started(key))
+        if before_stop is not None:
+            await before_stop()
+        stop.set()
+        await asyncio.wait_for(worker, timeout=WITHIN)
+    finally:
+        if not worker.done():
+            _ = worker.cancel()
+        await asyncio.wait([worker])
+
+
+async def test_a_returned_claim_wakes_another_worker_and_does_not_spend_attempts(
+    opened: Callable[[Run], PostgresDatabase], provisioned: Provisioned
+) -> None:
+    key = "wakes-next"
+    first_db = opened(starts_and_waits)
+    second_db = opened(ends_at_once)
+    asked = await first_db.jobs(SENTINEL_TENANT).ask(A_KIND, {"key": key})
+    worker2: asyncio.Task[None] | None = None
+
+    async def start_second() -> None:
+        nonlocal worker2
+        before = await _listening_now(provisioned)
+        worker2 = asyncio.get_running_loop().create_task(
+            work(JobClaims(second_db, LONG), at_once=1, sweep=3600.0)
+        )
+        await until(lambda: _listening_again(provisioned, before))
+
+    try:
+        await _run_and_stop(
+            first_db,
+            key,
+            Shutdown(drain=0.02, cancel=0.2, return_within=1.0, close=1.0),
+            before_stop=start_second,
+        )
+        job = await ended(second_db, asked.id)
+    finally:
+        if worker2 is not None:
+            await _stopped(worker2)
+
+    assert (job.state, job.outcome) == ("done", {"ended": True})
+    assert await _attempts_of(provisioned, asked.id) == 1
+
+
+async def test_repeated_graceful_stops_do_not_spend_attempts_past_max_attempts(
+    opened: Callable[[Run], PostgresDatabase], provisioned: Provisioned
+) -> None:
+    key = "reclaimed-many"
+    first_db = opened(starts_and_waits)
+    asked = await first_db.jobs(SENTINEL_TENANT).ask(A_KIND, {"key": key})
+    shutdown = Shutdown(drain=0.01, cancel=0.2, return_within=1.0, close=1.0)
+    for _ in range(MAX_ATTEMPTS + 1):
+        await _run_and_stop(first_db, key, shutdown)
+
+    assert await _attempts_of(provisioned, asked.id) == 0
+    finisher_db = opened(ends_at_once)
+    finisher = await _working(finisher_db)
+    try:
+        job = await ended(finisher_db, asked.id)
+    finally:
+        await _stopped(finisher)
+
+    assert (job.state, job.outcome) == ("done", {"ended": True})
+    assert await _attempts_of(provisioned, asked.id) == 1
+
+
+async def test_a_worker_stopped_by_sigterm_returns_its_in_flight_claim(
+    provisioned: Provisioned,
+) -> None:
+    database = PostgresDatabase(
+        dsn=provisioned.app_dsn,
+        schema=provisioned.schema,
+        draws=ONE_PROCESS,
+        kinds=kinds(ends_at_once),
+    )
+    script = (
+        "import asyncio, sys\n"
+        "from app.models import CreateTaskBody, JsonObject\n"
+        "from app.store.jobs import Handler\n"
+        "from app.store.pg import PostgresDatabase\n"
+        "from app.worker import Shutdown, serve\n"
+        "from tests.integration.conftest import ONE_PROCESS\n"
+        "def make_kinds(db):\n"
+        "    async def wait_forever(tenant_id, _input):\n"
+        "        await db.store(tenant_id).create(CreateTaskBody(title='in-flight'))\n"
+        "        await asyncio.Event().wait()\n"
+        "        return {}\n"
+        f"    return {{{A_KIND!r}: Handler(JsonObject, wait_forever)}}\n"
+        "database = PostgresDatabase(dsn=sys.argv[1], schema=sys.argv[2], draws=ONE_PROCESS, kinds=make_kinds)\n"
+        "asyncio.run(serve(database, None, shutdown=Shutdown(drain=0.05, cancel=0.5, return_within=1.0, close=1.0)))\n"
+    )
+    worker = await asyncio.create_subprocess_exec(
+        sys.executable,
+        "-c",
+        script,
+        provisioned.app_dsn,
+        provisioned.schema,
+        cwd=BACKEND,
+        env={**os.environ, "APP_ENV": "development"},
+        stdout=asyncio.subprocess.DEVNULL,
+        stderr=asyncio.subprocess.PIPE,
+    )
+
+    async def claimed() -> bool:
+        if worker.returncode is not None:
+            _, stderr = await worker.communicate()
+            raise AssertionError(
+                f"worker exited {worker.returncode} before claiming: {stderr.decode()}"
+            )
+        return await _has_tasks(database)
+
+    try:
+        asked = await database.jobs(SENTINEL_TENANT).ask(A_KIND, {})
+        await until(claimed)
+        worker.send_signal(signal.SIGTERM)
+        returncode = await asyncio.wait_for(worker.wait(), timeout=WITHIN)
+        row = await _claim_row(provisioned, asked.id)
+    finally:
+        if worker.returncode is None:
+            worker.kill()
+            _ = await worker.wait()
+        await database.close()
+
+    assert returncode == 0
+    assert (row["state"], row["token"], row["lease_ends"], row["attempts"]) == (
+        "ready",
+        None,
+        None,
+        0,
+    )
+
+
+async def _has_tasks(database: PostgresDatabase) -> bool:
+    return bool(await every_task(database.store(SENTINEL_TENANT)))

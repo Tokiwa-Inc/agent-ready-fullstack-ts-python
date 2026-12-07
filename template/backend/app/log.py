@@ -267,7 +267,11 @@ def request_cancelled(method: str, route: str | None, duration_ms: float) -> Non
     """One request that was cancelled before it answered, by the route it reached."""
     _LOG.info(
         "request cancelled",
-        **{"http.request.method": method, "http.route": route, "duration_ms": duration_ms},
+        **{
+            "http.request.method": method,
+            "http.route": route,
+            "duration_ms": duration_ms,
+        },
     )
 
 
@@ -418,7 +422,13 @@ def shared_cancelled(work: str) -> None:
 def working(*, substrate: str, schema: str, kinds: tuple[str, ...], at_once: int) -> None:
     """The worker process claims the jobs of `kinds` from the schema `schema`, `at_once` at a
     time."""
-    _LOG.info("working", substrate=substrate, schema=schema, kinds=list(kinds), at_once=at_once)
+    _LOG.info(
+        "working",
+        substrate=substrate,
+        schema=schema,
+        kinds=list(kinds),
+        at_once=at_once,
+    )
 
 
 def job_done(*, kind: str, job: str, attempt: int) -> None:
@@ -455,6 +465,29 @@ def lease_lost(*, kind: str, job: str, attempt: int) -> None:
     """Attempt `attempt` of the job `job` of `kind` stopped, because its lease ended or another
     worker claimed the job. It wrote nothing after that."""
     _LOG.warning("lease lost", kind=kind, job=job, attempt=attempt)
+
+
+def claim_returned(*, kind: str, job: str, attempt: int) -> None:
+    """Attempt `attempt` of the job `job` of `kind` stopped for a graceful worker stop, and
+    returned its claim without counting the attempt."""
+    _LOG.info("claim returned", kind=kind, job=job, attempt=attempt)
+
+
+def attempt_outlived_cancel(*, kind: str, job: str, attempt: int, seconds: float) -> None:
+    """Attempt `attempt` of the job `job` of `kind` did not stop within `seconds` of cancel. The
+    claim stays running until its lease ends, and the next claim counts the attempt."""
+    _LOG.warning(
+        "attempt outlived cancel",
+        kind=kind,
+        job=job,
+        attempt=attempt,
+        seconds=round(seconds, 3),
+    )
+
+
+def stop_timed_out(*, what: str, seconds: float) -> None:
+    """`what` did not finish within `seconds` during worker shutdown."""
+    _LOG.warning("stop timed out", what=what, seconds=round(seconds, 3))
 
 
 _IDENTITY_OPEN_ON_PURPOSE: Final = (
@@ -601,7 +634,12 @@ class _RequestLine:
         declared = self._request.scope.get(response_limits.STATE)
         over = isinstance(declared, response_limits.Declaration) and declared.over_limit
         request_completed(
-            self._request.method, self._route, status, _since(self._started), self._named, over
+            self._request.method,
+            self._route,
+            status,
+            _since(self._started),
+            self._named,
+            over,
         )
 
 
@@ -618,7 +656,13 @@ def cancelling() -> bool:
 def response_over_limit(*, route: str | None, limit: int, observed: int, reason: str) -> None:
     """A finite response of `route` was over its limit, and was sent. Written once for each route in
     each process, so a route that answers too much on every request writes one line."""
-    _LOG.warning("response over limit", route=route, limit=limit, observed=observed, reason=reason)
+    _LOG.warning(
+        "response over limit",
+        route=route,
+        limit=limit,
+        observed=observed,
+        reason=reason,
+    )
 
 
 def response_too_large(*, route: str | None, limit: int, observed: int, reason: str) -> None:

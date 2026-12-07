@@ -49,7 +49,12 @@ from typing import Any, Final
 from uuid import UUID, uuid4
 
 from app import log, units
-from app.audit_events import AuditEventPage, RecordedAuditEvent, RequestEvent, current_actor
+from app.audit_events import (
+    AuditEventPage,
+    RecordedAuditEvent,
+    RequestEvent,
+    current_actor,
+)
 from app.locations import TASKS
 from app.models import (
     CreateTaskBody,
@@ -123,7 +128,7 @@ _ASK_JOB = (
     "VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9, $10) "
     "RETURNING id, kind, state, outcome, failure"
 )
-_WAKE = "SELECT pg_notify($1, '')"
+WAKE: Final = "SELECT pg_notify($1, '')"
 _A_JOB = "SELECT id, kind, state, outcome, failure FROM jobs WHERE id = $1"
 _A_WAITING_JOB = "SELECT id, kind, state, outcome, failure, input FROM jobs WHERE id = $1"
 _HOLD_CLAIM = (
@@ -188,7 +193,12 @@ def failed_on_a_connection() -> tuple[type[BaseException], ...]:
     connection ended with it. The first statement on a pooled session that Postgres ended before
     the driver read its end raises `InternalClientError`."""
     asyncpg = _driver()
-    return (asyncpg.PostgresError, asyncpg.InterfaceError, asyncpg.InternalClientError, OSError)
+    return (
+        asyncpg.PostgresError,
+        asyncpg.InterfaceError,
+        asyncpg.InternalClientError,
+        OSError,
+    )
 
 
 def _ended_but_still_lent(conn: Any) -> bool:
@@ -211,7 +221,11 @@ def actor_of(row: Any) -> dict[str, object]:
     """The fields of the actor that the `actor_*` and `on_behalf_of_*` columns of `row` name, for
     a read of the row to build. The actor it acted for is `None` when all three of its columns are
     null."""
-    acted_for = (row["on_behalf_of_issuer"], row["on_behalf_of_subject"], row["on_behalf_of_name"])
+    acted_for = (
+        row["on_behalf_of_issuer"],
+        row["on_behalf_of_subject"],
+        row["on_behalf_of_name"],
+    )
     return {
         "issuer": row["actor_issuer"],
         "subject": row["actor_subject"],
@@ -398,7 +412,7 @@ class PostgresJobs:
                 None if acted_for is None else acted_for.subject,
                 None if acted_for is None else acted_for.name,
             )
-            await conn.execute(_WAKE, wakes(self._database.schema))
+            await conn.execute(WAKE, wakes(self._database.schema))
         return _job(row)
 
     async def read(self, id: str) -> Job | None:
@@ -433,7 +447,7 @@ class Pool:
     ) -> None:
         self._dsn: str = dsn
         self._schema: str = schema
-        self._draws: Draws = draws
+        self.draws: Draws = draws
         self._min_size: int = min_size
         self._timeouts: Timeouts = timeouts
         self._budget: ConnectionBudget | None = None
@@ -443,6 +457,7 @@ class Pool:
         self._used: Callable[[float], None] | None = None
         self._holders: dict[Holder, tuple[Any, asyncio.TimerHandle]] = {}
         """The asyncpg pool that lent each holder its connection, and the report of its hold."""
+        self._terminated: bool = False
 
     @property
     def ends(self) -> tuple[type[BaseException], ...]:
@@ -472,27 +487,38 @@ class Pool:
             limits = await server_limits(conn)
         finally:
             await conn.close()
-        budget = budgeted(limits, self._draws)
+        budget = budgeted(limits, self.draws)
         log.connections_budgeted(
             max_connections=limits.max_connections,
             reserved=limits.reserved,
-            outside=dict(self._draws.outside),
-            instances=self._draws.instances,
-            in_process=dict(self._draws.in_process),
+            outside=dict(self.draws.outside),
+            instances=self.draws.instances,
+            in_process=dict(self.draws.in_process),
             pool=budget.pool,
         )
         return budget
 
+    def _refuse_terminated(self) -> None:
+        if self._terminated:
+            raise RuntimeError("the pool was terminated")
+
     async def opened(self) -> Any:
         """The asyncpg pool, created on first use and sized from the connection budget. Callers
-        that arrive before it exists get the same one. Raises `OverBudget` when the draws do not
-        fit, and `ConnectionRefused` when a connection does not open within `Timeouts.connect` or
-        the server refuses it."""
+        that arrive before it exists get the same one. Raises `RuntimeError` when the pool was
+        terminated, `OverBudget` when the draws do not fit, and `ConnectionRefused` when a
+        connection does not open within `Timeouts.connect` or the server refuses it."""
+        self._refuse_terminated()
         if self._pool is None:
             async with self._opening:
+                self._refuse_terminated()
                 if self._pool is None:
-                    self._budget = await self._budgeted()
-                    self._pool = await self._created(self._budget)
+                    budget = await self._budgeted()
+                    created = await self._created(budget)
+                    if self._terminated:
+                        created.terminate()
+                        self._refuse_terminated()
+                    self._budget = budget
+                    self._pool = created
         return self._pool
 
     async def _created(self, budget: ConnectionBudget) -> Any:
@@ -595,12 +621,14 @@ class Pool:
 
     def refused(self, refused: BaseException) -> ConnectionRefused:
         return ConnectionRefused(
-            f"a new connection did not open: {type(refused).__name__}", retry_after=self.retry_after
+            f"a new connection did not open: {type(refused).__name__}",
+            retry_after=self.retry_after,
         )
 
     async def dedicated(self) -> Any:
+        self._refuse_terminated()
         try:
-            return await _driver().connect(
+            conn = await _driver().connect(
                 dsn=self._dsn,
                 timeout=self._timeouts.connect,
                 command_timeout=self._timeouts.answer,
@@ -608,6 +636,10 @@ class Pool:
             )
         except _refused_by_the_server() as refused:
             raise self.refused(refused) from refused
+        if self._terminated:
+            conn.terminate()
+            self._refuse_terminated()
+        return conn
 
     def connections(self) -> Connections:
         pool = self._pool
@@ -635,6 +667,14 @@ class Pool:
     async def close(self) -> None:
         if self._pool is not None:
             await self._pool.close()
+            self._pool = None
+
+    def terminate(self) -> None:
+        self._terminated = True
+        for _, report in self._holders.values():
+            report.cancel()
+        if self._pool is not None:
+            self._pool.terminate()
             self._pool = None
 
 
@@ -665,7 +705,11 @@ class PostgresDatabase:
     ) -> None:
         self.schema: str = resolve_schema(schema)
         self._pool: Final = Pool(
-            dsn=dsn, schema=self.schema, draws=draws, min_size=min_size, timeouts=timeouts
+            dsn=dsn,
+            schema=self.schema,
+            draws=draws,
+            min_size=min_size,
+            timeouts=timeouts,
         )
         self.enforced: Final = enforced
         """Whether a block that the unit of work cannot run on its one connection raises
@@ -677,6 +721,11 @@ class PostgresDatabase:
     def budget(self) -> ConnectionBudget:
         """The budget the pool opened under. Raises `RuntimeError` before the pool first opens."""
         return self._pool.budget()
+
+    @property
+    def draws(self) -> Draws:
+        """The connection draws this database budgets from."""
+        return self._pool.draws
 
     @property
     def retry_after(self) -> int:
@@ -835,3 +884,8 @@ class PostgresDatabase:
 
     async def close(self) -> None:
         await self._pool.close()
+
+    def terminate(self) -> None:
+        """Close every connection of the pool at once without waiting for lent ones to come back.
+        Later attempts to open connections on this database raise `RuntimeError`."""
+        self._pool.terminate()

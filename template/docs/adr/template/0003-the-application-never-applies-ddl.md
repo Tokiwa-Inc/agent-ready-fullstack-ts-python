@@ -75,8 +75,9 @@ build writes with what the other reads. Two mechanisms answered one question, an
 - `known_version` and `schema_version` report the highest key, for `make migrate` to print. No
   decision reads them.
 - Migrations are additive. `tests/store/test_schema.py::test_every_entry_is_additive` refuses
-  `DROP TABLE`, `DROP COLUMN`, `ALTER COLUMN ... TYPE` and `RENAME`. They prevent a
-  half-finished deploy from leaving a schema that no build can read.
+  `DROP TABLE`, `DROP COLUMN`, `ALTER COLUMN ... TYPE`, `RENAME`, and
+  `ALTER TABLE ... ADD COLUMN ... NOT NULL` with no `DEFAULT` or `GENERATED` value. They prevent a
+  half-finished deploy from leaving a schema that no build can read or write.
 - A shipped entry is never edited or removed. `backend/.schema-baseline.json` records a hash of
   each entry body, and `test_no_shipped_entry_body_has_changed` refuses an edit or a removal in
   the gate. `merged_baseline` in `backend/devtools/schema.py` keeps the recorded hash and refuses

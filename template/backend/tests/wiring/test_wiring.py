@@ -86,11 +86,16 @@ def test_an_endpoint_and_a_name_are_telemetry_that_samples_everything_and_trusts
     configured.setenv(OTLP_ENDPOINT_ENV, f"{ENDPOINT}/")
 
     assert build_telemetry() == TelemetrySettings(
-        endpoint=ENDPOINT, service="tasks", sampling_ratio=1.0, trust_inbound_context=False
+        endpoint=ENDPOINT,
+        service="tasks",
+        sampling_ratio=1.0,
+        trust_inbound_context=False,
     )
 
 
-def test_a_sampling_ratio_and_trust_are_read_when_given(configured: pytest.MonkeyPatch) -> None:
+def test_a_sampling_ratio_and_trust_are_read_when_given(
+    configured: pytest.MonkeyPatch,
+) -> None:
     configured.setenv(SAMPLING_RATIO_ENV, "0.1")
     configured.setenv(TRUST_INBOUND_CONTEXT_ENV, "1")
 
@@ -102,7 +107,8 @@ def test_a_sampling_ratio_and_trust_are_read_when_given(configured: pytest.Monke
 
 
 @pytest.mark.parametrize(
-    "variable", [SERVICE_NAME_ENV, SAMPLING_RATIO_ENV, TRUST_INBOUND_CONTEXT_ENV, HEADERS_ENV]
+    "variable",
+    [SERVICE_NAME_ENV, SAMPLING_RATIO_ENV, TRUST_INBOUND_CONTEXT_ENV, HEADERS_ENV],
 )
 def test_a_variable_that_needs_the_endpoint_refuses_to_start_without_it(
     monkeypatch: pytest.MonkeyPatch, variable: str
@@ -144,7 +150,9 @@ def test_a_value_that_is_not_one_refuses_to_start(
         build_telemetry()
 
 
-def test_an_endpoint_without_a_name_refuses_to_start(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_an_endpoint_without_a_name_refuses_to_start(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setenv(OTLP_ENDPOINT_ENV, ENDPOINT)
 
     with pytest.raises(TelemetryMisconfigured, match=SERVICE_NAME_ENV):
@@ -224,7 +232,9 @@ def test_a_timeout_that_is_not_a_bound_refuses_to_start(
         build_timeouts()
 
 
-def test_a_timeout_without_a_database_refuses_to_start(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_timeout_without_a_database_refuses_to_start(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.delenv(DATABASE_URL_ENV, raising=False)
     monkeypatch.setenv(ACQUIRE_TIMEOUT_ENV, "1")
 
@@ -248,17 +258,47 @@ def test_a_process_that_can_see_the_owner_credential_refuses_to_start(
         build()
 
 
-def test_the_development_loop_is_two_processes_holding_what_the_template_and_project_declare() -> (
-    None
-):
+def test_the_development_loop_is_two_processes_holding_what_the_project_declares() -> None:
     assert build_draws() == Draws(
+        instances=2,
+        in_process=dict(connection_budget.IN_PROCESS),
+        outside=connection_budget.OUTSIDE,
+    )
+
+
+def test_a_listening_process_reserves_its_listen_connection() -> None:
+    assert build_draws(listens=True) == Draws(
         instances=2,
         in_process={**TEMPLATE_IN_PROCESS, **connection_budget.IN_PROCESS},
         outside=connection_budget.OUTSIDE,
     )
 
 
-def test_the_instances_a_deployment_sets_are_read(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_custom_in_process_and_fixed_pool_replace_the_defaults() -> None:
+    assert build_draws(in_process={"a runner": 0}, pool=2) == Draws(
+        instances=2,
+        in_process={"a runner": 0},
+        outside=connection_budget.OUTSIDE,
+        pool=2,
+    )
+
+
+def test_listening_with_custom_in_process_merges_and_isolates_outside() -> None:
+    draws = build_draws(listens=True, in_process={"a worker helper": 2}, pool=2)
+
+    assert draws.in_process == {**TEMPLATE_IN_PROCESS, "a worker helper": 2}
+    assert draws.outside == connection_budget.OUTSIDE
+    assert draws.outside is not connection_budget.OUTSIDE
+
+
+def test_listening_refuses_duplicate_template_draw_keys() -> None:
+    with pytest.raises(InstancesMisconfigured, match="in_process repeats template draws"):
+        build_draws(listens=True, in_process=dict(TEMPLATE_IN_PROCESS))
+
+
+def test_the_instances_a_deployment_sets_are_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setenv(INSTANCES_ENV, " 12 ")
 
     assert build_draws().instances == 12
@@ -283,11 +323,44 @@ def test_instances_that_are_not_a_number_of_processes_refuse_to_start(
         build_draws()
 
 
-def test_instances_without_a_database_refuse_to_start(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_instances_without_a_database_refuse_to_start(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setenv(INSTANCES_ENV, "2")
 
     with pytest.raises(InstancesMisconfigured, match=DATABASE_URL_ENV):
         build()
+
+
+def test_draws_without_a_database_refuse_to_start() -> None:
+    with pytest.raises(InstancesMisconfigured, match=DATABASE_URL_ENV):
+        build(draws=Draws(instances=1, in_process={}, outside={}, pool=2))
+
+
+def test_build_reserves_listen_only_when_listens_is_set(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(DATABASE_URL_ENV, "postgres://app_app@db.internal:5432/app")
+
+    web = build()
+    worker = build(serves_requests=False, listens=True)
+    runner = build(draws=Draws(instances=4, in_process={}, outside={}, pool=2))
+
+    assert isinstance(web, PostgresDatabase)
+    assert isinstance(worker, PostgresDatabase)
+    assert isinstance(runner, PostgresDatabase)
+    assert web.draws == build_draws(listens=False)
+    assert worker.draws == build_draws(listens=True)
+    assert runner.draws == Draws(instances=4, in_process={}, outside={}, pool=2)
+
+
+def test_build_refuses_listens_together_with_draws(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(DATABASE_URL_ENV, "postgres://app_app@db.internal:5432/app")
+
+    with pytest.raises(InstancesMisconfigured, match="listens=True and draws"):
+        build(listens=True, draws=Draws(instances=2, in_process={}, outside={}, pool=2))
 
 
 def test_no_read_variable_is_the_project_s_limits() -> None:

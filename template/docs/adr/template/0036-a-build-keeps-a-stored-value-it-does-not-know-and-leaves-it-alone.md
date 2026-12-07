@@ -105,14 +105,16 @@ does not know. Then a build reads every later value, and no check needs to know 
 - One release adds a value to an open enum or union. A rollback to a build that predates the value
   keeps the value and does not act on it.
 - A closed enum or union stays closed until somebody opens it. The merge check refuses a value
-  that is added to a closed one. Opening it is a release of its own: the check compares with main
-  and cannot see what runs, so the opened reader must run before the value is written.
+  that is added to a closed one. Opening it is a release of its own. The check compares with
+  main and cannot see what runs. Every active revision and running job must run the opened reader
+  before any build writes the new value.
 - Each write that moves an item from one value to another names the values it moves from. A write
   that sets a value whatever the current one is can move an item that a later build owns.
 - Each `match` on a stored open enum names what it does with `Unknown`.
 - A model that a later build widened is read with the key it does not name. It writes the key back
-  only if it declares `extra="allow"`. A build that builds a new value from a stored one copies the
-  key only where it dumps the stored one.
+  only if it declares `extra="allow"`. Over a multi-release rollout, a build without
+  `extra="allow"` strips newer fields when it rewrites a whole JSON column. Declare `extra="allow"`
+  or run partial SQL updates instead.
 - A response can carry `Unknown` as its string, and the client's type says so. The client's
   types no longer name the known values of an open enum. A table keyed by them names them
   itself, and each lookup in it handles a missing entry.
