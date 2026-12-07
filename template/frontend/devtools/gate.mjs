@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
-const SKIP_DIRS = new Set(["node_modules", "dist", "build", "coverage", ".git"]);
+const SKIP_DIRS = new Set(["node_modules", "dist", "dist-e2e", "build", "coverage", ".git"]);
 
 export function fail(message) {
   process.stderr.write(`error: ${message}\n`);

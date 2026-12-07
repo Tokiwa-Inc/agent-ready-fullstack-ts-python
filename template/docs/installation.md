@@ -1431,6 +1431,21 @@ What to expect, because it is not all free:
   - `docs/backend.md` is yours, so copy the updated bullet starting "Each task has one of five
     homes".
 
+- **From 0.136.0 `make test-e2e` serves `frontend/dist-e2e/` and accepts `E2E_PREBUILT=1`, and
+  `make openapi` exports OpenAPI and shapes in parallel.** `make build-e2e` writes the mock E2E
+  bundle into `frontend/dist-e2e/` with `VITE_CACHE_DIR=node_modules/.vite-e2e`, so CI can
+  prebuild it beside `make build` without colliding on `frontend/dist/` or `node_modules/.vite`.
+  `E2E_PREBUILT=1 make test-e2e` skips the rebuild only when `frontend/dist-e2e/index.html` is
+  present. After the update:
+  - If you merged `frontend/biome.json`, `frontend/devtools/gate.mjs`, `.gitignore` or
+    `Makefile` by hand, keep `!dist-e2e/**`, `dist-e2e` in `SKIP_DIRS`, `dist-e2e/`,
+    `frontend/dist-e2e` in `clean`, and `build-e2e`.
+  - If you merged `frontend/vite.config.ts` or `frontend/playwright.config.ts` by hand, keep
+    `cacheDir: process.env.VITE_CACHE_DIR ?? "node_modules/.vite"` and the `E2E_PREBUILT` +
+    `dist-e2e` wiring.
+  - `docs/development.md` is yours, so copy the updated bullet starting "`make build-e2e`
+    prebuilds the mock E2E bundle" if you document the tiers.
+
 **If you deleted an entry from `ddl.py`, read this before updating.** Deleting one used to be
 silent. It is not any more: every database that applied that entry reports a key your build no
 longer carries. The `serving` log line names the key, and `make schema` refuses to forget it.

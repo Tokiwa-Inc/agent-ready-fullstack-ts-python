@@ -648,7 +648,7 @@ for target in install hooks pre-commit gate gate-commit suite test-commit secret
               test-e2e test-e2e-live db-test observe observe-test db db-demo migrate roles \
               schema dev \
               dev-frontend dev-backend \
-              openapi openapi-check shapes-check conformance-debt build upgrade clean; do
+              openapi openapi-check shapes-check conformance-debt build build-e2e upgrade clean; do
     grep -q "^$target:" Makefile || { echo "Makefile is missing the $target target" >&2; exit 1; }
 done
 need_grep '^gate: secrets lint-check openapi-check shapes-check test$' Makefile
@@ -977,6 +977,13 @@ need_grep 'process.env.FRONTEND_PORT' frontend/playwright.live.config.ts
 need frontend/e2e/signed-in.ts
 need_no_grep 'localhost:5173' frontend/playwright.live.config.ts "The live config starts no server, so a hard-coded port points at whatever else listens there."
 need_grep 'reuseExistingServer: false' frontend/playwright.config.ts "Playwright checks only that something answers on the URL, so a stranger's server absorbs the suite."
+need_grep '^dist-e2e/$' .gitignore
+need_grep 'frontend/dist-e2e' Makefile "make clean must remove the prebuilt mock E2E directory alongside frontend/dist."
+need_grep 'VITE_CACHE_DIR' frontend/vite.config.ts "build-e2e and build run side by side only when Vite cache dirs stay separate."
+need_grep 'dist-e2e' frontend/playwright.config.ts "e2e mock builds must stay out of frontend/dist."
+need_grep 'E2E_PREBUILT' frontend/playwright.config.ts
+need_grep '"!dist-e2e/\*\*"' frontend/biome.json "lint must ignore the prebuilt mock E2E directory."
+need_grep '"dist-e2e"' frontend/devtools/gate.mjs "frontend devtools scans must skip dist-e2e."
 python3 - <<'PY'
 import ast
 import pathlib
@@ -1996,6 +2003,41 @@ before, after = (json.loads((Path(one) / "build.json").read_text())["entry"] for
 sys.exit(0 if before != after else f"both builds name {before!r}")
 PY
 
+echo "==> assert make build-e2e and E2E_PREBUILT leave production dist intact"
+run "make build-e2e" make build-e2e
+need frontend/dist-e2e/index.html
+need frontend/dist-e2e/mockServiceWorker.js
+grep -rl 'setupWorker' frontend/dist-e2e/assets/*.js >/dev/null 2>&1 \
+    || fail "make build-e2e did not bundle msw into frontend/dist-e2e"
+need_absent frontend/dist/mockServiceWorker.js "make build-e2e touched frontend/dist"
+! bundles_msw || fail "make build-e2e wrote msw into frontend/dist/assets"
+[ -z "$(git status --porcelain -- frontend/dist-e2e)" ] \
+    || fail "frontend/dist-e2e is not ignored by .gitignore"
+run "frontend lint with dist-e2e present" pnpm -C frontend lint:check
+playwright_cmd() {
+    (
+        cd frontend
+        if [ -n "$1" ]; then
+            E2E_PREBUILT="$1" node --input-type=module -e 'const cfg = (await import("./playwright.config.ts")).default; console.log(cfg.webServer.command);'
+        else
+            env -u E2E_PREBUILT node --input-type=module -e 'const cfg = (await import("./playwright.config.ts")).default; console.log(cfg.webServer.command);'
+        fi
+    )
+}
+cmd_default="$(playwright_cmd "")"
+printf '%s\n' "$cmd_default" | grep -q 'pnpm build:mock --base="/preview/" --outDir dist-e2e' \
+    || fail "playwright webServer.command without E2E_PREBUILT was: $cmd_default"
+cmd_prebuilt="$(playwright_cmd 1)"
+printf '%s\n' "$cmd_prebuilt" | grep -q '^pnpm preview --base="/preview/" --outDir dist-e2e ' \
+    || fail "playwright webServer.command with E2E_PREBUILT=1 was: $cmd_prebuilt"
+if printf '%s\n' "$cmd_prebuilt" | grep -q 'build:mock'; then
+    fail "E2E_PREBUILT=1 still ran build:mock when dist-e2e/index.html existed: $cmd_prebuilt"
+fi
+rm -rf frontend/dist-e2e
+cmd_missing="$(playwright_cmd 1)"
+printf '%s\n' "$cmd_missing" | grep -q 'pnpm build:mock --base="/preview/" --outDir dist-e2e' \
+    || fail "E2E_PREBUILT=1 did not fall back to building when dist-e2e was absent: $cmd_missing"
+
 echo "==> the secret scan passes the project and refuses a planted token"
 run "secret scan" sh devtools/secrets.sh
 PLANTED="planted-$$.txt"
@@ -2016,6 +2058,16 @@ fi
 grep -q 'frontend/src/api/parts.ts' "$WORK/step.log" || { cat "$WORK/step.log" >&2; fail "make openapi-check failed without naming the parts.ts that drifted"; }
 git reset -q -- frontend/src/api/parts.ts
 git diff --quiet || fail "make openapi did not give back parts.ts"
+
+echo "==> assert parallel make openapi fails loudly when an exporter fails"
+cp backend/devtools/shapes.py "$WORK/shapes.py"
+printf 'raise SystemExit(1)\n' >backend/devtools/shapes.py
+openapi_failed=0
+make openapi >"$WORK/step.log" 2>&1 || openapi_failed=$?
+cp "$WORK/shapes.py" backend/devtools/shapes.py
+[ "$openapi_failed" -ne 0 ] || fail "parallel make openapi exited 0 when shapes.py failed"
+run "make openapi after restoring shapes.py" make openapi
+git diff --quiet || fail "make openapi did not leave a clean tree after restore"
 
 echo "==> make shapes-check refuses a value that the committed build cannot read, and passes it once that build is open"
 run "make shapes-check" make shapes-check

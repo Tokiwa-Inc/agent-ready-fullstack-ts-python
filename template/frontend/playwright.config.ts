@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { defineConfig, devices } from "@playwright/test";
 
 // From the environment for the same reason BACKEND_PORT and FRONTEND_PORT are: a
@@ -10,6 +12,12 @@ const PORT = Number(process.env.PREVIEW_PORT ?? 4173);
 // intercept, the router's basepath. All of them pass at the root, which is what
 // makes the root the weaker test.
 const BASE_PATH = "/preview/";
+const E2E_OUT_DIR = "dist-e2e";
+const E2E_PREBUILT =
+  process.env.E2E_PREBUILT === "1" &&
+  existsSync(fileURLToPath(new URL(`./${E2E_OUT_DIR}/index.html`, import.meta.url)));
+const PREVIEW_COMMAND =
+  `pnpm preview --base="${BASE_PATH}" --outDir ${E2E_OUT_DIR} --port ${PORT} --strictPort`;
 
 export default defineConfig({
   testDir: "./e2e",
@@ -25,9 +33,9 @@ export default defineConfig({
   webServer: {
     // --base is needed on both: build stamps it into the asset URLs, preview
     // decides which path those assets are actually served from.
-    command:
-      `pnpm build:mock --base="${BASE_PATH}" && ` +
-      `pnpm preview --base="${BASE_PATH}" --port ${PORT} --strictPort`,
+    command: E2E_PREBUILT
+      ? PREVIEW_COMMAND
+      : `pnpm build:mock --base="${BASE_PATH}" --outDir ${E2E_OUT_DIR} && ${PREVIEW_COMMAND}`,
     url: `http://localhost:${PORT}${BASE_PATH}`,
     // Never reuse a server this run did not start. Playwright only checks that
     // *something* answers on the URL, not that it is this build, so any other app

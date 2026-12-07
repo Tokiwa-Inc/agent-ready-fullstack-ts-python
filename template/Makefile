@@ -14,7 +14,7 @@ GATE_CPUS ?= $(or $(shell sh devtools/cpus.sh),$(error devtools/cpus.sh printed 
         test-e2e test-e2e-live db-test test-contract-db db db-demo migrate roles schema \
         dev dev-frontend observe observe-test \
         dev-backend openapi \
-        openapi-check shapes-check conformance-debt build upgrade clean
+        openapi-check shapes-check conformance-debt build build-e2e upgrade clean
 
 default: install lint pre-commit
 
@@ -145,8 +145,10 @@ dev-backend:
 	cd backend && APP_ENV=development PYTHONASYNCIODEBUG=1 uv run uvicorn app.main:app --reload --port 8000
 
 openapi:
-	cd backend && uv run python devtools/export_openapi.py ../openapi.json
-	cd backend && uv run python devtools/shapes.py export ../shapes.json
+	@set -eu; status=0; \
+		(cd backend && uv run python devtools/export_openapi.py ../openapi.json) & p1=$$!; \
+		(cd backend && uv run python devtools/shapes.py export ../shapes.json) & p2=$$!; \
+		wait $$p1 || status=1; wait $$p2 || status=1; exit $$status
 	pnpm -C frontend openapi:types
 
 openapi-check: openapi
@@ -166,12 +168,15 @@ conformance-debt:
 build:
 	pnpm -C frontend build
 
+build-e2e:
+	VITE_CACHE_DIR=node_modules/.vite-e2e pnpm -C frontend build:mock --base="/preview/" --outDir dist-e2e
+
 upgrade:
 	pnpm -C frontend update --latest
 	cd backend && uv sync --upgrade --all-groups
 	@$(MAKE) --no-print-directory openapi
 
 clean:
-	-rm -rf frontend/dist frontend/coverage frontend/test-results frontend/playwright-report
+	-rm -rf frontend/dist frontend/dist-e2e frontend/coverage frontend/test-results frontend/playwright-report
 	-rm -rf backend/.venv backend/.pytest_cache backend/.ruff_cache
 	-find backend -type d -name "__pycache__" -exec rm -rf {} +
