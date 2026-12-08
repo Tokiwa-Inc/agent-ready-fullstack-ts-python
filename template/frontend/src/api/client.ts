@@ -10,22 +10,26 @@ import {
 } from "@/api/read-budget";
 import type { ClientEvents } from "@/api/types";
 
+export type Answer = {
+  status: number;
+  requestId: string | null;
+  retryAfterSeconds: number | null;
+  said: string | null;
+};
+
 export class ApiError extends Error {
   override readonly name: string = "ApiError";
   readonly status: number;
   readonly requestId: string | null;
   readonly retryAfterSeconds: number | null;
+  readonly said: string | null;
 
-  constructor(
-    message: string,
-    status: number,
-    requestId: string | null,
-    retryAfterSeconds: number | null,
-  ) {
+  constructor(message: string, answer: Answer) {
     super(message);
-    this.status = status;
-    this.requestId = requestId;
-    this.retryAfterSeconds = retryAfterSeconds;
+    this.status = answer.status;
+    this.requestId = answer.requestId;
+    this.retryAfterSeconds = answer.retryAfterSeconds;
+    this.said = answer.said;
   }
 }
 
@@ -39,7 +43,7 @@ export class Unreached extends Error {
 
 export type Sending = { whileHeld: "waits" | "sends" };
 
-type Hold = { until: number; status: number };
+type Hold = { until: number; status: number; said: string | null };
 
 const WAITS: Sending = { whileHeld: "waits" };
 const HOLDING = new Set([429, 503]);
@@ -55,39 +59,50 @@ async function detailOf(response: Response): Promise<string | null> {
   return null;
 }
 
-function secondsUntil(said: string): number {
-  const trimmed = said.trim();
+function secondsUntil(header: string): number {
+  const trimmed = header.trim();
   if (/^\d+$/.test(trimmed)) {
     return Number(trimmed);
   }
   return Math.max(0, Math.ceil((timeOf(trimmed, Date.now()) - Date.now()) / 1000));
 }
 
-function retryAfterSecondsOf(response: Response, refused: string): number | null {
-  const said = response.headers.get("retry-after");
-  if (said === null) {
+function retryAfterSecondsOf(
+  response: Response,
+  refused: string,
+  said: string | null,
+): number | null {
+  const header = response.headers.get("retry-after");
+  if (header === null) {
     return null;
   }
   try {
-    return secondsUntil(said);
+    return secondsUntil(header);
   } catch (failure: unknown) {
     if (!(failure instanceof NotAnHttpDate)) {
       throw failure;
     }
     throw new ApiError(
-      `${refused}. Its Retry-After "${said}" is neither a number of seconds nor an HTTP date`,
-      response.status,
-      response.headers.get("x-request-id"),
-      null,
+      `${refused}. Its Retry-After "${header}" is neither a number of seconds nor an HTTP date`,
+      {
+        status: response.status,
+        requestId: response.headers.get("x-request-id"),
+        retryAfterSeconds: null,
+        said,
+      },
     );
   }
 }
 
-function holdFor(seconds: number, status: number): void {
+function holdFor(seconds: number, status: number, said: string | null): void {
   const until = Date.now() + seconds * 1000;
   if (hold === null || hold.until < until) {
-    hold = { until, status };
+    hold = { until, status, said };
   }
+}
+
+export function secondsToWait(error: unknown): number | null {
+  return error instanceof ApiError && HOLDING.has(error.status) ? error.retryAfterSeconds : null;
 }
 
 function refuseWhileHeld(asked: string): void {
@@ -101,9 +116,7 @@ function refuseWhileHeld(asked: string): void {
   }
   throw new Held(
     `${asked} was not sent: the server answered ${hold.status} and asked every request to wait ${left} s more`,
-    hold.status,
-    null,
-    left,
+    { status: hold.status, requestId: null, retryAfterSeconds: left, said: hold.said },
   );
 }
 
@@ -360,17 +373,18 @@ async function answersOf(paths: string[], group: Group): Promise<Promise<Respons
 
 async function answered<T>(response: Response, asked: string): Promise<T> {
   if (!response.ok) {
-    const refused = (await detailOf(response)) ?? `${asked} failed with ${response.status}`;
-    const retryAfterSeconds = retryAfterSecondsOf(response, refused);
+    const said = await detailOf(response);
+    const refused = said ?? `${asked} failed with ${response.status}`;
+    const retryAfterSeconds = retryAfterSecondsOf(response, refused, said);
     if (retryAfterSeconds !== null && HOLDING.has(response.status)) {
-      holdFor(retryAfterSeconds, response.status);
+      holdFor(retryAfterSeconds, response.status, said);
     }
-    throw new ApiError(
-      refused,
-      response.status,
-      response.headers.get("x-request-id"),
+    throw new ApiError(refused, {
+      status: response.status,
+      requestId: response.headers.get("x-request-id"),
       retryAfterSeconds,
-    );
+      said,
+    });
   }
   if (response.status === 204) {
     return undefined as T;

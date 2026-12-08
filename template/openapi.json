@@ -25,7 +25,7 @@
             "description": "Successful Response"
           },
           "500": {
-            "description": "Response exceeds its byte limit, or response did not finish within its time limit",
+            "description": "The answer was too large to send, or the answer took too long to send",
             "content": {
               "application/json": {
                 "schema": {
@@ -80,7 +80,7 @@
             }
           },
           "500": {
-            "description": "Response exceeds its byte limit, or response did not finish within its time limit",
+            "description": "The answer was too large to send, or the answer took too long to send",
             "content": {
               "application/json": {
                 "schema": {
@@ -90,7 +90,7 @@
             }
           },
           "422": {
-            "description": "The group names more paths than its response can hold",
+            "description": "The screen asked for too much at once",
             "content": {
               "application/json": {
                 "schema": {
@@ -129,7 +129,7 @@
             }
           },
           "500": {
-            "description": "Response exceeds its byte limit, or response did not finish within its time limit",
+            "description": "The answer was too large to send, or the answer took too long to send",
             "content": {
               "application/json": {
                 "schema": {
@@ -139,7 +139,7 @@
             }
           },
           "503": {
-            "description": "No database connection is free. Ask again after the seconds in Retry-After",
+            "description": "The service is busy",
             "content": {
               "application/json": {
                 "schema": {
@@ -149,7 +149,7 @@
             }
           },
           "429": {
-            "description": "Too many requests from this actor. Ask again after the seconds in Retry-After",
+            "description": "Too much was asked in a short time",
             "content": {
               "application/json": {
                 "schema": {
@@ -216,7 +216,7 @@
             }
           },
           "500": {
-            "description": "Response exceeds its byte limit, or response did not finish within its time limit",
+            "description": "The answer was too large to send, or the answer took too long to send",
             "content": {
               "application/json": {
                 "schema": {
@@ -226,7 +226,7 @@
             }
           },
           "503": {
-            "description": "No database connection is free. Ask again after the seconds in Retry-After",
+            "description": "The service is busy",
             "content": {
               "application/json": {
                 "schema": {
@@ -236,7 +236,7 @@
             }
           },
           "429": {
-            "description": "Too many requests from this actor. Ask again after the seconds in Retry-After",
+            "description": "Too much was asked in a short time",
             "content": {
               "application/json": {
                 "schema": {
@@ -293,7 +293,7 @@
             }
           },
           "500": {
-            "description": "Response exceeds its byte limit, or response did not finish within its time limit",
+            "description": "The answer was too large to send, or the answer took too long to send",
             "content": {
               "application/json": {
                 "schema": {
@@ -303,7 +303,7 @@
             }
           },
           "503": {
-            "description": "No database connection is free. Ask again after the seconds in Retry-After",
+            "description": "The service is busy",
             "content": {
               "application/json": {
                 "schema": {
@@ -313,7 +313,7 @@
             }
           },
           "429": {
-            "description": "Too many requests from this actor. Ask again after the seconds in Retry-After",
+            "description": "Too much was asked in a short time",
             "content": {
               "application/json": {
                 "schema": {
@@ -372,7 +372,7 @@
             }
           },
           "500": {
-            "description": "Response exceeds its byte limit, or response did not finish within its time limit",
+            "description": "The answer was too large to send, or the answer took too long to send",
             "content": {
               "application/json": {
                 "schema": {
@@ -382,7 +382,7 @@
             }
           },
           "503": {
-            "description": "No database connection is free. Ask again after the seconds in Retry-After",
+            "description": "The service is busy",
             "content": {
               "application/json": {
                 "schema": {
@@ -392,7 +392,7 @@
             }
           },
           "429": {
-            "description": "Too many requests from this actor. Ask again after the seconds in Retry-After",
+            "description": "Too much was asked in a short time",
             "content": {
               "application/json": {
                 "schema": {
@@ -442,7 +442,7 @@
             "description": "Successful Response"
           },
           "500": {
-            "description": "Response exceeds its byte limit, or response did not finish within its time limit",
+            "description": "The answer was too large to send, or the answer took too long to send",
             "content": {
               "application/json": {
                 "schema": {
@@ -452,7 +452,7 @@
             }
           },
           "503": {
-            "description": "No database connection is free. Ask again after the seconds in Retry-After",
+            "description": "The service is busy",
             "content": {
               "application/json": {
                 "schema": {
@@ -462,7 +462,7 @@
             }
           },
           "429": {
-            "description": "Too many requests from this actor. Ask again after the seconds in Retry-After",
+            "description": "Too much was asked in a short time",
             "content": {
               "application/json": {
                 "schema": {
@@ -521,7 +521,7 @@
             }
           },
           "500": {
-            "description": "Response exceeds its byte limit, or response did not finish within its time limit",
+            "description": "The answer was too large to send, or the answer took too long to send",
             "content": {
               "application/json": {
                 "schema": {
@@ -531,7 +531,7 @@
             }
           },
           "503": {
-            "description": "No database connection is free. Ask again after the seconds in Retry-After",
+            "description": "The service is busy",
             "content": {
               "application/json": {
                 "schema": {
@@ -541,7 +541,7 @@
             }
           },
           "429": {
-            "description": "Too many requests from this actor. Ask again after the seconds in Retry-After",
+            "description": "Too much was asked in a short time",
             "content": {
               "application/json": {
                 "schema": {

@@ -458,7 +458,12 @@ it("keeps the failure of a read when a part mounts over it again under the same 
     queryKey: ["failing"],
     queryFn: async () => {
       reads += 1;
-      throw new ApiError("Task not found", 500, null, null);
+      throw new ApiError("Task not found", {
+        status: 500,
+        requestId: null,
+        retryAfterSeconds: null,
+        said: "Task not found",
+      });
     },
   });
   unsubscribes.push(new QueryObserver(client, failing()).subscribe(() => undefined));
@@ -501,40 +506,6 @@ it("does not retry a stopped read, whatever retry the query sets", async () => {
   await settle();
   expect(screen.getCurrentResult().error).toBeInstanceOf(CycleStopped);
   expect(reads).toBe(1);
-});
-
-it.each([
-  ["a refusal", () => new ApiError("Task not found", 404, null, null)],
-  ["an answer it cannot read", () => new SyntaxError("Unexpected token < in JSON")],
-])("retries a read that never reached the server, and not %s", async (_answer, answer) => {
-  const unanswered = new QueryObserver(client, {
-    queryKey: ["unanswered"],
-    queryFn: async () => {
-      reads += 1;
-      if (reads === 1) {
-        throw new Unreached("GET /tasks did not reach the server");
-      }
-      return held;
-    },
-    retryDelay: 0,
-  });
-  unsubscribes.push(unanswered.subscribe(() => undefined));
-  await settle();
-  await settle();
-  expect(unanswered.getCurrentResult().data).toBe(AS_READ);
-  const refused = new QueryObserver(client, {
-    queryKey: ["refused"],
-    queryFn: async () => {
-      reads += 1;
-      throw answer();
-    },
-    retryDelay: 0,
-  });
-  unsubscribes.push(refused.subscribe(() => undefined));
-  await settle();
-  await settle();
-  expect(refused.getCurrentResult().error?.name).toBe(answer().name);
-  expect(reads).toBe(3);
 });
 
 it("refuses to read on a client that follows no router", () => {

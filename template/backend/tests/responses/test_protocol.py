@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from starlette.types import Message, Receive, Scope, Send
 
 from app import response_bound, response_limits
+from app.refusal import SOMETHING_WENT_WRONG, ResponseTimedOut, ResponseTooLarge
 from app.store import Database
 from tests.conftest import Logged
 from tests.responses.doubles import Chunked
@@ -23,7 +24,7 @@ def test_a_producer_that_swallows_overflow_still_gets_a_refusal(database: Databa
     app = assembled(database=database)
     app.mount("/swallows", swallows)
 
-    assert TestClient(app).get("/swallows/").json() == {"detail": "Response exceeds its byte limit"}
+    assert TestClient(app).get("/swallows/").json() == {"detail": ResponseTooLarge.description}
 
 
 def test_a_finite_response_that_never_finishes_fails_within_the_request_budget(
@@ -43,7 +44,7 @@ def test_a_finite_response_that_never_finishes_fails_within_the_request_budget(
     response = TestClient(assembled(router, database=database)).get("/never")
 
     assert response.status_code == 500
-    assert response.json() == {"detail": "Response did not finish within its time limit"}
+    assert response.json() == {"detail": ResponseTimedOut.description}
 
 
 def test_a_finite_response_that_returns_without_finishing_fails(database: Database) -> None:
@@ -164,7 +165,7 @@ def test_a_transformation_outside_a_nested_guard_cannot_bypass_the_host_limit(
     response = TestClient(parent).get("/child/small/")
 
     assert response.status_code == 500
-    assert response.json() == {"detail": "Response exceeds its byte limit"}
+    assert response.json() == {"detail": ResponseTooLarge.description}
 
 
 @pytest.mark.parametrize("status", [204, 304])
@@ -196,7 +197,7 @@ def test_compression_outside_the_guard_does_not_hide_overflow(
     response = TestClient(app).get("/large/")
 
     assert response.status_code == 500
-    assert response.json() == {"detail": "Response exceeds its byte limit"}
+    assert response.json() == {"detail": ResponseTooLarge.description}
     assert response.headers["content-encoding"] == "gzip"
 
 
@@ -212,7 +213,7 @@ def test_a_runtime_error_handler_cannot_intercept_overflow(database: Database) -
     response = TestClient(app).get("/large/")
 
     assert response.status_code == 500
-    assert response.json() == {"detail": "Response exceeds its byte limit"}
+    assert response.json() == {"detail": ResponseTooLarge.description}
 
 
 def test_a_task_group_does_not_hide_overflow(database: Database) -> None:
@@ -228,7 +229,7 @@ def test_a_task_group_does_not_hide_overflow(database: Database) -> None:
     response = TestClient(app).get("/grouped/")
 
     assert response.status_code == 500
-    assert response.json() == {"detail": "Response exceeds its byte limit"}
+    assert response.json() == {"detail": ResponseTooLarge.description}
 
 
 def test_unhandled_failures_keep_the_declared_error_shape(database: Database) -> None:
@@ -243,7 +244,7 @@ def test_unhandled_failures_keep_the_declared_error_shape(database: Database) ->
     )
 
     assert response.status_code == 500
-    assert response.json() == {"detail": "Internal server error"}
+    assert response.json() == {"detail": SOMETHING_WENT_WRONG}
 
 
 def test_the_buffer_deadline_does_not_cancel_handler_work(

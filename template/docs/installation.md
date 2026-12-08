@@ -1470,6 +1470,28 @@ What to expect, because it is not all free:
   - Run `make pool-test` beside `make db-test` after changing `app/store/` or `deploy/`.
   [adr/template/0039](adr/template/0039-transaction-pooling-keeps-sessions-unpinned.md) says why.
 
+- **From 0.138.0 a read retries after the wait the server asks for, and a screen draws an error with
+  `Failed`.** The default `retry` in `src/query-client.ts` retries a `429` or `503` that names a
+  `Retry-After`, `Held` included, after that wait, up to three times. Each refusal of
+  `app/refusal.py` says what happened in plain words, so `openapi.json` and `schema.ts` change.
+  `ApiError` in `src/api/client.ts` takes `(message, { status, requestId, retryAfterSeconds,
+  said })`, where `said` is the sentence the server declared. `pnpm conformance` refuses
+  `error-message-on-a-screen`: the `message` of an error, a failure or a reason in a `.tsx`
+  file. After the update:
+  - Run `make openapi` and commit the contract artifacts.
+  - Pass the object form to each `new ApiError(...)` in your code and tests.
+  - Draw each failed read with `<Failed error={query.error} tryAgain={query.refetch} />` from
+    `src/components/primitives/failed.tsx`, and each failed write with
+    `<Failed error={mutation.error} />`. To move screen by screen, run
+    `pnpm -C frontend conformance:record` once, and commit `.conformance-debt.json`.
+  - Reword each refusal in `app/errors.py` and each cause in `app/failures.py` that
+    `test_every_sentence_a_person_reads_is_written_in_words` names. Say what happened in plain
+    words, and give no instruction: `Failed` offers the action.
+  - A test that waits on a `429` or `503` with `Retry-After` now sees the read pending through
+    its tries. Set `retry: false` on that query in the test to see the failure at once.
+  - `docs/frontend.md` is yours, so copy the updated bullets starting "A failure shows its
+    `said`" and "A refusal that names a wait holds every request".
+
 **If you deleted an entry from `ddl.py`, read this before updating.** Deleting one used to be
 silent. It is not any more: every database that applied that entry reports a key your build no
 longer carries. The `serving` log line names the key, and `make schema` refuses to forget it.

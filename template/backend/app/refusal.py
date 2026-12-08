@@ -22,7 +22,9 @@ class ApiError(HTTPException):
     """One way a route answers no.
 
     `description` is what the contract says about the status. The body's `detail` is the
-    description, unless the raise passes one that says more about this occurrence.
+    description, unless the raise passes one that says more about this occurrence. Each says what
+    happened in plain words that a person reads, and names no part of the system and no
+    instruction. `docs/adr/template/0031`.
     """
 
     status: ClassVar[int]
@@ -39,7 +41,7 @@ class ResponseTooLarge(ApiError):
     """A finite response exceeded its declared byte limit."""
 
     status = 500
-    description = "Response exceeds its byte limit"
+    description = "The answer was too large to send"
 
 
 @final
@@ -47,14 +49,18 @@ class ResponseTimedOut(ApiError):
     """A finite response did not complete its body within the response budget."""
 
     status = 500
-    description = "Response did not finish within its time limit"
+    description = "The answer took too long to send"
+
+
+SOMETHING_WENT_WRONG: Final = "Something went wrong in this service"
+"""What a `500` that no refusal declares says to a person."""
 
 
 async def internal_error(_request: Request, _error: Exception) -> JSONResponse:
     """An unhandled HTTP failure, with the error shape the API declares."""
     return JSONResponse(
         status_code=500,
-        content=ErrorBody(detail="Internal server error").model_dump(),
+        content=ErrorBody(detail=SOMETHING_WENT_WRONG).model_dump(),
         headers={"cache-control": "no-store"},
     )
 
@@ -65,7 +71,7 @@ class NoSuchAsset(ApiError):
     route that raises it is not in `openapi.json`."""
 
     status = 404
-    description = "No such bundled asset"
+    description = "This file does not exist"
 
 
 @final
@@ -92,7 +98,7 @@ class NoConnectionFree(ApiError):
     route declares it. `docs/adr/template/0022`."""
 
     status = 503
-    description = "No database connection is free. Ask again after the seconds in Retry-After"
+    description = "The service is busy"
 
 
 def no_connection_free(retry_after: int) -> JSONResponse:
@@ -111,16 +117,16 @@ class GroupTooLarge(ApiError):
     `docs/adr/template/0029`."""
 
     status = 422
-    description = "The group names more paths than its response can hold"
+    description = "The screen asked for too much at once"
 
 
 Bound = Literal["in_flight", "rate", "streams"]
 """Which bound of `app/admission.py` refused a request."""
 
 SAID_OF_EACH_BOUND: Final[dict[Bound, str]] = {
-    "in_flight": "too many requests at once",
-    "rate": "too many requests in a short time",
-    "streams": "too many streams open",
+    "in_flight": "Too much was asked at once",
+    "rate": "Too much was asked in a short time",
+    "streams": "Too many screens that update live are open",
 }
 
 
@@ -130,13 +136,10 @@ class TooManyRequests(ApiError):
     `Retry-After`, and every tenant route declares it. `docs/adr/template/0023`."""
 
     status = 429
-    description = "Too many requests from this actor. Ask again after the seconds in Retry-After"
+    description = "Too much was asked in a short time"
 
     def __init__(self, *, retry_after: int, bound: Bound) -> None:
-        super().__init__(
-            f"Too many requests from this actor: {SAID_OF_EACH_BOUND[bound]}. Ask again after the "
-            f"seconds in Retry-After"
-        )
+        super().__init__(SAID_OF_EACH_BOUND[bound])
         self.headers = {"Retry-After": str(retry_after)}
         self.bound: Bound = bound
 

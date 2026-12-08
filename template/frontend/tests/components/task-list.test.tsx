@@ -63,12 +63,97 @@ describe("TaskList", () => {
     view.unmount();
     expect(received?.signal.aborted).toBe(true);
   });
+});
 
-  it("surfaces a failing request", async () => {
-    server.use(http.get("/api/tasks", () => new HttpResponse(null, { status: 500 })));
+describe("TaskList failures", () => {
+  it("draws a failed read that the server explained in no words, and reads again on Try again", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.get("/api/tasks", () => new HttpResponse(null, { status: 500 }), { once: true }),
+    );
     renderWithQuery(<TaskList />);
 
-    expect(await screen.findByText(/failed with 500/)).toBeInTheDocument();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Something went wrong");
+    expect(screen.queryByText(/failed with 500/)).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+
+    expect(await screen.findByText("Read AGENTS.md")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("draws a refused read in the words the server declared", async () => {
+    server.use(
+      http.get("/api/tasks", () =>
+        HttpResponse.json({ detail: "This list is closed" }, { status: 409 }),
+      ),
+    );
+    renderWithQuery(<TaskList />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("This list is closed");
+  });
+
+  it("reads again after the wait the server asked for, and draws no failure", async () => {
+    let reached = 0;
+    server.use(
+      http.get(
+        "/api/tasks",
+        () => {
+          reached += 1;
+          return HttpResponse.json(
+            { detail: "The service is busy" },
+            { status: 503, headers: { "retry-after": "0" } },
+          );
+        },
+        { once: true },
+      ),
+    );
+    renderWithQuery(<TaskList />);
+
+    expect(await screen.findByText("Read AGENTS.md")).toBeInTheDocument();
+    expect(reached).toBe(1);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+});
+
+describe("TaskList failed writes", () => {
+  it("draws a failed write in the words the server declared, with no Try again", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.post("/api/tasks", () =>
+        HttpResponse.json(
+          { detail: "The input holds a value that cannot be stored" },
+          { status: 422 },
+        ),
+      ),
+    );
+    renderWithQuery(<TaskList />);
+    await screen.findByText("Read AGENTS.md");
+
+    await user.type(screen.getByRole("textbox", { name: "New task title" }), "Ship it");
+    await user.click(screen.getByRole("button", { name: "Add" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The input holds a value that cannot be stored",
+    );
+    expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+  });
+
+  it("stops drawing a failed write once a later write succeeds", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.post("/api/tasks", () =>
+        HttpResponse.json({ detail: "This list is closed" }, { status: 409 }),
+      ),
+    );
+    renderWithQuery(<TaskList />);
+    const row = (await screen.findByText("Run the app in mock mode")).closest("tr");
+    await user.type(screen.getByRole("textbox", { name: "New task title" }), "Ship it");
+    await user.click(screen.getByRole("button", { name: "Add" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("This list is closed");
+
+    await user.click(within(row as HTMLElement).getByRole("checkbox"));
+
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
   });
 });
 

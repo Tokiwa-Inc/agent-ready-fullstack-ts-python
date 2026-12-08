@@ -6,6 +6,7 @@
     "effect-input",
     "effect-mutation",
     "element-outside-a-primitive",
+    "error-message-on-a-screen",
     "exported-function-expression",
     "filename-export",
     "handler-on-a-non-interactive-element",

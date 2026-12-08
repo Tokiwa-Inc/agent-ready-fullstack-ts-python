@@ -5,6 +5,7 @@ Read from the source rather than driven, so a raise on a branch no test reaches 
 """
 
 import ast
+import re
 from collections.abc import Mapping
 from pathlib import Path
 from typing import ClassVar, NamedTuple
@@ -12,9 +13,10 @@ from typing import ClassVar, NamedTuple
 from fastapi import HTTPException
 
 from app import errors, refusal
+from app.failing import declared
 from app.failures import STILL_SAYS_A_CAUGHT_ERROR
 from app.main import create_app
-from app.refusal import ApiError, responses
+from app.refusal import SAID_OF_EACH_BOUND, SOMETHING_WENT_WRONG, ApiError, responses
 from tests.routes.walk import endpoints_of
 from tests.source import APP, modules, nodes
 
@@ -287,3 +289,65 @@ def test_a_refusal_built_from_a_caught_error_is_found() -> None:
     )
 
     assert _says_a_caught_error(tree) == [4]
+
+
+CODE_SHAPED = re.compile(r"[_`/(){}\[\]<>=]|\w\.\w|[a-z][A-Z]|\b[A-Z][A-Za-z]*-[A-Z]")
+"""A word written for a program: a name, a path, a call, an attribute or a header."""
+
+
+def spelled_as_code(sentence: str) -> list[str]:
+    """Each word of `sentence` that `CODE_SHAPED` reads as code."""
+    return [word for word in sentence.split() if CODE_SHAPED.search(word)]
+
+
+def _refusals_of_app(base: type[ApiError]) -> list[type[ApiError]]:
+    found: list[type[ApiError]] = []
+    for subclass in base.__subclasses__():
+        if subclass.__module__.startswith("app."):
+            found.append(subclass)
+        found.extend(_refusals_of_app(subclass))
+    return found
+
+
+def _sentences_a_person_reads() -> dict[str, str]:
+    return {
+        **{
+            f"{one.__module__}.{one.__name__}": one.description
+            for one in _refusals_of_app(ApiError)
+        },
+        **{f"SAID_OF_EACH_BOUND[{bound!r}]": said for bound, said in SAID_OF_EACH_BOUND.items()},
+        "SOMETHING_WENT_WRONG": SOMETHING_WENT_WRONG,
+        **{f"the cause {cause!r}": said for cause, said in declared().items()},
+    }
+
+
+def test_every_sentence_a_person_reads_is_written_in_words() -> None:
+    """Each refusal, bound and cause of `app/` says its sentence with no word spelled as code.
+    `docs/adr/template/0031`."""
+    coded = {
+        where: words
+        for where, sentence in _sentences_a_person_reads().items()
+        if (words := spelled_as_code(sentence))
+    }
+
+    assert coded == {}, (
+        f"These sentences reach a person and name a part of the system as code: {coded}. Say "
+        f"what happened in plain words. The screen offers the action, and the log names the part."
+    )
+
+
+def test_a_word_spelled_as_code_is_found_and_a_plain_word_is_not() -> None:
+    assert spelled_as_code(
+        "No database connection is free. Ask again after the seconds in Retry-After"
+    ) == ["Retry-After"]
+    assert spelled_as_code("TaskNotFound in app/errors.py from max_connections") == [
+        "TaskNotFound",
+        "app/errors.py",
+        "max_connections",
+    ]
+    assert spelled_as_code("Call refresh() on job.state with `x`") == [
+        "refresh()",
+        "job.state",
+        "`x`",
+    ]
+    assert spelled_as_code("The PDF was too large. Pick a smaller one, or a JPEG.") == []

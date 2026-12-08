@@ -10,7 +10,8 @@ Accepted.
 
 The template guards each failure that a request raises.
 [0006](0006-a-refusal-is-a-class-declared-once.md) makes each refusal a class with a declared
-sentence. An unhandled failure answers `Internal server error`. Each guard sits on a raise.
+sentence. An unhandled failure answers `SOMETHING_WENT_WRONG` from `app/refusal.py`. Each guard
+sits on a raise.
 
 A failure that work stores is data. A route reads it from a row and answers `200`, so nothing
 raises and no guard sees it. The template's own `Job.failure` was a free `str`. A project followed
@@ -19,6 +20,11 @@ a step, the id of a run, and a count.
 
 An error's message is written for the person who reads the code. It names the parts of the system.
 It can name another tenant's data. It changes whenever the engine changes.
+
+A declared sentence can fail a person too. A project's screen showed "No database connection is
+free. Ask again after the seconds in Retry-After" and nothing else. That was the description of
+`NoConnectionFree`, written for an HTTP client. The template's own `TaskList` drew
+`error.message`, and the project copied it to each screen.
 
 ## Decision
 
@@ -47,6 +53,22 @@ It can name another tenant's data. It changes whenever the engine changes.
   the table's owner, so the entry sets each tenant in turn, or it changes no row. Keep its class.
 - **A sentence says what happened in plain words.** It names no part of the system, no count and no
   instruction. The screen offers the action.
+- **A refusal's sentence is written for a person too.** The `description` of each `ApiError`,
+  and the `detail` that a raise passes, follow the rule above. A count that a person acts on, such
+  as the longest title, may stay. `test_every_sentence_a_person_reads_is_written_in_words` in
+  `tests/errors/test_errors.py` reads each refusal of `app/`, each sentence of a bound of
+  admission, the sentence of an unhandled failure and each cause. It fails on a word spelled as
+  code: a name, a path, a call, an attribute or a header. It cannot read a `detail` that a raise
+  builds, or an instruction, so review each for both.
+- **A screen draws a request's error with `Failed`.** `src/components/primitives/failed.tsx` draws the
+  sentence that the server declared. `request` keeps it as `said` on the `ApiError`, and a `Held`
+  carries the `said` of the refusal that started the hold. An error with no sentence from the
+  server gets the words of `Failed`: one sentence for `Unreached`, and one for any other error.
+  `Failed` offers "Try again" when the screen gives it an action. A screen gives one for a read.
+  A write gives none: the control that sent it is its action, and a person decides to send it
+  again.
+  `pnpm conformance` refuses the `message` of an error, a failure or a reason in a `.tsx` file,
+  as `error-message-on-a-screen`.
 - **A response field named for a failure is a `Failure`.** `error`, `failure`, their plurals, and a
   name that ends in `_` and one of them are reserved. `tests/failures/test_failure_fields.py`
   reads the contract that the app serves. In each schema that a `2xx` response reaches, it fails
@@ -76,8 +98,12 @@ It can name another tenant's data. It changes whenever the engine changes.
   incident had nine such fields.
 - **A check on names alone.** A `Failure` built from an error's message passes it. The closed type
   is what keeps the message out.
-- **A frontend component that draws only a `Failure`.** No screen of the template draws a failure.
-  The generated type has no field but `cause` and `said`, so a component adds nothing to it.
+- **A frontend component that draws only a `Failure`.** The generated type has no field but
+  `cause` and `said`, so a component adds nothing to it. `Failed` draws an error that a request
+  raises, which is where an error's message reached the screen.
+- **`Failed` picks words by the kind of refusal: busy, refused, not found or internal.** The
+  frontend then owns the words of a refusal that the backend declares, as the first option says.
+  `Failed` owns words only for an error that no sentence of the server covers.
 - **A rule on each `state` enum that holds `failed` or `dead`.** It finds a failure under another
   name, such as `reason`. It also refuses a state that has no cause to show. The check on names
   and the closed type are enough for now.
