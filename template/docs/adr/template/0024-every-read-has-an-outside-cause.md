@@ -48,7 +48,7 @@ ordinary invalidation in an ordinary callback. Only the running cycle shows it.
   `followNavigations` hears the causes. The default `persister` that `createQueryClient` sets
   checks each read of a key against the record of its last read before the read starts. It waits one
   microtask first, so that each listener of a focus or a reconnect hears the cause before the read
-  that the event starts. A retry of a read that never reached the server is the same read.
+  that the event starts. A retry of a read is the same read.
 - **The record of a key outlives its query, and not the next cause.** `src/query-client.ts` keeps
   the last read of each key by its hash, and forgets every record at each outside cause. A key
   whose query was removed, or collected, reads again only with an outside cause.
@@ -86,8 +86,8 @@ ordinary invalidation in an ordinary callback. Only the running cycle shows it.
   event, so a screen that cycles fails the read-budget test with `CycleStopped` and its key.
   `renderWithQuery` in `tests/render.tsx` builds its client with `createQueryClient`, with its
   retry, and throws a `CycleStopped` out of the test. `tests/query-client.test.tsx` holds each
-  cause, the cycle, a new key, a page, the record of a removed key, the backstop, the failure and
-  the retry.
+  cause, the cycle, a new key, a page, the record of a removed key, the backstop and the failure.
+  `tests/query-client-retry.test.tsx` holds which failures a read retries, and after what wait.
 - **Only a mutation and a server event invalidate.** A mutation names the keys it makes stale in
   `meta.invalidates`. The mutation cache invalidates them when the mutation settles. A stream
   under `src/streams/` calls `invalidateForServerEvent`. `pnpm conformance` refuses
@@ -96,10 +96,13 @@ ordinary invalidation in an ordinary callback. Only the running cycle shows it.
   or a `useLayoutEffect`, it refuses a `mutate` or a `mutateAsync`, unless the effect registers a
   listener with `addEventListener`, and a `.click()`, a `requestSubmit()` or a `dispatchEvent()`,
   which fake a person's input.
-- **Only a read that never reached the server is retried.** `request` in `src/api/client.ts`
-  fails with `Unreached` when `fetch` rejects. The default `retry` retries `Unreached` up to three
-  times, and nothing else: not an `ApiError`, not an answer that `request` cannot read, and not a
-  `CycleStopped`.
+- **A read is retried when it never reached the server, or when the server asked it to wait.**
+  `request` in `src/api/client.ts` fails with `Unreached` when `fetch` rejects. `secondsToWait`
+  in the same file reads the wait of a `429` or a `503` that names one, `Held` included. The
+  default `retry` retries either failure up to three times. The default `retryDelay` waits the
+  seconds that the server named, and backs off after `Unreached`. Nothing else is retried: not
+  another `ApiError`, not an answer that `request` cannot read, and not a `CycleStopped`. A
+  mutation is never retried, because a retried create can create twice.
 - **A wait the server asks for holds every request.** `request` reads `Retry-After` on each
   refusal, as a number of seconds or as an HTTP date in any of the three forms RFC 9110 names:
   IMF-fixdate, RFC 850 and asctime. `src/api/http-date.ts` refuses a date that names no moment,
@@ -134,8 +137,11 @@ ordinary invalidation in an ordinary callback. Only the running cycle shows it.
 - **A conformance rule for an invalidation outside a mutation's callbacks.** A callback is often a
   function defined beside the mutation and passed to it, so a text scan cannot tell where it
   runs. `meta.invalidates` moves every invalidation into one module, which a scan can check.
-- **Retry a `5xx`.** In the incident each retry was another request to an overloaded server. A
-  `503` names its wait in `Retry-After`, and `request` holds every request for that wait.
+- **Retry a `5xx` at once.** In the incident each retry was another request to an overloaded
+  server. A `503` names its wait in `Retry-After`, and `request` holds every request for that
+  wait. A retry after that wait is one read, as a focus would start.
+- **Fail a read that the server asks to wait.** The server names when to ask again. The person
+  sees the refusal as the whole screen, and can only reload.
 - **Hold only the method and path that the server refused.** A `429` bounds the actor and a
   `503` the process, so every other path the tab sends earns another refusal.
 - **Keep the record of a read on its query.** A removed or collected query would then forget its
@@ -166,5 +172,6 @@ ordinary invalidation in an ordinary callback. Only the running cycle shows it.
   the option changes the stop, and `tests/query-client.test.tsx` fails on it.
 - A tab that already runs a bundle from before this decision gets none of it. Only a reload
   brings it.
-- A request held by `Retry-After` fails at once with `Held`. The screen draws the error until
-  the wait ends and an outside cause reads again.
+- A read held by `Retry-After` stays pending through its tries. It fails only when the server
+  still asks it to wait after its last try. A long `Retry-After` keeps the read pending for that
+  long.

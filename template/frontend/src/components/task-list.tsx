@@ -3,6 +3,7 @@ import { Trash2 } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { type Task, type TaskPage, tasksApi } from "@/api/tasks";
 import { Checkbox } from "@/components/primitives/checkbox";
+import { Failed } from "@/components/primitives/failed";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -29,6 +30,13 @@ const SERVED_BY =
     ? "Mock mode — Mock Service Worker is answering. No backend is running."
     : "Live mode — the backend is answering.";
 
+type Write = { submittedAt: number; error: Error | null };
+
+function lastWriteError(writes: readonly Write[]): Error | null {
+  return writes.reduce((last, write) => (write.submittedAt > last.submittedAt ? write : last))
+    .error;
+}
+
 export function TaskList() {
   const [title, setTitle] = useState("");
 
@@ -51,6 +59,8 @@ export function TaskList() {
     mutationFn: tasksApi.remove,
     meta: changesTasks,
   });
+
+  const failedWrite = lastWriteError([create, toggle, remove]);
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -79,8 +89,10 @@ export function TaskList() {
         </Button>
       </form>
 
+      {failedWrite === null ? null : <Failed error={failedWrite} />}
+
       {tasks.isPending ? <p className="meta">Loading…</p> : null}
-      {tasks.isError ? <p className="failure">{tasks.error.message}</p> : null}
+      {tasks.isError ? <Failed error={tasks.error} tryAgain={tasks.refetch} /> : null}
 
       {tasks.data ? (
         <Table>

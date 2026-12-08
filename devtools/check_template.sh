@@ -1731,6 +1731,15 @@ export function Invalidating({ read }: { read: () => Promise<string[]> }) {
 }
 BAD
 
+cat >"$CONF/bad/failing.tsx" <<'BAD'
+import { useQuery } from "@tanstack/react-query";
+
+export function Failing({ read }: { read: () => Promise<string[]> }) {
+  const rows = useQuery({ queryKey: ["rows"], queryFn: read });
+  return <p className="failure">{rows.error?.message}</p>;
+}
+BAD
+
 cat >"$CONF/bad/bad.css" <<'BAD'
 .thing {
   color: #fff;
@@ -1801,7 +1810,8 @@ for rule in raw-colour palette-utility named-colour token-alpha arbitrary-spacin
             magic-presentation-prop effect-data exported-function-expression \
             filename-export query-invalidation text-outside-a-role \
             element-outside-a-primitive surface-outside-a-primitive \
-            react-compiler handler-on-a-non-interactive-element query-result-rest; do
+            react-compiler handler-on-a-non-interactive-element query-result-rest \
+            error-message-on-a-screen; do
     if ! printf '%s\n' "$conformance_output" | grep -q "$rule"; then
         echo "conformance check $rule did not fire. A rule that stops matching looks exactly like a clean codebase." >&2
         printf '%s\n' "$conformance_output" >&2
@@ -1835,7 +1845,8 @@ for expected in 'arbitrary.tsx:4.*raw-colour' 'arbitrary.tsx:5.*raw-colour' \
                 'stroke.tsx:8.*magic-presentation-prop' 'stroke.tsx:9.*raw-stroke' \
                 'bad.css:5.*raw-stroke' \
                 'regex.tsx:7.*effect-data' 'regex.tsx:10.*inline-type-declaration' \
-                'invalidating.tsx:8.*query-invalidation'; do
+                'invalidating.tsx:8.*query-invalidation' \
+                'failing.tsx:5.*error-message-on-a-screen'; do
     if ! printf '%s\n' "$conformance_output" | grep -q "$expected"; then
         echo "conformance let an arbitrary value through: $expected. The table of rules above stays green while one value passes." >&2
         printf '%s\n' "$conformance_output" >&2

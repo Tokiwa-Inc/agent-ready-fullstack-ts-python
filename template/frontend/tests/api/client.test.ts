@@ -52,6 +52,7 @@ describe("the api client", () => {
       status: 422,
       requestId: REQUEST_ID,
       message: "POST /client-events failed with 422",
+      said: null,
     });
   });
 
@@ -95,12 +96,17 @@ describe("a wait the server asked for", () => {
     async (status, path) => {
       const reached = refusedWithRetryAfter(path, status, "2");
 
-      await expect(request(path)).rejects.toMatchObject({ status, retryAfterSeconds: 2 });
+      await expect(request(path)).rejects.toMatchObject({
+        status,
+        retryAfterSeconds: 2,
+        said: "Too many requests",
+      });
       const held = request("/elsewhere", { method: "POST" });
       await expect(held).rejects.toBeInstanceOf(Held);
       await expect(held).rejects.toMatchObject({
         status,
         requestId: null,
+        said: "Too many requests",
         message: `POST /elsewhere was not sent: the server answered ${status} and asked every request to wait 2 s more`,
       });
       expect(reached()).toBe(1);
@@ -204,7 +210,7 @@ describe("the length of a wait", () => {
 });
 
 describe("a request that never reaches the server", () => {
-  it("fails as Unreached, which is the one failure a read retries", async () => {
+  it("fails as Unreached", async () => {
     server.use(http.get(`${API_BASE_URL}/unreachable`, () => HttpResponse.error()));
 
     await expect(request("/unreachable")).rejects.toBeInstanceOf(Unreached);

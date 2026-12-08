@@ -11,7 +11,7 @@ import {
   type QueryPersister,
 } from "@tanstack/react-query";
 import type { AnyRouter } from "@tanstack/react-router";
-import { Unreached } from "@/api/client";
+import { secondsToWait, Unreached } from "@/api/client";
 import {
   budgetEventRead,
   checkedEventReadPolicy,
@@ -43,7 +43,9 @@ type Causes = {
 };
 
 const UNFOLLOWED = "this query client follows no router: call followNavigations(router, client)";
-const RETRIES_OF_AN_UNREACHED_READ = 3;
+const RETRIES_OF_A_READ = 3;
+const FIRST_BACKOFF_MS = 1000;
+const LONGEST_BACKOFF_MS = 30_000;
 const CLOCK_RESOLUTION_MS = 1;
 const PERSON_INPUTS = [
   "pointerdown",
@@ -280,8 +282,17 @@ const readsOnlyWithACause: QueryPersister<unknown, QueryKey> = async (queryFn, c
   }
 };
 
-function retriesOnlyAnUnreachedRead(failures: number, error: Error): boolean {
-  return error instanceof Unreached && failures < RETRIES_OF_AN_UNREACHED_READ;
+function retriesAReadUnreachedOrAskedToWait(failures: number, error: Error): boolean {
+  return (
+    failures < RETRIES_OF_A_READ && (error instanceof Unreached || secondsToWait(error) !== null)
+  );
+}
+
+function afterTheWaitTheServerAsked(failures: number, error: Error): number {
+  const seconds = secondsToWait(error);
+  return seconds === null
+    ? Math.min(FIRST_BACKOFF_MS * 2 ** failures, LONGEST_BACKOFF_MS)
+    : seconds * 1000;
 }
 
 async function invalidate(queryClient: QueryClient, queryKeys: readonly QueryKey[]) {
@@ -333,7 +344,8 @@ export function createQueryClient(
         refetchOnMount: (query) => !readIsCurrent(queryClient, query),
         staleTime: (query) => staleUnlessCurrent(queryClient, query),
         persister: readsOnlyWithACause,
-        retry: retriesOnlyAnUnreachedRead,
+        retry: retriesAReadUnreachedOrAskedToWait,
+        retryDelay: afterTheWaitTheServerAsked,
       },
     },
   });

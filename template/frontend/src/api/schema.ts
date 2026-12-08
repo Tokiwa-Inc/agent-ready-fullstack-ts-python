@@ -300,7 +300,7 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
-            /** @description Response exceeds its byte limit, or response did not finish within its time limit */
+            /** @description The answer was too large to send, or the answer took too long to send */
             500: {
                 headers: {
                     [name: string]: unknown;
@@ -331,7 +331,7 @@ export interface operations {
                     "application/json": components["schemas"]["Reads"];
                 };
             };
-            /** @description The group names more paths than its response can hold */
+            /** @description The screen asked for too much at once */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -340,7 +340,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Response exceeds its byte limit, or response did not finish within its time limit */
+            /** @description The answer was too large to send, or the answer took too long to send */
             500: {
                 headers: {
                     [name: string]: unknown;
@@ -389,7 +389,7 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
-            /** @description Too many requests from this actor. Ask again after the seconds in Retry-After */
+            /** @description Too much was asked in a short time */
             429: {
                 headers: {
                     [name: string]: unknown;
@@ -398,7 +398,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Response exceeds its byte limit, or response did not finish within its time limit */
+            /** @description The answer was too large to send, or the answer took too long to send */
             500: {
                 headers: {
                     [name: string]: unknown;
@@ -407,7 +407,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description No database connection is free. Ask again after the seconds in Retry-After */
+            /** @description The service is busy */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -456,7 +456,7 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
-            /** @description Too many requests from this actor. Ask again after the seconds in Retry-After */
+            /** @description Too much was asked in a short time */
             429: {
                 headers: {
                     [name: string]: unknown;
@@ -465,7 +465,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Response exceeds its byte limit, or response did not finish within its time limit */
+            /** @description The answer was too large to send, or the answer took too long to send */
             500: {
                 headers: {
                     [name: string]: unknown;
@@ -474,7 +474,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description No database connection is free. Ask again after the seconds in Retry-After */
+            /** @description The service is busy */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -516,7 +516,7 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
-            /** @description Too many requests from this actor. Ask again after the seconds in Retry-After */
+            /** @description Too much was asked in a short time */
             429: {
                 headers: {
                     [name: string]: unknown;
@@ -525,7 +525,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Response exceeds its byte limit, or response did not finish within its time limit */
+            /** @description The answer was too large to send, or the answer took too long to send */
             500: {
                 headers: {
                     [name: string]: unknown;
@@ -534,7 +534,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description No database connection is free. Ask again after the seconds in Retry-After */
+            /** @description The service is busy */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -581,7 +581,7 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
-            /** @description Too many requests from this actor. Ask again after the seconds in Retry-After */
+            /** @description Too much was asked in a short time */
             429: {
                 headers: {
                     [name: string]: unknown;
@@ -590,7 +590,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Response exceeds its byte limit, or response did not finish within its time limit */
+            /** @description The answer was too large to send, or the answer took too long to send */
             500: {
                 headers: {
                     [name: string]: unknown;
@@ -599,7 +599,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description No database connection is free. Ask again after the seconds in Retry-After */
+            /** @description The service is busy */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -652,7 +652,7 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
-            /** @description Too many requests from this actor. Ask again after the seconds in Retry-After */
+            /** @description Too much was asked in a short time */
             429: {
                 headers: {
                     [name: string]: unknown;
@@ -661,7 +661,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Response exceeds its byte limit, or response did not finish within its time limit */
+            /** @description The answer was too large to send, or the answer took too long to send */
             500: {
                 headers: {
                     [name: string]: unknown;
@@ -670,7 +670,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description No database connection is free. Ask again after the seconds in Retry-After */
+            /** @description The service is busy */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -710,7 +710,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Too many requests from this actor. Ask again after the seconds in Retry-After */
+            /** @description Too much was asked in a short time */
             429: {
                 headers: {
                     [name: string]: unknown;
@@ -719,7 +719,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Response exceeds its byte limit, or response did not finish within its time limit */
+            /** @description The answer was too large to send, or the answer took too long to send */
             500: {
                 headers: {
                     [name: string]: unknown;
@@ -728,7 +728,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description No database connection is free. Ask again after the seconds in Retry-After */
+            /** @description The service is busy */
             503: {
                 headers: {
                     [name: string]: unknown;
