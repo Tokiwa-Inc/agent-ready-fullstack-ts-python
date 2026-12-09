@@ -1538,7 +1538,7 @@ What to expect, because it is not all free:
     is not `*.live.spec.ts` with `mockChanges` or `mockChangesFromTheStart`.
   - If you build the end-to-end bundle by hand, use `pnpm build:e2e`, not `pnpm build:mock`.
 
-- **From 0.142.0 a first draw reads only bounded parts, in one round.** A bounded part is a part
+- **From 0.143.0 a first draw reads only bounded parts, in one round.** A bounded part is a part
   that answers a page, or whose largest size fits the default limit. `openapi.json` names each largest size as
   `x-largest-size`, and `make openapi` writes the bounded parts to `BOUNDED_PARTS` in
   `src/api/parts.ts`. `tests/slow/first-draw.test.tsx` now also fails a screen that reads in more
