@@ -81,8 +81,9 @@ The rules are in [AGENTS.md](../AGENTS.md). This is how the project meets them t
   part, and sends the ones that start in one task as one `GET /reads`. Each call gets the answer
   it would get alone. A GET route is a part when it declares `openapi_extra=PART`, and
   `make openapi` writes the parts to `src/api/parts.ts`. Each read of a first draw is a bounded
-  part: a part that answers a page or has a largest size. A read that needs another read's answer
-  is a second round, and its budget names `rounds` and the reason in `because`. A read that needs only the
+  part: a part that answers a page, or whose largest size fits the default limit. A read that needs
+  another read's answer is a second round. Its budget names `rounds`, each path that is no bounded
+  part in `notBoundedParts`, and the reason in `because`. A read that needs only the
   route's parameters starts in the route's `loader`, in the same task as the others. A section the
   person opens later mounts its own query when it opens. `tests/slow/first-draw.test.tsx` draws each
   screen and expects its requests, rounds and paths that are no bounded part to equal

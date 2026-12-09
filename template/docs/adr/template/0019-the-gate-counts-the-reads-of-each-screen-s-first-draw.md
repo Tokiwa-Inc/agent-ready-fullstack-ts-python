@@ -51,15 +51,15 @@ before anything renders. Only a draw shows all of them.
   requests. `readsOf` lists the parts of each `GET /reads`.
   [0029](0029-the-reads-that-start-in-one-task-are-one-request.md) sends the reads that start in one
   task as one request.
-- **A first draw reads only bounded parts.** A bounded part is a part that answers a page or has a
-  largest size ([0028](0028-every-finite-response-has-a-byte-bound.md)). `make openapi` writes them
+- **A first draw reads only bounded parts.** A bounded part is a part that answers a page, or whose
+  largest size fits the default limit ([0028](0028-every-finite-response-has-a-byte-bound.md)). `make openapi` writes them
   to `BOUNDED_PARTS` in `src/api/parts.ts`, from `openapi.json`: a page has a `next`, and a largest
   size is the `x-largest-size` of the operation. Each lone read of a first draw and each part of
   each `GET /reads` must be one. A budget names each path that is not one in `notBoundedParts`, and
   says why in `because`. The list is exact. A path the draw starts to read fails until the budget
   names it, so a new one shows in the project's own file, where a reviewer sees it, as a higher
-  `reads` does. A path the draw stops reading fails until the budget drops it. A largest size
-  counts only when it fits the default limit: `openapi.json` names no other.
+  `reads` does. A path the draw stops reading fails until the budget drops it. `openapi.json` names
+  no largest size over the default limit.
 - **A first draw is one round.** A read that starts after another read of the draw has its answer
   is in the next round. `readsOf` gives each read its round. A first draw that reads has one round,
   and one that reads nothing has none. A budget names more in `rounds`, and says why in `because`.

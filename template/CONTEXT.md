@@ -201,9 +201,10 @@ A section the person opens later is not in it.
 _Avoid_: initial load, page load.
 
 **Read budget**:
-The GET requests to the API that a screen's first draw sends, in how many rounds, and the most it
-may send again on a focus. `tests/read-budgets.ts` holds one for each screen, and a budget above
-1 names its reason.
+The GET requests to the API that a screen's first draw sends, in how many rounds, each path it
+reads that is no bounded part, and the most it may send again on a focus. `tests/read-budgets.ts`
+holds one for each screen. A budget above 1, or with `rounds` or `notBoundedParts`, names its
+reason.
 _Avoid_: request limit, quota.
 
 **Round**:
@@ -218,7 +219,8 @@ database.
 _Avoid_: fragment, sub-request.
 
 **Bounded part**:
-A part that answers a page or has a largest size. A first draw reads only bounded parts.
+A part that answers a page, or whose largest size fits the default limit. A first draw reads only
+bounded parts.
 `BOUNDED_PARTS` in `src/api/parts.ts` names them.
 _Avoid_: safe part, small part.
 

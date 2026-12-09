@@ -1529,7 +1529,7 @@ What to expect, because it is not all free:
   - If you listed `app/units.py` over a file-length cap, drop the entry.
 
 - **From 0.142.0 a first draw reads only bounded parts, in one round.** A bounded part is a part
-  that answers a page or has a largest size. `openapi.json` names each largest size as
+  that answers a page, or whose largest size fits the default limit. `openapi.json` names each largest size as
   `x-largest-size`, and `make openapi` writes the bounded parts to `BOUNDED_PARTS` in
   `src/api/parts.ts`. `tests/slow/first-draw.test.tsx` now also fails a screen that reads in more
   rounds than its budget, or reads a path that is no bounded part. After the update:
