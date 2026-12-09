@@ -11,7 +11,7 @@ from fastapi import APIRouter, Query, Request, Response
 from app import log, reads
 from app.deps import database_of
 from app.models import ClientEvent, ClientEvents, Reads
-from app.refusal import GroupTooLarge, responses
+from app.refusal import GroupTooLarge, VersionsUnmatched, responses
 
 router = APIRouter()
 
@@ -49,12 +49,17 @@ async def record_client_events(request: Request, body: ClientEvents) -> Response
     return Response(status_code=204)
 
 
-@router.get("/reads", response_model=Reads, responses=responses(GroupTooLarge))
+@router.get("/reads", response_model=Reads, responses=responses(GroupTooLarge, VersionsUnmatched))
 async def read_parts(
     request: Request,
     part: Annotated[list[str], Query(min_length=1, max_length=reads.PATHS_AT_MOST)],
+    version: Annotated[
+        list[Annotated[str, Query(max_length=reads.VALIDATOR_AT_MOST, pattern=r"^[!-~]*$")]],
+        Query(default_factory=list, max_length=reads.PATHS_AT_MOST),
+    ],
 ) -> Response:
     """The answer of each `part`, in order, as its route answers it alone. Requires nothing
     itself: each part carries the credential of this request to its own route. A part that cannot
-    answer in the group answers `left`. `docs/adr/template/0029`."""
-    return await reads.answer(request, part)
+    answer in the group answers `left`. `version` names the read version the caller holds of each
+    part, or an empty string for none. `docs/adr/template/0029` and `docs/adr/template/0042`."""
+    return await reads.answer(request, part, version)

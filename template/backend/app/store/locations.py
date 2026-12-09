@@ -14,5 +14,5 @@ from app.store.jobs import Asked, JobRow
 JOBS: Final = Location("jobs", JobRow, read_as=(Job, Asked))
 AUDIT_EVENTS: Final = Location("audit_events", RecordedAuditEvent)
 
-READ_INTO_NO_MODEL: Final = frozenset({"applied_once", "job_claims"})
+READ_INTO_NO_MODEL: Final = frozenset({"applied_once", "job_claims", "read_versions"})
 """The template's tables that no build reads into a model."""

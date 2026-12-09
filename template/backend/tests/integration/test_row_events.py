@@ -1,8 +1,8 @@
 """The row event: every write to a tenant table records one, in the transaction that wrote it.
 
-Postgres keeps this with `audit_row_change` and a trigger on every table in `TENANT_TABLES`. The
-in-memory substrate keeps none of it. Every test here writes `tasks` as SQL, or a table of its
-own, and never through the example's store. `docs/adr/template/0017`.
+Postgres keeps this with `audit_row_change` and a trigger on every table in `TENANT_TABLES` but
+`UNAUDITED_TABLES`. The in-memory substrate keeps none of it. Every test here writes `tasks` as
+SQL, or a table of its own, and never through the example's store. `docs/adr/template/0017`.
 """
 
 from collections.abc import AsyncIterator
@@ -18,9 +18,15 @@ from app.jobs import kinds
 from app.store import Database
 from app.store.acting import MIGRATION_ACTOR
 from app.store.budget import Draws
-from app.store.ddl import AUDITED_WRITES, TENANT_GUC, TENANT_TABLES, audit_sql
+from app.store.ddl import (
+    AUDITED_WRITES,
+    TENANT_GUC,
+    TENANT_TABLES,
+    UNAUDITED_TABLES,
+    VERSIONED_TABLES,
+    audit_sql,
+)
 from app.store.migrate import apply
-from app.store.roles import APPEND_ONLY_TABLE
 from tests.integration.conftest import (
     THE_SUITE,
     Provisioned,
@@ -220,7 +226,7 @@ async def test_a_table_with_no_primary_key_cannot_be_written(admin: Any) -> None
         await admin.execute("INSERT INTO keyless VALUES ($1, 'unnamed')", ACME)
 
 
-async def test_every_tenant_table_but_the_audit_events_carries_its_triggers(admin: Any) -> None:
+async def test_each_table_carries_its_audit_and_version_triggers_and_no_other(admin: Any) -> None:
     rows = await admin.fetch(
         "SELECT c.relname, t.tgname FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid "
         "WHERE c.relnamespace = current_schema()::regnamespace AND NOT t.tgisinternal"
@@ -230,7 +236,11 @@ async def test_every_tenant_table_but_the_audit_events_carries_its_triggers(admi
     assert found == {
         (table, f"{table}_audit_{write}")
         for table in TENANT_TABLES
-        if table != APPEND_ONLY_TABLE
+        if table not in UNAUDITED_TABLES
+        for write, _ in AUDITED_WRITES
+    } | {
+        (table, f"{table}_version_{write}")
+        for table in VERSIONED_TABLES
         for write, _ in AUDITED_WRITES
     }
 
@@ -375,3 +385,56 @@ async def assert_an_event_of_both_kinds_is_refused(admin: Any) -> None:
 
 async def test_an_event_of_both_kinds_is_refused(admin: Any) -> None:
     await assert_an_event_of_both_kinds_is_refused(admin)
+
+
+_VERSION = (
+    "SELECT version FROM read_versions "
+    "WHERE source = 'tasks' AND tenant_id = current_setting('app.tenant_id', true)"
+)
+
+
+async def test_a_version_changes_when_its_write_commits_and_not_before(
+    provisioned: Provisioned, admin: Any
+) -> None:
+    writer = await acting_on(await an_app_connection(provisioned))
+    try:
+        before = await in_tenant(admin, ACME, _VERSION)
+        async with writer.transaction():
+            await writer.execute("SELECT set_config($1, $2, true)", TENANT_GUC, ACME)
+            await writer.execute(_INSERT, FIRST, ACME, "Unseen until it commits")
+            assert await in_tenant(admin, ACME, _VERSION) == before
+        after = await in_tenant(admin, ACME, _VERSION)
+    finally:
+        await writer.close()
+
+    assert [row["version"] for row in after] != [row["version"] for row in before]
+    assert len(after) == 1
+
+
+async def test_a_write_that_rolls_back_leaves_the_version(
+    provisioned: Provisioned, admin: Any
+) -> None:
+    writer = await acting_on(await an_app_connection(provisioned))
+    try:
+        before = await in_tenant(admin, ACME, _VERSION)
+        with pytest.raises(RuntimeError, match="rolled back"):
+            async with writer.transaction():
+                await writer.execute("SELECT set_config($1, $2, true)", TENANT_GUC, ACME)
+                await writer.execute(_INSERT, FIRST, ACME, "Rolled back")
+                raise RuntimeError("rolled back")
+        assert await in_tenant(admin, ACME, _VERSION) == before
+    finally:
+        await writer.close()
+
+
+async def test_a_version_names_only_the_tenant_whose_rows_were_written(
+    provisioned: Provisioned, admin: Any
+) -> None:
+    writer = await acting_on(await an_app_connection(provisioned))
+    try:
+        await in_tenant(writer, ACME, _INSERT, FIRST, ACME, "Acme's")
+    finally:
+        await writer.close()
+
+    assert await in_tenant(admin, GLOBEX, _VERSION) == []
+    assert len(await in_tenant(admin, ACME, _VERSION)) == 1

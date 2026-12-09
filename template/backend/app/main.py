@@ -8,6 +8,7 @@ from starlette.types import Lifespan
 from app import (
     admission,
     audit_events,
+    conditional,
     largest_size,
     log,
     reads,
@@ -82,6 +83,7 @@ def assemble(*routers: APIRouter, lifespan: Lifespan[FastAPI] | None) -> FastAPI
     app.add_exception_handler(500, internal_error)
     app.add_exception_handler(Unauthenticated, _refuse)
     app.add_exception_handler(DatabaseUnavailable, _unavailable)
+    conditional.instrument(app, build_service_version())
     response_bound.instrument(app, build_response_limits())
     waits.instrument(app)
     loads.instrument(app)

@@ -1565,6 +1565,22 @@ What to expect, because it is not all free:
   [adr/template/0012](adr/template/0012-traces-and-metrics-leave-over-otlp-to-a-collector-the-deployment-owns.md)
   says why the browser reports through the backend.
 
+- **From 0.145.0 a part can answer `304` to a caller that holds its version.** `GET /tasks`
+  declares `conditional(tasks_version)`. `read_versions` holds a version for each tenant and
+  source, and a trigger on each table in `VERSIONED_TABLES` sets it to a new random value in
+  the writing transaction. `GET /reads` takes `version` beside `part`. `request` in `src/api/client.ts` keeps the
+  answer of each versioned part and sends its version. Each `ETag` names `service.version` in
+  `OTEL_RESOURCE_ATTRIBUTES`: set it on each deployment with more than one instance. After the update:
+  - Run `make schema`, and commit `deploy/schema.sql` and `backend/.schema-baseline.json`. Then
+    run `make migrate` on each database: the release step creates `read_versions` and the
+    triggers.
+  - Give each other `TaskStore` you wrote a `version` method.
+  - Run `make openapi`, and commit `openapi.json` and `src/api/schema.ts`.
+  - To make one of your own parts conditional, add its table to `VERSIONED_TABLES`, and give
+    the route `dependencies=[conditional(version)]` with a version that uses `of_tenant`.
+  [adr/template/0042](adr/template/0042-a-part-answers-304-to-a-caller-that-holds-its-version.md)
+  says why.
+
 **If you deleted an entry from `ddl.py`, read this before updating.** Deleting one used to be
 silent. It is not any more: every database that applied that entry reports a key your build no
 longer carries. The `serving` log line names the key, and `make schema` refuses to forget it.

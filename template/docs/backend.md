@@ -285,6 +285,12 @@ backend/
   [adr/template/0034](adr/template/0034-a-unit-of-work-holds-one-connection.md),
   [adr/template/0039](adr/template/0039-transaction-pooling-keeps-sessions-unpinned.md) and
   [adr/template/0040](adr/template/0040-a-pooled-connection-carries-no-session-state.md) say why.
+- **A read that finds nothing changed reads no rows.** A part that a screen reads again declares
+  `conditional(version)`, and its version changes in the transaction that writes its rows. A
+  caller that holds the version gets `304`, alone or in a group. Put the tenant in the version
+  with `of_tenant`, and add the table to `VERSIONED_TABLES`.
+  [adr/template/0042](adr/template/0042-a-part-answers-304-to-a-caller-that-holds-its-version.md)
+  says why.
 - **A request reads one snapshot until it writes, and sends each statement once.** A Postgres store
   method that only reads takes `self._database.reading(self._tenant_id)`, and one that writes takes
   `scoped`. `reading` is READ ONLY, so a write through it fails. In a request of any method, every

@@ -14,6 +14,11 @@ and the request id of its group. It is a unit of work of its own, which takes it
 and gives it back. The group gives its own connection back before its parts start. So a group
 holds at most `part_concurrency` connections, and none between parts.
 
+**A part may name the read version its caller holds.** `versions` holds one validator for each
+path, or an empty string for a path whose caller holds none. A part gets its validator as its own
+`If-None-Match`, so a conditional part answers `304` in the group as it does alone.
+`docs/adr/template/0042`.
+
 **A part that cannot answer in its group leaves it**, and the client sends it again, alone: a part
 past `part_bound_seconds`, a path that is not a part, a part past `max_parts`, and a part whose
 answer does not fit under the ceiling of the response. `part left its group` names each one.
@@ -34,7 +39,7 @@ from starlette.types import Message, Scope
 
 from app import log, response_limits, units, waits
 from app.models import AnsweredPart, LeftBecause, LeftPart
-from app.refusal import GroupTooLarge
+from app.refusal import GroupTooLarge, VersionsUnmatched
 
 _X_PART: Final = "x-part"
 
@@ -44,12 +49,15 @@ merged into its own `openapi_extra`."""
 
 GROUP_REASON: Final = "a group of reads holds the answer of each of its parts"
 
+VALIDATOR_AT_MOST: Final = 200
+"""The most characters of one validator in `versions`."""
+
 PATHS_AT_MOST: Final = 256
 """The most paths one `GET /reads` names. A group past it is refused with `422`."""
 
 _CARRIED: Final = ("asgi", "http_version", "scheme", "server", "client")
 
-_NOT_CARRIED: Final = (b"content-length", b"x-request-id")
+_NOT_CARRIED: Final = (b"content-length", b"x-request-id", b"if-none-match")
 
 _ENVELOPE: Final = (b'{"parts":[', b"]}")
 
@@ -97,12 +105,17 @@ class _Outcome:
     cookies: tuple[bytes, ...] = ()
 
 
-async def answer(request: Request, paths: Sequence[str]) -> Response:
+async def answer(request: Request, paths: Sequence[str], versions: Sequence[str]) -> Response:
     """The answer of each part `paths` names, in their order, under the ceiling of the response.
+    Each part gets the validator at its index in `versions` as its `If-None-Match`. Raises
+    `VersionsUnmatched` when `versions` is neither empty nor as long as `paths`.
     A part that raises fails the group. Sends each `set-cookie` of each part that answered as a
     header of the group, in order. Writes one `part left its group` line for each route and
     reason of the parts that left. Raises `GroupTooLarge` when the ceiling cannot name each path
     as a part that left."""
+    if versions and len(versions) != len(paths):
+        raise VersionsUnmatched
+    validators = list(versions) if versions else [""] * len(paths)
     limits: Limits = request.app.state.read_limits
     ceiling = response_limits.ceiling_of(request)
     if sum(map(len, _ENVELOPE)) + len(paths) * _LEFT_AT_MOST > ceiling:
@@ -112,8 +125,10 @@ async def answer(request: Request, paths: Sequence[str]) -> Response:
     at_once = asyncio.Semaphore(limits.part_concurrency)
     async with asyncio.TaskGroup() as group:
         tasks = [
-            group.create_task(_part(request, path, limits.part_bound_seconds, at_once))
-            for path in paths[: limits.max_parts]
+            group.create_task(
+                _part(request, path, validators[index], limits.part_bound_seconds, at_once)
+            )
+            for index, path in enumerate(paths[: limits.max_parts])
         ]
     past_the_cap = [_Outcome(_left("past the cap"), None) for _ in paths[limits.max_parts :]]
     outcomes = _within([task.result() for task in tasks] + past_the_cap, ceiling)
@@ -134,9 +149,9 @@ async def answer(request: Request, paths: Sequence[str]) -> Response:
 
 
 async def _part(
-    request: Request, path: str, bound_seconds: float, at_once: asyncio.Semaphore
+    request: Request, path: str, validator: str, bound_seconds: float, at_once: asyncio.Semaphore
 ) -> _Outcome:
-    scope = _scope_of(request, path)
+    scope = _scope_of(request, path, validator)
     route = _part_route(request.app, scope)
     if route is None:
         return _Outcome(_left("not a part"), None)
@@ -154,7 +169,7 @@ async def _part(
     return _Outcome(held.answered(), route, tuple(held.cookies))
 
 
-def _scope_of(request: Request, path: str) -> Scope:
+def _scope_of(request: Request, path: str, validator: str) -> Scope:
     parent = request.scope
     root = parent.get("root_path", "")
     route_path, _, query = path.partition("?")
@@ -162,6 +177,8 @@ def _scope_of(request: Request, path: str) -> Scope:
     request_id = log.current_request_id()
     if request_id is not None:
         headers.append((b"x-request-id", request_id.encode()))
+    if validator:
+        headers.append((b"if-none-match", validator.encode("latin-1")))
     return {
         **{key: parent[key] for key in _CARRIED if key in parent},
         "type": "http",

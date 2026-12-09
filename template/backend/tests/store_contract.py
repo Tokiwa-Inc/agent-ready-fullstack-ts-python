@@ -160,6 +160,43 @@ class TaskStoreContract:
         assert created.id not in {task.id for task in await every_task(theirs)}
         assert len(await every_task(theirs)) == before
 
+    async def test_each_write_changes_the_version_and_a_read_does_not(
+        self, database: Database
+    ) -> None:
+        store = database.store(SENTINEL_TENANT)
+        seen = [await store.version()]
+
+        created = await store.create(CreateTaskBody(title="Versioned"))
+        seen.append(await store.version())
+        await store.list(None)
+        seen.append(await store.version())
+        await store.update(created.id, UpdateTaskBody(done=True))
+        seen.append(await store.version())
+        await store.remove(created.id)
+        seen.append(await store.version())
+
+        assert seen[1] == seen[2]
+        assert len({seen[0], seen[1], seen[3], seen[4]}) == 4
+
+    async def test_a_write_of_one_tenant_leaves_the_version_of_another(
+        self, database: Database
+    ) -> None:
+        theirs = database.store(OTHER_TENANT)
+        before = await theirs.version()
+
+        await database.store(SENTINEL_TENANT).create(CreateTaskBody(title="Not yours"))
+
+        assert await theirs.version() == before
+
+    async def test_a_write_that_finds_nothing_leaves_the_version(self, database: Database) -> None:
+        store = database.store(SENTINEL_TENANT)
+        before = await store.version()
+
+        await store.update(NOT_A_TASK_ID, UpdateTaskBody(done=True))
+        await store.remove(NOT_A_TASK_ID)
+
+        assert await store.version() == before
+
     async def test_a_list_answers_one_page_and_its_next_reads_the_rest(
         self, database: Database
     ) -> None:

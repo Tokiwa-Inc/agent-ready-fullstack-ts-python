@@ -14,6 +14,7 @@ from collections.abc import Callable
 from contextvars import Context
 from datetime import UTC, datetime
 from typing import Final, NamedTuple
+from uuid import uuid4
 
 from app import log
 from app.audit_events import AuditEventPage, RecordedAuditEvent, RequestEvent, acting_as
@@ -95,9 +96,13 @@ class MemoryTaskStore:
     Postgres trigger's.
     """
 
-    def __init__(self, tasks: list[Task], counter: list[int]) -> None:
+    def __init__(self, tasks: list[Task], counter: list[int], version: list[str]) -> None:
         self._tasks: list[Task] = tasks
         self._counter: list[int] = counter
+        self._version: list[str] = version
+
+    async def version(self) -> str:
+        return self._version[0]
 
     async def list(self, after: str | None) -> TaskPage | None:
         newest = self._tasks[::-1]
@@ -113,12 +118,14 @@ class MemoryTaskStore:
         self._counter[0] += 1
         task = Task(id=str(self._counter[0]), title=body.title, done=False)
         self._tasks.append(task)
+        self._version[0] = uuid4().hex
         return task
 
     async def update(self, id: str, body: UpdateTaskBody) -> Task | None:
         for task in self._tasks:
             if task.id == id:
                 task.done = body.done
+                self._version[0] = uuid4().hex
                 return task
         return None
 
@@ -126,6 +133,7 @@ class MemoryTaskStore:
         for index, task in enumerate(self._tasks):
             if task.id == id:
                 del self._tasks[index]
+                self._version[0] = uuid4().hex
                 return True
         return False
 
@@ -233,6 +241,7 @@ class MemoryDatabase:
         }
         self._events: dict[str, list[tuple[int, RecordedAuditEvent]]] = {}
         self._counter: list[int] = [len(SEED)]
+        self._versions: dict[str, list[str]] = {}
         self._recorded: list[int] = [0]
         self._jobs: dict[str, dict[str, Job]] = {}
         self._asked: list[int] = [0]
@@ -263,7 +272,11 @@ class MemoryDatabase:
 
     def store(self, tenant_id: str) -> TaskStore:
         _refuse_unset_or_another(tenant_id)
-        return MemoryTaskStore(self._tenants.setdefault(tenant_id, []), self._counter)
+        return MemoryTaskStore(
+            self._tenants.setdefault(tenant_id, []),
+            self._counter,
+            self._versions.setdefault(tenant_id, [uuid4().hex]),
+        )
 
     def audit_events(self, tenant_id: str) -> AuditEvents:
         _refuse_unset_or_another(tenant_id)

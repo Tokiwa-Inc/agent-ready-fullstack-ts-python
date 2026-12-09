@@ -37,7 +37,8 @@ export interface paths {
          * Read Parts
          * @description The answer of each `part`, in order, as its route answers it alone. Requires nothing
          *     itself: each part carries the credential of this request to its own route. A part that cannot
-         *     answer in the group answers `left`. `docs/adr/template/0029`.
+         *     answer in the group answers `left`. `version` names the read version the caller holds of each
+         *     part, or an empty string for none. `docs/adr/template/0029` and `docs/adr/template/0042`.
          */
         get: operations["read_parts_reads_get"];
         put?: never;
@@ -340,6 +341,7 @@ export interface operations {
         parameters: {
             query: {
                 part: string[];
+                version?: string[];
             };
             header?: never;
             path?: never;
@@ -356,7 +358,7 @@ export interface operations {
                     "application/json": components["schemas"]["Reads"];
                 };
             };
-            /** @description The screen asked for too much at once */
+            /** @description The screen asked for too much at once, or the screen named a version for some of its reads and not for each */
             422: {
                 headers: {
                     [name: string]: unknown;

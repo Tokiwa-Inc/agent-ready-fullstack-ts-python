@@ -296,7 +296,7 @@ def audits_out_of_order(entries: list[tuple[str, str]], tables: tuple[str, ...])
                 f"CREATE TRIGGER {table}_audit_{write} " in sql for write, _ in ddl.AUDITED_WRITES
             )
         ]
-        if table == APPEND_ONLY_TABLE:
+        if table in ddl.UNAUDITED_TABLES:
             found += [f"{table} is audited at {key}" for key in audited]
         elif not audited:
             found.append(f"{table} is never audited")
@@ -307,8 +307,24 @@ def audits_out_of_order(entries: list[tuple[str, str]], tables: tuple[str, ...])
     return found
 
 
-def test_every_tenant_table_but_the_audit_events_is_audited_once_it_is_forced() -> None:
+def test_every_tenant_table_but_the_unaudited_is_audited_once_it_is_forced() -> None:
     assert audits_out_of_order(ddl.statements(), ddl.TENANT_TABLES) == []
+
+
+def test_each_versioned_table_bumps_its_version_after_the_table_and_the_function_exist() -> None:
+    keys = [key for key, _ in ddl.statements()]
+    entries = dict(ddl.statements())
+    for table in ddl.VERSIONED_TABLES:
+        [created] = [key for key in keys if f"CREATE TABLE IF NOT EXISTS {table} " in entries[key]]
+        [bumped] = [
+            key
+            for key in keys
+            if all(
+                f"CREATE TRIGGER {table}_version_{write} " in entries[key]
+                for write, _ in ddl.AUDITED_WRITES
+            )
+        ]
+        assert max(created, ddl.VERSIONED_ENTRY_KEY) < bumped
 
 
 def test_a_table_audited_before_it_is_forced_is_reported() -> None:

@@ -50,7 +50,7 @@
     "/reads": {
       "get": {
         "summary": "Read Parts",
-        "description": "The answer of each `part`, in order, as its route answers it alone. Requires nothing\nitself: each part carries the credential of this request to its own route. A part that cannot\nanswer in the group answers `left`. `docs/adr/template/0029`.",
+        "description": "The answer of each `part`, in order, as its route answers it alone. Requires nothing\nitself: each part carries the credential of this request to its own route. A part that cannot\nanswer in the group answers `left`. `version` names the read version the caller holds of each\npart, or an empty string for none. `docs/adr/template/0029` and `docs/adr/template/0042`.",
         "operationId": "read_parts_reads_get",
         "parameters": [
           {
@@ -65,6 +65,21 @@
               "minItems": 1,
               "maxItems": 256,
               "title": "Part"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 200,
+                "pattern": "^[!-~]*$"
+              },
+              "maxItems": 256,
+              "title": "Version"
             }
           }
         ],
@@ -90,7 +105,7 @@
             }
           },
           "422": {
-            "description": "The screen asked for too much at once",
+            "description": "The screen asked for too much at once, or the screen named a version for some of its reads and not for each",
             "content": {
               "application/json": {
                 "schema": {
