@@ -179,8 +179,9 @@ function holdAnswers(api: string, open: Map<string, string>, failures: unknown[]
   let held = new Map<string, () => void>();
   let releases = 0;
   const holding = http.get(/.*/, async ({ request, requestId }) => {
-    if (!(request.url.startsWith(api) && open.has(requestId))) return undefined;
-    await new Promise<void>((resolve) => held.set(requestId, resolve));
+    if (request.url.startsWith(api) && open.has(requestId)) {
+      await new Promise<void>((resolve) => held.set(requestId, resolve));
+    }
     const others = server
       .listHandlers()
       .filter((handler): handler is RequestHandler => handler instanceof RequestHandler)

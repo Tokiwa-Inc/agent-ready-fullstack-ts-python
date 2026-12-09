@@ -65,8 +65,9 @@ before anything renders. Only a draw shows all of them.
   in the next round. So a round is one step of cause: a read that needs no answer stays in its
   round when its component mounts within that quiet, and a read that needs one is in the next
   round however fast the mock answers. A read that the client cancels while its answer is held
-  leaves the draw. A read that no handler in `src/mocks/` answers fails the draw. A first draw that reads has one round,
-  and one that reads nothing has none. A budget names more in `rounds`, and says why in `because`.
+  still counts, and no longer holds the draw open. A read that no handler in `src/mocks/` answers
+  fails the draw. A first draw that reads has one round, and one that reads nothing has none. A
+  budget names more in `rounds`, and says why in `because`.
   A count of requests alone passes a chain of reads that each wait for the last.
 - **Production measures each first draw.** The browser reports each navigation's requests,
   rounds, bytes and time as a `first_draw` event, and the backend adds it to its metrics

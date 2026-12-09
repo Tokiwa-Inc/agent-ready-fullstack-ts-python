@@ -1596,8 +1596,8 @@ What to expect, because it is not all free:
   [adr/template/0030](adr/template/0030-server-events-merge-and-share-a-read-budget.md) says why.
 
 - **From 0.147.0 a round of a first draw is a step of cause.** `readsOf` holds each answer until
-  the draw is quiet, so a read that needs no answer stays in its round however late its component
-  mounts within that quiet, so a budget's `rounds` is the same on each run. After the update, run
+  the draw is quiet. A read that needs no answer then stays in its round when its component mounts
+  within that quiet. A budget's `rounds` is the same on each run. After the update, run
   `tests/slow/first-draw.test.tsx`. Lower each `rounds` it reports as too high. A `reads` can rise:
   a child that found its data in the cache from an answer before now sends a read of its own while
   that answer is held. A read that no handler in `src/mocks/` answers now fails the draw too.

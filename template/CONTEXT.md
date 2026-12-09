@@ -209,9 +209,9 @@ _Avoid_: request limit, quota.
 
 **Round**:
 One step of cause in a first draw. A read that needs no other read's answer is in round 1. A read
-that needs an answer of round n is in round n + 1. The gate measures it by holding each answer
-until the draw is quiet; the browser estimates it from when each answer arrived. A first draw that
-reads is one round.
+is in the round after the latest round it needs an answer from. The gate measures it by holding
+each answer until the draw is quiet. The browser estimates it from when each answer arrived. A
+budget allows one round unless it names more.
 _Avoid_: waterfall, wave, hop.
 
 **Part**:

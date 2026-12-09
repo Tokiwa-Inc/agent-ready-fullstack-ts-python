@@ -1974,6 +1974,25 @@ pnpm -C frontend exec vitest run tests/slow/first-draw.test.tsx >"$WORK/step.log
 cp "$WORK/task-list.tsx" "$TASK_LIST"
 cp "$WORK/read-budgets.ts" "$BUDGETS"
 [ "$drawn" -eq 0 ] || { cat "$WORK/step.log" >&2; fail "tests/slow/first-draw.test.tsx put a read that starts later, and waits for no answer, in a round of its own. readsOf holds each answer until the draw is quiet, so a round is a step of cause, not of time"; }
+python3 - "$TASK_LIST" "$ONE_READ" <<'PY'
+import pathlib
+import sys
+
+tasks, line = pathlib.Path(sys.argv[1]), sys.argv[2]
+react = 'import { type FormEvent, useState } from "react";'
+text = tasks.read_text(encoding="utf-8")
+if react not in text:
+    sys.exit(f"{tasks} no longer imports what the unmocked-read mutation edits")
+unmocked = '  useEffect(() => { void fetch("/api/no-such-mock"); }, []);'
+text = text.replace(react, react.replace("useState", "useEffect, useState")).replace(line, f"{line}\n{unmocked}")
+tasks.write_text(text, encoding="utf-8")
+PY
+drawn=0
+pnpm -C frontend exec vitest run tests/slow/first-draw.test.tsx >"$WORK/step.log" 2>&1 || drawn=$?
+cp "$WORK/task-list.tsx" "$TASK_LIST"
+[ "$drawn" -ne 0 ] || fail "tests/slow/first-draw.test.tsx passed a first draw that reads a path no handler in src/mocks answers"
+grep -qF 'no handler in src/mocks answers GET /api/no-such-mock' "$WORK/step.log" \
+    || { cat "$WORK/step.log" >&2; fail "tests/slow/first-draw.test.tsx failed a first draw that reads an unmocked path, but not by naming it. readsOf answers each read it holds from src/mocks, and a read that none answers fails"; }
 PARTS_FILE=frontend/src/api/parts.ts
 BOUNDED_LINE='export const BOUNDED_PARTS: readonly string[] = ["/tasks"];'
 grep -qxF "$BOUNDED_LINE" "$PARTS_FILE" || fail "$PARTS_FILE no longer says '$BOUNDED_LINE', so the bounded-part mutation tests nothing"
