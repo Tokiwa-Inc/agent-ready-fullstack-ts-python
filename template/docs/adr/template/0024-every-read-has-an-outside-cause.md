@@ -174,4 +174,5 @@ ordinary invalidation in an ordinary callback. Only the running cycle shows it.
   brings it.
 - A read held by `Retry-After` stays pending through its tries. It fails only when the server
   still asks it to wait after its last try. A long `Retry-After` keeps the read pending for that
-  long.
+  long. A stall longer than the tries ends on `Failed`, and the person asks again with its
+  Try again.

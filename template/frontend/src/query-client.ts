@@ -288,7 +288,7 @@ function retriesAReadUnreachedOrAskedToWait(failures: number, error: Error): boo
   );
 }
 
-function afterTheWaitTheServerAsked(failures: number, error: Error): number {
+function waitBeforeTheNextTry(failures: number, error: Error): number {
   const seconds = secondsToWait(error);
   return seconds === null
     ? Math.min(FIRST_BACKOFF_MS * 2 ** failures, LONGEST_BACKOFF_MS)
@@ -345,7 +345,7 @@ export function createQueryClient(
         staleTime: (query) => staleUnlessCurrent(queryClient, query),
         persister: readsOnlyWithACause,
         retry: retriesAReadUnreachedOrAskedToWait,
-        retryDelay: afterTheWaitTheServerAsked,
+        retryDelay: waitBeforeTheNextTry,
       },
     },
   });
