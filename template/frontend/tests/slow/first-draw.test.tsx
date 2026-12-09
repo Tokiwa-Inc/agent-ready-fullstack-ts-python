@@ -1,10 +1,21 @@
 import { expect, test } from "vitest";
-import { type DrawnRead, readsOf } from "../first-draw.tsx";
+import {
+  type DrawnRead,
+  notBoundedPartsIn,
+  notBoundedPartsOf,
+  readsOf,
+  roundsIn,
+  roundsOf,
+} from "../first-draw.tsx";
 import { readBudgets, streams } from "../read-budgets.ts";
 import { signedIn } from "../signed-in.ts";
 
 function linesOf(reads: DrawnRead[]): string {
   return reads.map((read) => read.line).join("\n");
+}
+
+function linesInRounds(reads: DrawnRead[]): string {
+  return reads.map((read) => `${read.round} ${read.line}`).join("\n");
 }
 
 function readTwice(reads: DrawnRead[]): string[] {
@@ -13,7 +24,7 @@ function readTwice(reads: DrawnRead[]): string[] {
 }
 
 test.each(Object.entries(readBudgets))(
-  "%s reads exactly its budget on the first draw, no more on a focus, and no URL in two requests",
+  "%s reads exactly its budget on the first draw, in its rounds and its parts, no more on a focus, and no URL in two requests",
   async (path, budget) => {
     const { landed, firstDraw, afterFocus } = await signedIn(path, () =>
       readsOf(budget.visit, streams),
@@ -21,6 +32,13 @@ test.each(Object.entries(readBudgets))(
 
     expect(landed, `${budget.visit} draws another screen`).toBe(budget.lands ?? path);
     expect(firstDraw.length, `the first draw read:\n${linesOf(firstDraw)}`).toBe(budget.reads);
+    expect(roundsOf(firstDraw), `the first draw read in rounds:\n${linesInRounds(firstDraw)}`).toBe(
+      roundsIn(budget),
+    );
+    expect(
+      notBoundedPartsOf(firstDraw),
+      `the first draw read paths that are no bounded part:\n${linesOf(firstDraw)}`,
+    ).toEqual(notBoundedPartsIn(budget));
     expect(afterFocus.length, `a focus read:\n${linesOf(afterFocus)}`).toBeLessThanOrEqual(
       budget.reads,
     );

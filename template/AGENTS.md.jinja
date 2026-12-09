@@ -129,12 +129,16 @@ fans out to both. Each half works without the other's toolchain.
   [docs/frontend.md](docs/frontend.md#reading-server-state) says why.
 - A screen's first draw is one request. Sections the person opens later read their own.
   `request` in `src/api/client.ts` sends the reads that start in one task as one group, when each
-  route declares `PART`. A read that waits for another read's answer is a second request: start
-  it in the route's `loader` when it needs only the route's parameters.
+  route declares `PART`. Each read of a first draw is a bounded part: a part that answers a page, or
+  whose largest size fits the default limit. A read that waits for another read's answer is a second round: start it in
+  the route's `loader` when it needs only the route's parameters.
   `tests/slow/first-draw.test.tsx` counts the GET requests of each screen against
-  `tests/read-budgets.ts`. A budget above one names its reason, and a reviewer sees it there.
+  `tests/read-budgets.ts`, with their rounds and each path that is no bounded part. A budget
+  above one, or with `rounds` or `notBoundedParts`, names its reason, and a reviewer sees it there.
   [adr/template/0029](docs/adr/template/0029-the-reads-that-start-in-one-task-are-one-request.md)
-  says why.
+  and
+  [adr/template/0019](docs/adr/template/0019-the-gate-counts-the-reads-of-each-screen-s-first-draw.md)
+  say why.
 - Data that changes while a screen is open arrives as a server event, not a poll. The stream names
   what changed. The browser then invalidates the queries that show it. A `refetchInterval` is a
   backstop, at 30 s or more. Some values have no write behind them: a value derived at read time,

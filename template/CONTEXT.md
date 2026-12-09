@@ -201,14 +201,28 @@ A section the person opens later is not in it.
 _Avoid_: initial load, page load.
 
 **Read budget**:
-The GET requests to the API that a screen's first draw sends, and the most it may send again on
-a focus. `tests/read-budgets.ts` holds one for each screen, and a budget above 1 names its reason.
+The GET requests to the API that a screen's first draw sends, in how many rounds, each path it
+reads that is no bounded part, and the most it may send again on a focus. `tests/read-budgets.ts`
+holds one for each screen. A budget above 1, or with `rounds` or `notBoundedParts`, names its
+reason.
 _Avoid_: request limit, quota.
+
+**Round**:
+A read of a first draw is in round 1 when no other read of the draw has its answer as it starts.
+Otherwise it is in the round after the highest round that has an answer. A first draw that reads
+is one round.
+_Avoid_: waterfall, wave, hop.
 
 **Part**:
 A GET route that declares `PART`, so that its read may go out in a group. A part reads only the
 database.
 _Avoid_: fragment, sub-request.
+
+**Bounded part**:
+A part that answers a page, or whose largest size fits the default limit. A first draw reads only
+bounded parts.
+`BOUNDED_PARTS` in `src/api/parts.ts` names them.
+_Avoid_: safe part, small part.
 
 **Group of reads**:
 One `GET /reads`: the reads of parts that `request` held until its timer of 0 ms fired, each
@@ -251,8 +265,10 @@ The size no finite response passes: `RESPONSE_CEILING_BYTES`. The guard refuses 
 _Avoid_: hard limit, cap.
 
 **Largest size**:
-The most bytes an answer can take, worked out from its schema before the app runs. The gate holds
-it under the default limit. `docs/adr/template/0028`.
+The most bytes an answer can take, worked out from its schema before the app runs. `openapi.json`
+names it as `x-largest-size` on each operation whose answers fit the default limit. The gate holds
+it under the default limit.
+`docs/adr/template/0028`.
 _Avoid_: worst case, maximum size.
 
 **Page**:

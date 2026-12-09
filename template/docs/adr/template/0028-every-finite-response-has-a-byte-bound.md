@@ -83,8 +83,10 @@ The guard does not log the body. The existing 5xx signal counts the refusal.
 A route must still supply a useful bounded representation after this guard exposes its failure.
 
 Each successful answer also has a largest size before the app runs.
-`tests/models/test_response_bounds.py` reads the schema of each route's `2xx` answer, of each media type, in the OpenAPI document the app builds.
-It works out the largest size that answer can take, and fails when that is over `DEFAULT_BYTES`.
+`app/largest_size.py` reads the schema of each route's `2xx` answer, of each media type, in the OpenAPI document the app builds, and works out the largest size that answer can take.
+`openapi.json` names it on the operation as `x-largest-size` when it fits `DEFAULT_BYTES`, so the frontend knows each part that has one ([0019](0019-the-gate-counts-the-reads-of-each-screen-s-first-draw.md)).
+An operation with an answer that has no largest size, or one over the limit, does not carry it.
+`tests/models/test_response_bounds.py` fails when a largest size is over `DEFAULT_BYTES`.
 A list needs `maxItems`, a string needs `maxLength`, a format or an `enum`, and a map needs `maxProperties` and a `maxLength` on its keys.
 A value that is any JSON has no largest size.
 The message names the route and the path in the answer that has no bound.

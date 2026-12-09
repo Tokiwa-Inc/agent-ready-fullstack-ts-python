@@ -1538,6 +1538,21 @@ What to expect, because it is not all free:
     is not `*.live.spec.ts` with `mockChanges` or `mockChangesFromTheStart`.
   - If you build the end-to-end bundle by hand, use `pnpm build:e2e`, not `pnpm build:mock`.
 
+- **From 0.142.0 a first draw reads only bounded parts, in one round.** A bounded part is a part
+  that answers a page, or whose largest size fits the default limit. `openapi.json` names each largest size as
+  `x-largest-size`, and `make openapi` writes the bounded parts to `BOUNDED_PARTS` in
+  `src/api/parts.ts`. `tests/slow/first-draw.test.tsx` now also fails a screen that reads in more
+  rounds than its budget, or reads a path that is no bounded part. After the update:
+  - Run `make openapi`, and commit `openapi.json` and `src/api/parts.ts`.
+  - Run `pnpm -C frontend exec vitest run tests/slow/first-draw.test.tsx`. For each screen that
+    fails, record what it reads today in `tests/read-budgets.ts`, which is yours: `rounds` when it
+    has more than one, and `notBoundedParts` with each path the failure names. Say why in
+    `because`. Then make each screen's list shorter, one screen at a time.
+  - If you build the app with `FastAPI(...)` outside `assemble`, its `openapi.json` names no
+    largest size. Build it with `assemble`.
+  [adr/template/0019](adr/template/0019-the-gate-counts-the-reads-of-each-screen-s-first-draw.md)
+  says why.
+
 **If you deleted an entry from `ddl.py`, read this before updating.** Deleting one used to be
 silent. It is not any more: every database that applied that entry reports a key your build no
 longer carries. The `serving` log line names the key, and `make schema` refuses to forget it.

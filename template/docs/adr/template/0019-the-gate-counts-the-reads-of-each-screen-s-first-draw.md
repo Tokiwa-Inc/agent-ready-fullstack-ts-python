@@ -17,6 +17,11 @@ In a project generated from this template, bursts of this kind started new insta
 request that waited for one waited the whole cold start. Each screen was fixed after its
 incident, and nothing stopped the next screen.
 
+A count of requests did not hold the draw to one request. In the same project, a home screen took
+5.6 s in production. Its budget allowed four requests, and it sent them one after another: four
+round trips, each after the last answer. One answer was 570 KB, to draw two numbers. It held every
+task the tenant ever closed.
+
 The reads of a draw are not visible in the source. A child mounts after its parent's response
 and then starts its own query. A lazy route loads its component first. A `beforeLoad` reads
 before anything renders. Only a draw shows all of them.
@@ -46,6 +51,19 @@ before anything renders. Only a draw shows all of them.
   requests. `readsOf` lists the parts of each `GET /reads`.
   [0029](0029-the-reads-that-start-in-one-task-are-one-request.md) sends the reads that start in one
   task as one request.
+- **A first draw reads only bounded parts.** A bounded part is a part that answers a page, or whose
+  largest size fits the default limit ([0028](0028-every-finite-response-has-a-byte-bound.md)). `make openapi` writes them
+  to `BOUNDED_PARTS` in `src/api/parts.ts`, from `openapi.json`: a page has a `next`, and a largest
+  size is the `x-largest-size` of the operation. Each lone read of a first draw and each part of
+  each `GET /reads` must be one. A budget names each path that is not one in `notBoundedParts`, and
+  says why in `because`. The list is exact. A path the draw starts to read fails until the budget
+  names it, so a new one shows in the project's own file, where a reviewer sees it, as a higher
+  `reads` does. A path the draw stops reading fails until the budget drops it. `openapi.json` names
+  no largest size over the default limit.
+- **A first draw is one round.** A read that starts after another read of the draw has its answer
+  is in the next round. `readsOf` gives each read its round. A first draw that reads has one round,
+  and one that reads nothing has none. A budget names more in `rounds`, and says why in `because`.
+  A count of requests alone passes a chain of reads that each wait for the last.
 - **A draw holds one row a page.** `readsOf` calls `pageAtMost(1)` from `src/mocks/pages.ts`
   before it draws. A screen that reads the next page by itself then reads one page for each row,
   and its count passes its budget, whatever the seed holds. At `PAGE_MAX` rows a page, the seed
@@ -72,11 +90,19 @@ before anything renders. Only a draw shows all of them.
   A stream's handler in `src/mocks/` answers with a body that stays open. A handler that never
   answers fails `tests/setup.ts`, which waits for each request a test starts.
 - **`devtools/check_template.sh` holds the count to its purpose.** It adds a second query to
-  `TaskList` that waits for the first answer, and expects the test to fail on the count. 0029
-  names its other mutations.
+  `TaskList` that waits for the first answer, and expects the test to fail on the count. With a
+  budget of two reads, it expects the same draw to fail on its rounds. It drops `/tasks` from
+  `BOUNDED_PARTS`, and expects the draw to fail on that path. 0029 names its other mutations.
 
 ## Considered options
 
+- **Refuse each route in `UNBOUNDED_ANSWERS` on a first draw.** That list holds a route for a
+  string with no `maxLength` the same as for a list that grows with each row. Most of its routes
+  answer one row. A page is bounded by `PAGE_BYTES` whatever its strings are.
+- **Work out the largest size again in the frontend.** Two walkers of one schema can disagree.
+  `openapi.json` carries the size that the backend worked out.
+- **A helper that each route's `loader` calls with its reads.** It sets how a screen is written,
+  not what its draw sends. The count checks the draw.
 - **A Playwright spec that visits each route.** It counts in a real browser. The gate runs no
   browser, so the spec would run nowhere.
 - **A conformance rule that allows a fetching query only in a route or in `src/api/`.** It
@@ -97,5 +123,7 @@ before anything renders. Only a draw shows all of them.
   route, has no budget.
 - A child that waits more than 150 ms before it reads, for example behind `React.lazy`, does not
   count.
+- A read that starts after any answer of the draw is in the next round, also when it does not use
+  that answer. In a browser it is a round trip after that answer too.
 - The count does not see a section the person opens later. Such a section reads its own data, and
   the rule allows that.
