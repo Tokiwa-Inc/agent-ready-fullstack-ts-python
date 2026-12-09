@@ -64,6 +64,12 @@ def resolve_schema(name: str | None = None) -> str:
     return resolved
 
 
+def application_name(schema: str | None, *, serves_requests: bool) -> str:
+    """What each connection of this process names itself to Postgres: the schema, then `web`
+    for a process that answers HTTP requests or `worker` for one that does not."""
+    return f"{resolve_schema(schema)} {'web' if serves_requests else 'worker'}"
+
+
 def quote_ident(name: str) -> str:
     """Quote a validated identifier, so a schema named like a keyword still works."""
     return f'"{name}"'

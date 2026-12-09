@@ -5,7 +5,16 @@ from fastapi import APIRouter, FastAPI, Request
 from fastapi.responses import JSONResponse
 from starlette.types import Lifespan
 
-from app import admission, audit_events, log, reads, request_events, response_bound, units, waits
+from app import (
+    admission,
+    audit_events,
+    log,
+    reads,
+    request_events,
+    request_units,
+    response_bound,
+    waits,
+)
 from app.identity.shared import Unauthenticated
 from app.lifespan import lifespan
 from app.models import ErrorBody
@@ -68,7 +77,7 @@ def assemble(*routers: APIRouter, lifespan: Lifespan[FastAPI] | None) -> FastAPI
     waits.instrument(app)
     loads.instrument(app)
     request_events.instrument(app)
-    units.instrument(app)
+    request_units.instrument(app)
     policy = build_admission()
     admission.instrument(app, policy)
     reads.instrument(app, build_reads(policy.limits))

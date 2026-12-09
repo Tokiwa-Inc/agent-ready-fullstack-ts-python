@@ -1518,11 +1518,17 @@ cp "$WORK/filled.py" "$FILLED"
 grep -qF "'/a-new-route'" "$WORK/step.log" || { cat "$WORK/step.log" >&2; fail "tests/test_list_debt.py refused a route that backend/.list-debt.json does not hold, but did not name it"; }
 echo "==> assert the startup gate refuses telemetry imported in every process"
 MAIN=backend/app/main.py
-LAZY='from app import admission, audit_events, log, reads, request_events, response_bound, units, waits'
-grep -qxF "$LAZY" "$MAIN" || fail "$MAIN no longer says '$LAZY', so the startup gate mutation tests nothing"
+LAZY='    waits,'
+grep -qxF "$LAZY" "$MAIN" || fail "$MAIN no longer imports app.waits on the line '$LAZY', so the startup gate mutation tests nothing"
 cp "$MAIN" "$WORK/main.py"
-sed -i.bak "s/^$LAZY\$/$LAZY, telemetry/" "$MAIN" && rm -f "$MAIN.bak"
-grep -qxF "$LAZY, telemetry" "$MAIN" || fail "the startup gate mutation did not import app.telemetry in $MAIN"
+python3 - "$MAIN" "$LAZY" <<'PY'
+import pathlib
+import sys
+
+file, line = pathlib.Path(sys.argv[1]), sys.argv[2]
+file.write_text(file.read_text(encoding="utf-8").replace(f"\n{line}\n", f"\n{line}\n    telemetry,\n", 1), encoding="utf-8")
+PY
+grep -qxF "    telemetry," "$MAIN" || fail "the startup gate mutation did not import app.telemetry in $MAIN"
 startup_refused=0
 (cd backend && uv run --no-sync python devtools/startup.py --baseline .startup-baseline.json) >"$WORK/step.log" 2>&1 || startup_refused=$?
 cp "$WORK/main.py" "$MAIN"

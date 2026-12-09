@@ -14,7 +14,7 @@ from fastapi.responses import StreamingResponse
 from fastapi.testclient import TestClient
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from app import log, units
+from app import log, request_units, units
 from app.pacing import yield_now
 from app.store.loads import loader_of, loading
 from app.units import BlockInsideABlock, HeldAcrossAWait, Holder, Need
@@ -566,7 +566,7 @@ def test_each_request_is_a_unit_that_gives_its_connection_back_before_its_respon
     pool = Pool()
     seen: list[int] = []
     app = FastAPI()
-    units.instrument(app)
+    request_units.instrument(app)
     app.add_middleware(LentAtTheStart, pool=pool, seen=seen)
 
     @app.api_route("/read", methods=["GET", "POST"])
@@ -587,7 +587,7 @@ def test_each_request_is_a_unit_that_gives_its_connection_back_before_its_respon
 
 def test_a_request_names_its_holder_by_method_and_route_and_any_other_method_as_other() -> None:
     app = FastAPI()
-    units.instrument(app)
+    request_units.instrument(app)
 
     @app.api_route("/runs/{id}", methods=["GET", "PROPFIND"])
     async def route() -> str:
@@ -602,7 +602,7 @@ def test_a_body_that_streams_reads_on_a_connection_of_its_own_for_each_block() -
     pool = Pool()
     lent: list[int] = []
     app = FastAPI()
-    units.instrument(app)
+    request_units.instrument(app)
 
     async def body() -> AsyncGenerator[bytes]:
         for _ in range(2):
@@ -629,7 +629,7 @@ def test_a_block_open_in_a_dependency_when_the_response_starts_gives_its_connect
 ):
     pool = Pool()
     app = FastAPI()
-    units.instrument(app)
+    request_units.instrument(app)
 
     async def read_for_the_request() -> AsyncGenerator[Any]:
         async with reading(pool) as conn:
@@ -667,7 +667,7 @@ async def test_a_task_that_outlives_its_unit_reads_on_a_connection_of_its_own() 
 def test_a_body_that_streams_while_a_dependency_holds_a_block_ends_and_gives_it_back() -> None:
     pool = Pool()
     app = FastAPI()
-    units.instrument(app)
+    request_units.instrument(app)
 
     async def read_for_the_request() -> AsyncGenerator[Any]:
         async with reading(pool) as conn:

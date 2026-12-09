@@ -1,7 +1,7 @@
 """A unit of work: what one request, one attempt of a job, one run of shared work, or one task of
 work beside the requests does on the database. `docs/adr/template/0034`.
 
-The boundary opens the unit: `UnitPerRequest` for each HTTP request, `app/worker.py` for each
+The boundary opens the unit: `app/request_units.py` for each HTTP request, `app/worker.py` for each
 attempt of a job, and `app.waits` for each run of shared work and each task of work beside the
 requests. A store reaches the database only through the unit, and the unit holds at most `HOLDS`
 connection of each database at a time. So a unit never waits for a second connection while it
@@ -25,7 +25,6 @@ A database that does not enforce the unit lends a second connection to a block t
 """
 
 import asyncio
-import functools
 import inspect
 import time
 from collections.abc import AsyncGenerator, Awaitable, Callable, Coroutine, Generator, Hashable
@@ -40,20 +39,12 @@ from dataclasses import dataclass, field
 from types import FrameType
 from typing import Any, Final, Literal, Protocol
 
-from fastapi import FastAPI, Request
-from starlette.types import ASGIApp, Message, Receive, Scope, Send
-
 from app import log
 from app.loop_watch import is_own, qualified
 from app.read_snapshots import Kept
 
 HOLDS: Final = 1
 """The most connections of one database that a unit of work holds at a time."""
-
-METHODS: Final = frozenset(
-    {"CONNECT", "DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT", "TRACE"}
-)
-"""The HTTP methods a holder names as they are. Any other is `_OTHER`, as OpenTelemetry names it."""
 
 UNNAMED: Final = "unnamed"
 """The name of a holder outside every unit of work and every loop."""
@@ -593,40 +584,3 @@ async def block(
             yield used
     finally:
         await held.give_back()
-
-
-class UnitPerRequest:
-    """The middleware `instrument` adds."""
-
-    def __init__(self, app: ASGIApp) -> None:
-        self._app: ASGIApp = app
-
-    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http":
-            await self._app(scope, receive, send)
-            return
-        request = Request(scope)
-
-        @functools.cache
-        def route() -> str:
-            method = request.method if request.method in METHODS else "_OTHER"
-            return f"{method} {log.route_answering(request)}"
-
-        async with unit(route, reads_a_snapshot=True) as opened:
-
-            async def giving_back(message: Message) -> None:
-                if message["type"] == "http.response.start":
-                    await opened.finish()
-                await send(message)
-
-            await self._app(scope, receive, giving_back)
-
-
-def instrument(app: FastAPI) -> None:
-    """Make each HTTP request that `app` serves one unit of work, which gives its connection
-    back before its response starts. A block after that, as in a body that streams, runs on a
-    connection of its own. Each request reads through a snapshot until it writes. A part of
-    `GET /reads` is a request of its own, so it is a unit of its own. Call it after
-    `request_events.instrument`, so the request event uses the connection that the request
-    holds."""
-    app.add_middleware(UnitPerRequest)
