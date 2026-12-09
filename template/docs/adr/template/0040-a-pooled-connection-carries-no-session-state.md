@@ -57,9 +57,9 @@ cannot tell which loop or route runs the blocks.
   statement that the pool or the unit of work sends on the connection itself carries no comment:
   `BEGIN`, `COMMIT`, `ROLLBACK`, the statement that sets the scope, and the hold on a job's claim. A
   query that already ends in a comment is sent as it is.
-- **A holder names a method outside HTTP's own as `_OTHER`**, as OpenTelemetry does, so a client
-  cannot add a value to `app.connection.holder`. `app.units.holder_name` gives the holder of a block
-  that runs where it is called.
+- **A holder names a method outside `app.units.METHODS` as `_OTHER`**, as OpenTelemetry does, so a
+  client cannot add a value to `app.connection.holder`. `app.units.holder_name` gives the holder of
+  a block that runs where it is called.
 - **Each process names itself to Postgres.** `app.wiring.application_name` gives the schema and
   `web` or `worker`. Each direct connection sends it as the startup parameter
   `application_name`.
