@@ -14,7 +14,11 @@ async function enableMocking(): Promise<void> {
   if (import.meta.env.VITE_ENABLE_MSW !== "true") {
     return;
   }
-  const { worker } = await import("@/mocks/browser");
+  const [{ worker }, { openTheMockSeam }] = await Promise.all([
+    import("@/mocks/browser"),
+    import("@/mocks/seam"),
+  ]);
+  openTheMockSeam(worker, import.meta.env.VITE_MOCK_MOVES === "held");
   await worker.start({
     onUnhandledRequest: "warn",
     serviceWorker: { url: `${import.meta.env.BASE_URL}mockServiceWorker.js` },

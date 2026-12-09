@@ -1519,7 +1519,6 @@ What to expect, because it is not all free:
   - Use only the yielded connection inside a block: a query on another connection carries no
     comment.
   - A holder names an HTTP method outside the standard set as `_OTHER`.
-
 - **From 0.141.0 `app/request_units.py` holds the unit of work of each HTTP request, and
   `application_name` is in `app/store/conn.py`.** `UnitPerRequest`, `instrument` and `METHODS`
   moved from `app/units.py`, which no longer imports FastAPI directly. `application_name` moved from
@@ -1527,6 +1526,17 @@ What to expect, because it is not all free:
   - Call `request_units.instrument(app)` where you called `units.instrument(app)`.
   - Import `application_name` from `app.store.conn`.
   - If you listed `app/units.py` over a file-length cap, drop the entry.
+- **From 0.142.0 every test holds the mock clock, and a spec changes a mock answer through MSW.**
+  `src/mocks/mock-clock.ts` is the only time the mock layer reads or waits on. `tests/setup.ts`
+  holds it before each component test, and `pnpm build:e2e` builds an end-to-end bundle that holds
+  it. `e2e/mock.ts` changes a mock answer with `worker.use` and moves mock time. `pnpm run seams`,
+  which `make lint` runs, refuses each other way. After the update:
+  - Move each timer and each read of the time in `src/mocks/` to `mockAfter` and `mockNow`.
+  - A spec or a component test that waited for a mock move to end on its own now calls
+    `mockTimePasses(ms)` or finishes every move.
+  - Replace each `window.fetch` wrapper, each `waitForTimeout` and each `page.route` in a spec that
+    is not `*.live.spec.ts` with `mockChanges` or `mockChangesFromTheStart`.
+  - If you build the end-to-end bundle by hand, use `pnpm build:e2e`, not `pnpm build:mock`.
 
 **If you deleted an entry from `ddl.py`, read this before updating.** Deleting one used to be
 silent. It is not any more: every database that applied that entry reports a key your build no
