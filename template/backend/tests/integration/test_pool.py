@@ -659,3 +659,41 @@ async def test_each_connection_names_its_process_to_postgres(provisioned: Provis
             assert await conn.fetchval("SHOW application_name") == "app worker"
     finally:
         await database.close()
+
+
+async def test_each_query_of_a_block_reaches_postgres_tagged_with_its_holder(
+    provisioned: Provisioned,
+) -> None:
+    database = PostgresDatabase(
+        dsn=provisioned.app_dsn,
+        schema=provisioned.schema,
+        draws=Draws(instances=1, in_process={}, outside={}, pool=1),
+        kinds=kinds,
+        min_size=1,
+        application_name="app web",
+        check_each_return=True,
+    )
+    sent: list[str] = []
+
+    def logged(query: Any) -> None:
+        sent.append(query.query)
+
+    try:
+        async with database.lent() as conn:
+            conn.add_query_logger(logged)
+        async with a_unit("GET /tasks", reads_a_snapshot=False):
+            with acting_as(THE_SUITE):
+                _ = await database.store(TENANT).list(None)
+        async with database.lent() as conn:
+            conn.remove_query_logger(logged)
+    finally:
+        await database.close()
+
+    tag = "/*application='app%20web',route='GET%20%2Ftasks'*/"
+    queries = [query for query in sent if query.endswith(tag)]
+    bookkeeping = [query for query in sent if not query.endswith(tag)]
+    assert len(queries) == 1, sent
+    assert all(
+        query.startswith(("BEGIN", "SELECT set_config(", "COMMIT", "SELECT array_remove("))
+        for query in bookkeeping
+    ), sent

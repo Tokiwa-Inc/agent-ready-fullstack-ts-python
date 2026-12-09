@@ -50,6 +50,11 @@ cannot tell which loop or route runs the blocks.
   unit of work. Outside a unit, it gives `loop <name>` for the loop that `app.loops.rounds`
   runs. Outside both, it gives `unnamed`. `db.client.connection.wait_time` and
   `db.client.connection.use_time` carry it as `app.connection.holder`.
+- **Each query of a block carries its holder as a SQLCommenter tag.** The connection that a
+  block yields is `app.store.tags.Tagged`. It appends `/*application='<name>',route='<holder>'*/`
+  to each query, with each value URL-encoded, so that a database's own tools, such as Cloud SQL
+  Query Insights, group their load by holder. `BEGIN`, `COMMIT` and the statement that sets the
+  scope carry no tag. A query that already ends in a comment is sent as it is.
 - **Each process names itself to Postgres.** `app.wiring.application_name` gives the schema and
   `web` or `worker`. Each direct connection sends it as the startup parameter
   `application_name`.
@@ -65,6 +70,9 @@ cannot tell which loop or route runs the blocks.
 - **One `set_config` statement behind a transaction pooler too.** AWS RDS Proxy pins a session
   that calls `set_config`. It does not pin a session that runs `SET LOCAL` in an explicit
   transaction.
+- **Tag each query through asyncpg's private `Connection._execute`.** It reaches every query of
+  every caller, and changes with each release of asyncpg. The OpenTelemetry instrumentation of
+  asyncpg has no tag of its own.
 - **`SET LOCAL application_name` in each block, to name the loop to Postgres.** It is one more
   statement in each block. The metric names the holder for no statement.
 
@@ -81,3 +89,5 @@ cannot tell which loop or route runs the blocks.
   whole app on Postgres does not meet the check.
 - A loop whose name grows, such as one with a slot number, adds one value of
   `app.connection.holder` for each name.
+- asyncpg prepares each tagged text once on each connection, so a statement that several holders
+  run is prepared once for each of them. `pg_stat_statements` ignores the tag.

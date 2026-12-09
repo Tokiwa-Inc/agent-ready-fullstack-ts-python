@@ -55,6 +55,18 @@ UNNAMED: Final = "unnamed"
 _LOOP: ContextVar[str | None] = ContextVar("loop", default=None)
 
 
+def _named(unit: str | None, loop: str | None) -> str:
+    if unit is not None:
+        return unit
+    return UNNAMED if loop is None else f"loop {loop}"
+
+
+def holder_name() -> str:
+    """The name of the holder of a block that runs here, as `Holder.name` gives it."""
+    unit = _UNIT.get()
+    return _named(None if unit is None else unit.route(), _LOOP.get())
+
+
 @contextmanager
 def in_a_loop(loop: str) -> Generator[None]:
     """Name each connection that the block takes outside a unit of work for the loop `loop`, as
@@ -110,10 +122,7 @@ class Holder:
 
     def name(self) -> str:
         """The route or the job of the unit of work, else `loop <name>`, else `UNNAMED`."""
-        unit = self.unit()
-        if unit is not None:
-            return unit
-        return UNNAMED if self.loop is None else f"loop {self.loop}"
+        return _named(self.unit(), self.loop)
 
     def held_ms(self, now: float) -> float:
         """The milliseconds from when the connection was taken to `now`."""
