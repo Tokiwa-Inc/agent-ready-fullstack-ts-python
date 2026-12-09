@@ -2007,7 +2007,7 @@ PY
 drawn=0
 pnpm -C frontend exec vitest run tests/slow/first-draw.test.tsx >"$WORK/step.log" 2>&1 || drawn=$?
 cp "$WORK/task-list.tsx" "$TASK_LIST"
-[ "$drawn" -eq 0 ] || { cat "$WORK/step.log" >&2; fail "tests/slow/first-draw.test.tsx counted the ticks of a 40 ms poll in a first draw. readsOf draws in an unfocused tab, where TanStack runs no interval, so a poll never moves a count"; }
+[ "$drawn" -eq 0 ] || { cat "$WORK/step.log" >&2; fail "tests/slow/first-draw.test.tsx did not settle, or counted a 40 ms poll, in a first draw. readsOf draws in an unfocused tab, where TanStack runs no interval, so a poll never moves a count"; }
 PARTS_FILE=frontend/src/api/parts.ts
 BOUNDED_LINE='export const BOUNDED_PARTS: readonly string[] = ["/tasks"];'
 grep -qxF "$BOUNDED_LINE" "$PARTS_FILE" || fail "$PARTS_FILE no longer says '$BOUNDED_LINE', so the bounded-part mutation tests nothing"

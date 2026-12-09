@@ -279,7 +279,6 @@ function recordRequests(streams: readonly RegExp[], failures: unknown[]): Record
 
 export async function readsOf(visit: string, streams: readonly RegExp[]): Promise<Reads> {
   pageAtMost(1);
-  focusManager.setFocused(false);
   const failures: unknown[] = [];
   const queryClient = createQueryClient((_kind, error) => failures.push(error));
   const defaults = queryClient.getDefaultOptions();
@@ -292,6 +291,7 @@ export async function readsOf(visit: string, streams: readonly RegExp[]): Promis
   const stopFollowing = followNavigations(visited, queryClient);
   const recorder = recordRequests(streams, failures);
   try {
+    focusManager.setFocused(false);
     const drawn = render(
       <QueryClientProvider client={queryClient}>
         <AppProviders>
