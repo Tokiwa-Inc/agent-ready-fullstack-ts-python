@@ -1,19 +1,25 @@
 """`Database` and `TaskStore` over asyncpg.
 
 **The search path and bounds match the pooling mode.** In `direct` mode they are startup
-parameters on the session, so asyncpg's `RESET ALL` restores them automatically. In `transaction`
-mode the wrapper omits startup parameters on pooled connections; `ALTER ROLE ... SET` sets the role
-default while `SET LOCAL` sets `search_path`, timeouts, tenant, and acting inside each transaction.
-`docs/adr/template/0039`.
+parameters on the session. In `transaction` mode the wrapper omits startup parameters on pooled
+connections; `ALTER ROLE ... SET` sets the role default while `SET LOCAL` sets `search_path`,
+timeouts, tenant, and acting inside each transaction. `docs/adr/template/0039`.
 
-**The tenant and actor are `SET LOCAL`, never `set_config`.** Every store transaction runs one
-`; `-joined `SET LOCAL` script with `quote_literal` so PgBouncer, Cloud SQL Managed Pooling, and
-AWS RDS Proxy stay unpinned. `docs/adr/template/0017`, `0039`.
+**One statement sets the tenant and who acts.** On a direct connection it is one
+`SELECT set_config(..., true)`. Behind a transaction pooler it is a `; `-joined `SET LOCAL` script,
+which PgBouncer, Cloud SQL Managed Pooling, and AWS RDS Proxy do not pin. Both quote with
+`quote_literal`. `docs/adr/template/0017`, `0039`, `0040`.
+
+**A pooled connection carries no session state.** The pool sends nothing as a connection goes
+back. `docs/adr/template/0040`.
+
+**Each query of a block names its holder.** The connection that a block yields appends a query
+comment. `docs/adr/template/0040`.
 
 **The pool size comes from `budget.py`.** Direct mode reads Postgres `max_connections` once via
 `server_limits` and checks the budget. Transaction mode uses the declared client pool size
 (`DATABASE_POOL_SIZE`) without sizing from Postgres server limits, clears prepared statements
-(`statement_cache_size=0`), skips `RESET ALL`, and requires a direct `listen_dsn` for `LISTEN`.
+(`statement_cache_size=0`), and requires a direct `listen_dsn` for `LISTEN`.
 `docs/adr/template/0022`, `0039`.
 
 **A connection that ends while it is lent is `ConnectionLost`.** asyncpg names the end in several
@@ -95,6 +101,7 @@ from app.store.loads import Loader, loader_of
 from app.store.locations import AUDIT_EVENTS, JOBS
 from app.store.migrate import check, schema_version
 from app.store.paging import fetch_page
+from app.store.query_comments import Commented
 from app.store.timeouts import TIMEOUTS, Timeouts, milliseconds
 from app.units import HOLDS, Holder, Need, Opened, Switched
 
@@ -170,7 +177,8 @@ class SessionStateKept(RuntimeError):
 _SCOPE_SETTINGS: Final = ", ".join(quote_literal(name) for name in (TENANT_GUC, *ACTING_GUCS))
 
 _SESSION_STATE: Final = f"""SELECT array_remove(ARRAY[
-  (SELECT 'setting ' || string_agg(name, ', ') FROM pg_settings WHERE source = 'session'),
+  (SELECT 'setting ' || string_agg(name, ', ') FROM pg_settings
+     WHERE source = 'session' AND setting IS DISTINCT FROM reset_val),
   (SELECT 'setting ' || string_agg(name, ', ') FROM unnest(ARRAY[{_SCOPE_SETTINGS}]) AS name
      WHERE coalesce(current_setting(name, true), '') <> ''),
   (SELECT 'role ' || current_user WHERE current_user <> session_user),
@@ -898,6 +906,7 @@ class PostgresDatabase:
             raise ValueError("check_each_return needs direct pooling: the pooler owns the session")
         self.schema: str = resolve_schema(schema)
         self.pooling: Final[Pooling] = pooling
+        self._application_name: Final = application_name
         self._pool: Final = Pool(
             dsn=dsn,
             schema=self.schema,
@@ -1057,15 +1066,22 @@ class PostgresDatabase:
         switched: Switched | None = None,
         alone: tuple[Need, Opened] | None = None,
     ) -> AbstractAsyncContextManager[Any]:
-        return units.block(
-            self,
-            self._pool,
-            need,
-            opened,
-            switched=switched,
-            alone=alone,
-            enforced=self.enforced,
+        return self._commenting(
+            units.block(
+                self,
+                self._pool,
+                need,
+                opened,
+                switched=switched,
+                alone=alone,
+                enforced=self.enforced,
+            )
         )
+
+    @asynccontextmanager
+    async def _commenting(self, block: AbstractAsyncContextManager[Any]) -> AsyncGenerator[Any]:
+        async with block as conn:
+            yield Commented(conn, self._application_name)
 
     async def _set_scope(self, conn: Any, tenant_id: str, *, with_prefix: bool = True) -> None:
         if self.pooling == DIRECT_POOLING:

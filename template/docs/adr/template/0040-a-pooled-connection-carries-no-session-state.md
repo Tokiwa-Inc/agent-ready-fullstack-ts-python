@@ -25,10 +25,12 @@ cannot tell which loop or route runs the blocks.
 
 ## Decision
 
-- **A unit of work leaves no session state on its connection.** It sets no session setting and
-  holds no `LISTEN`, no session advisory lock, no cursor `WITH HOLD`, no SQL prepared statement
-  and no temporary table past its transaction. A unit that needs one of them opens a connection
-  of its own, as `JobClaims.listen` and `app/migrate.py` do.
+- **A unit of work leaves no session state on its connection.** It leaves no session setting at a
+  value other than the one `RESET` gives, and holds no `LISTEN`, no session advisory lock, no cursor
+  `WITH HOLD`, no SQL prepared statement and no temporary table past its transaction. A unit that
+  needs one of them opens a connection of its own, as `JobClaims.listen` and `app/migrate.py` do.
+  asyncpg sets `jit` for the session when it reads the types of a database, and sets it back, which
+  this rule allows.
 - **The pool sends nothing as a connection goes back.** `Pool` gives asyncpg a `reset` that
   sends no statement, in both modes. asyncpg still rolls back a transaction left open, first, and
   reports it to the event loop's exception handler.
@@ -50,6 +52,16 @@ cannot tell which loop or route runs the blocks.
   unit of work. Outside a unit, it gives `loop <name>` for the loop that `app.loops.rounds`
   runs. Outside both, it gives `unnamed`. `db.client.connection.wait_time` and
   `db.client.connection.use_time` carry it as `app.connection.holder`.
+- **Each query of a block carries a query comment.** The connection that a block yields is
+  `app.store.query_comments.Commented`. It appends `/*application='<name>',route='<holder>'*/` in
+  SQLCommenter's form to each query that code sends through it, with each value URL-encoded. A
+  database's own tools, such as Cloud SQL Query Insights, then group their load by holder. A
+  statement that the pool or the unit of work sends on the connection itself carries no comment:
+  `BEGIN`, `COMMIT`, `ROLLBACK`, the statement that sets the scope, and the hold on a job's claim. A
+  query that already ends in a comment is sent as it is.
+- **A holder names a method outside `app.units.METHODS` as `_OTHER`**, as OpenTelemetry does, so a
+  client cannot add a value to `app.connection.holder`. `app.units.holder_name` gives the holder of
+  a block that runs where it is called.
 - **Each process names itself to Postgres.** `app.wiring.application_name` gives the schema and
   `web` or `worker`. Each direct connection sends it as the startup parameter
   `application_name`.
@@ -65,6 +77,9 @@ cannot tell which loop or route runs the blocks.
 - **One `set_config` statement behind a transaction pooler too.** AWS RDS Proxy pins a session
   that calls `set_config`. It does not pin a session that runs `SET LOCAL` in an explicit
   transaction.
+- **Comment each query through asyncpg's private `Connection._execute`.** It reaches every query
+  of every caller, and changes with each release of asyncpg. The OpenTelemetry instrumentation of
+  asyncpg adds no comment of its own.
 - **`SET LOCAL application_name` in each block, to name the loop to Postgres.** It is one more
   statement in each block. The metric names the holder for no statement.
 
@@ -81,3 +96,5 @@ cannot tell which loop or route runs the blocks.
   whole app on Postgres does not meet the check.
 - A loop whose name grows, such as one with a slot number, adds one value of
   `app.connection.holder` for each name.
+- asyncpg prepares each commented text once on each connection, so a statement that several
+  holders run is prepared once for each of them. `pg_stat_statements` ignores the comment.
