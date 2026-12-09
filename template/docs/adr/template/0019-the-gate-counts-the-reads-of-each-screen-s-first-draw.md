@@ -64,6 +64,10 @@ before anything renders. Only a draw shows all of them.
   is in the next round. `readsOf` gives each read its round. A first draw that reads has one round,
   and one that reads nothing has none. A budget names more in `rounds`, and says why in `because`.
   A count of requests alone passes a chain of reads that each wait for the last.
+- **Production measures each first draw.** The browser reports each navigation's requests,
+  rounds, bytes and time as a `first_draw` event, and the backend adds it to its metrics
+  ([0012](0012-traces-and-metrics-leave-over-otlp-to-a-collector-the-deployment-owns.md)). The
+  gate counts the draw against mocks. Only production shows how long it takes.
 - **A draw holds one row a page.** `readsOf` calls `pageAtMost(1)` from `src/mocks/pages.ts`
   before it draws. A screen that reads the next page by itself then reads one page for each row,
   and its count passes its budget, whatever the seed holds. At `PAGE_MAX` rows a page, the seed

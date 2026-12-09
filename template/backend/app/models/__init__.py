@@ -7,9 +7,13 @@ nothing, and `LAYERS` in `tests/models/layers.py` says what each other module ma
 
 from app.models.client_events import (
     MAX_CLIENT_EVENTS as MAX_CLIENT_EVENTS,
+    MAX_DRAW_MILLISECONDS as MAX_DRAW_MILLISECONDS,
+    MAX_DRAWN_BYTES as MAX_DRAWN_BYTES,
+    MAX_DRAWN_REQUESTS as MAX_DRAWN_REQUESTS,
     ClientEvent as ClientEvent,
     ClientEvents as ClientEvents,
     ErrorName as ErrorName,
+    FirstDraw as FirstDraw,
     RequestId as RequestId,
     RouteId as RouteId,
     Status as Status,

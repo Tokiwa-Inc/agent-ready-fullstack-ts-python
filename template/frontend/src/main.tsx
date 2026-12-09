@@ -2,9 +2,11 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider } from "@tanstack/react-router";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import { API_BASE_URL } from "@/api/base";
 import { AppProviders } from "@/app-providers";
 import { BUILD_FILE, followTheDeployedBuild } from "@/build";
-import { startClientEvents } from "@/client-events";
+import { startClientEvents, startFirstDraws } from "@/client-events";
+import { apiTimings, measureFirstDraws } from "@/first-draws";
 import { reloadOnceOnMissingChunk } from "@/missing-chunk";
 import { createQueryClient, followNavigations } from "@/query-client";
 import { router } from "@/router";
@@ -37,6 +39,13 @@ reloadOnceOnMissingChunk(window, () => sessionStorage, import.meta.url);
 
 const queryClient = createQueryClient(record);
 followNavigations(router, queryClient);
+measureFirstDraws({
+  router,
+  queryClient,
+  timings: apiTimings(new URL(API_BASE_URL, window.location.href), ["/client-events"]),
+  now: () => performance.now(),
+  send: startFirstDraws(window),
+});
 if (!import.meta.env.DEV) {
   followTheDeployedBuild({
     router,

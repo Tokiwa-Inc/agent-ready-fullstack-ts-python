@@ -8,7 +8,7 @@
     "/client-events": {
       "post": {
         "summary": "Record Client Events",
-        "description": "Failures the browser saw, written to this process's log. Public, and so untrusted:\n`ClientEvent` takes no free text. `docs/adr/template/0011`.",
+        "description": "Failures the browser saw, written to this process's log, and first draws, added to its\nmetrics when telemetry is on. Public, and so untrusted: no event takes free text.\n`docs/adr/template/0011` and `docs/adr/template/0019`.",
         "operationId": "record_client_events_client_events_post",
         "requestBody": {
           "content": {
@@ -619,7 +619,7 @@
               {
                 "type": "string",
                 "maxLength": 200,
-                "pattern": "^[A-Za-z0-9_$./-]+$"
+                "pattern": "^[A-Za-z0-9_$./(){}-]+$"
               },
               {
                 "type": "null"
@@ -675,7 +675,25 @@
         "properties": {
           "events": {
             "items": {
-              "$ref": "#/components/schemas/ClientEvent"
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/ClientEvent"
+                },
+                {
+                  "$ref": "#/components/schemas/FirstDraw"
+                }
+              ],
+              "discriminator": {
+                "propertyName": "kind",
+                "mapping": {
+                  "build": "#/components/schemas/ClientEvent",
+                  "caught": "#/components/schemas/ClientEvent",
+                  "first_draw": "#/components/schemas/FirstDraw",
+                  "mutation": "#/components/schemas/ClientEvent",
+                  "query": "#/components/schemas/ClientEvent",
+                  "uncaught": "#/components/schemas/ClientEvent"
+                }
+              }
             },
             "type": "array",
             "maxItems": 20,
@@ -766,6 +784,57 @@
         ],
         "title": "Failure",
         "description": "Why some work failed. It holds no text but the sentence its cause declares. A cause that\nthis build does not know, read from storage, is `Unknown`, and says `Internal`'s sentence."
+      },
+      "FirstDraw": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "first_draw",
+            "title": "Kind"
+          },
+          "route": {
+            "type": "string",
+            "maxLength": 200,
+            "pattern": "^[A-Za-z0-9_$./(){}-]+$",
+            "title": "Route"
+          },
+          "requests": {
+            "type": "integer",
+            "maximum": 1000.0,
+            "minimum": 0.0,
+            "title": "Requests"
+          },
+          "rounds": {
+            "type": "integer",
+            "maximum": 1000.0,
+            "minimum": 0.0,
+            "title": "Rounds"
+          },
+          "bytes": {
+            "type": "integer",
+            "maximum": 1073741824.0,
+            "minimum": 0.0,
+            "title": "Bytes"
+          },
+          "milliseconds": {
+            "type": "integer",
+            "maximum": 600000.0,
+            "minimum": 0.0,
+            "title": "Milliseconds"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind",
+          "route",
+          "requests",
+          "rounds",
+          "bytes",
+          "milliseconds"
+        ],
+        "title": "FirstDraw",
+        "description": "How one screen's first draw went in the browser: the requests to the API it sent, writes\nincluded, in how many rounds, the bytes of their answers, and the time from the start of the\nnavigation to the last answer. The browser reports a value past a bound as the bound.\nAnybody can post one: read it as a report, never as a measure of what the server did."
       },
       "HTTPValidationError": {
         "properties": {

@@ -11,7 +11,12 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from app.models import MAX_CLIENT_EVENTS
+from app.models import (
+    MAX_CLIENT_EVENTS,
+    MAX_DRAW_MILLISECONDS,
+    MAX_DRAWN_BYTES,
+    MAX_DRAWN_REQUESTS,
+)
 from app.routes import public
 from app.store import Database
 from tests.conftest import Logged
@@ -34,6 +39,17 @@ def client(logged: Logged, database: Database) -> Iterator[TestClient]:
     with TestClient(routed(public.router, database=database)) as fresh:
         logged()
         yield fresh
+
+
+def a_first_draw(**changed: Any) -> dict[str, Any]:
+    return {
+        "kind": "first_draw",
+        "route": "/widgets/$id",
+        "requests": 2,
+        "rounds": 1,
+        "bytes": 4200,
+        "milliseconds": 640,
+    } | changed
 
 
 def reported(lines: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -92,3 +108,32 @@ def test_a_batch_is_bounded_both_ways(client: TestClient, logged: Logged) -> Non
     too_many = [an_event()] * (MAX_CLIENT_EVENTS + 1)
     assert client.post("/client-events", json={"events": too_many}).status_code == 422
     assert reported(logged()) == []
+
+
+def test_a_first_draw_is_accepted_beside_a_failure_and_never_logged(
+    client: TestClient, logged: Logged
+) -> None:
+    answered = client.post("/client-events", json={"events": [a_first_draw(), an_event()]})
+
+    assert answered.status_code == 204
+    assert len(reported(logged())) == 1
+
+
+@pytest.mark.parametrize(
+    "refused",
+    [
+        pytest.param(a_first_draw(route=f"/widgets/{CANARY}"), id="free text in the route"),
+        pytest.param(a_first_draw(route=None), id="no route"),
+        pytest.param(a_first_draw(requests=-1), id="fewer than no requests"),
+        pytest.param(a_first_draw(rounds=MAX_DRAWN_REQUESTS + 1), id="rounds past the bound"),
+        pytest.param(a_first_draw(bytes=MAX_DRAWN_BYTES + 1), id="bytes past the bound"),
+        pytest.param(
+            a_first_draw(milliseconds=MAX_DRAW_MILLISECONDS + 1), id="a draw past the bound"
+        ),
+        pytest.param(a_first_draw(error="ApiError"), id="a field of a failure"),
+    ],
+)
+def test_a_first_draw_out_of_its_bounds_is_refused(
+    client: TestClient, refused: dict[str, Any]
+) -> None:
+    assert client.post("/client-events", json={"events": [refused]}).status_code == 422

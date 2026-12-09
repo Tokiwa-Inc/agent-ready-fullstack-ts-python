@@ -10,7 +10,7 @@ from fastapi import APIRouter, Query, Request, Response
 
 from app import log, reads
 from app.deps import database_of
-from app.models import ClientEvents, Reads
+from app.models import ClientEvent, ClientEvents, Reads
 from app.refusal import GroupTooLarge, responses
 
 router = APIRouter()
@@ -36,11 +36,16 @@ async def ready(request: Request) -> dict[str, str]:
 
 
 @router.post("/client-events", status_code=204)
-async def record_client_events(body: ClientEvents) -> Response:
-    """Failures the browser saw, written to this process's log. Public, and so untrusted:
-    `ClientEvent` takes no free text. `docs/adr/template/0011`."""
+async def record_client_events(request: Request, body: ClientEvents) -> Response:
+    """Failures the browser saw, written to this process's log, and first draws, added to its
+    metrics when telemetry is on. Public, and so untrusted: no event takes free text.
+    `docs/adr/template/0011` and `docs/adr/template/0019`."""
+    first_draws = request.app.state.first_draws
     for event in body.events:
-        log.client_event(event)
+        if isinstance(event, ClientEvent):
+            log.client_event(event)
+        elif first_draws is not None:
+            first_draws(event)
     return Response(status_code=204)
 
 
