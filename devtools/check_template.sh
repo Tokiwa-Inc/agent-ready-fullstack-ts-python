@@ -1948,6 +1948,33 @@ cp "$WORK/read-budgets.ts" "$BUDGETS"
 [ "$drawn" -ne 0 ] || fail "tests/slow/first-draw.test.tsx passed a first draw whose second read waits for the first answer, against a budget of two reads in one round"
 grep -q 'the first draw read in rounds:' "$WORK/step.log" \
     || { cat "$WORK/step.log" >&2; fail "tests/slow/first-draw.test.tsx failed a first draw whose second read waits for the first answer, but not on its rounds"; }
+cp "$BUDGETS" "$WORK/read-budgets.ts"
+python3 - "$TASK_LIST" "$ONE_READ" "$BUDGETS" "$ONE_BUDGET" <<'PY'
+import pathlib
+import sys
+
+tasks, line, budgets, budget = pathlib.Path(sys.argv[1]), sys.argv[2], pathlib.Path(sys.argv[3]), sys.argv[4]
+react = 'import { type FormEvent, useState } from "react";'
+text = tasks.read_text(encoding="utf-8")
+if react not in text:
+    sys.exit(f"{tasks} no longer imports what the late-read mutation edits")
+later = (
+    "  const [later, setLater] = useState(false);\n"
+    "  useEffect(() => {\n"
+    "    const timer = setTimeout(() => setLater(true), 40);\n"
+    "    return () => clearTimeout(timer);\n"
+    "  }, []);\n"
+    '  useInfiniteQuery({ ...TASK_PAGES, queryKey: ["tasks", "after"], initialPageParam: "3", enabled: later });'
+)
+text = text.replace(react, react.replace("useState", "useEffect, useState")).replace(line, f"{line}\n{later}")
+tasks.write_text(text, encoding="utf-8")
+budgets.write_text(budgets.read_text(encoding="utf-8").replace(budget, '  "/": { visit: "/", reads: 2, because: "it reads a second page a moment later" },'), encoding="utf-8")
+PY
+drawn=0
+pnpm -C frontend exec vitest run tests/slow/first-draw.test.tsx >"$WORK/step.log" 2>&1 || drawn=$?
+cp "$WORK/task-list.tsx" "$TASK_LIST"
+cp "$WORK/read-budgets.ts" "$BUDGETS"
+[ "$drawn" -eq 0 ] || { cat "$WORK/step.log" >&2; fail "tests/slow/first-draw.test.tsx put a read that starts later, and waits for no answer, in a round of its own. readsOf holds each answer until the draw is quiet, so a round is a step of cause, not of time"; }
 PARTS_FILE=frontend/src/api/parts.ts
 BOUNDED_LINE='export const BOUNDED_PARTS: readonly string[] = ["/tasks"];'
 grep -qxF "$BOUNDED_LINE" "$PARTS_FILE" || fail "$PARTS_FILE no longer says '$BOUNDED_LINE', so the bounded-part mutation tests nothing"

@@ -208,9 +208,9 @@ reason.
 _Avoid_: request limit, quota.
 
 **Round**:
-A read of a first draw is in round 1 when no other read of the draw has its answer as it starts.
-Otherwise it is in the round after the highest round that has an answer. A first draw that reads
-is one round.
+The reads of a first draw that start before the answers of the round before: `readsOf` holds
+each answer until the draw is quiet, then answers the round at once. A first draw that reads is one
+round.
 _Avoid_: waterfall, wave, hop.
 
 **Part**:

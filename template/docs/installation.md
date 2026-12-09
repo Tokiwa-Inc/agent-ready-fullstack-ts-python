@@ -1595,6 +1595,12 @@ What to expect, because it is not all free:
     `invalidateSourcesForServerEvent` instead, and drop the map.
   [adr/template/0030](adr/template/0030-server-events-merge-and-share-a-read-budget.md) says why.
 
+- **From 0.147.0 a round of a first draw is a step of cause.** `readsOf` holds each answer until
+  the draw is quiet, so a read that needs no answer stays in its round however late its component
+  mounts. A budget's `rounds` is then the same on every run. After the update, run
+  `tests/slow/first-draw.test.tsx`, and lower each `rounds` it reports as too high. With
+  `example_resource: false`, an update no longer writes `e2e/mock.spec.ts`.
+
 **If you deleted an entry from `ddl.py`, read this before updating.** Deleting one used to be
 silent. It is not any more: every database that applied that entry reports a key your build no
 longer carries. The `serving` log line names the key, and `make schema` refuses to forget it.

@@ -60,8 +60,11 @@ before anything renders. Only a draw shows all of them.
   names it, so a new one shows in the project's own file, where a reviewer sees it, as a higher
   `reads` does. A path the draw stops reading fails until the budget drops it. `openapi.json` names
   no largest size over the default limit.
-- **A first draw is one round.** A read that starts after another read of the draw has its answer
-  is in the next round. `readsOf` gives each read its round. A first draw that reads has one round,
+- **A first draw is one round.** `readsOf` holds the answer of each read until the draw has
+  started no request for 150 ms, then answers them all at once. A read that starts after that is
+  in the next round. So a round is one step of cause: a read that needs no answer stays in its
+  round however late its component mounts, and a read that needs one is in the next round however
+  fast the mock answers. A first draw that reads has one round,
   and one that reads nothing has none. A budget names more in `rounds`, and says why in `because`.
   A count of requests alone passes a chain of reads that each wait for the last.
 - **Production measures each first draw.** The browser reports each navigation's requests,
@@ -95,7 +98,8 @@ before anything renders. Only a draw shows all of them.
   answers fails `tests/setup.ts`, which waits for each request a test starts.
 - **`devtools/check_template.sh` holds the count to its purpose.** It adds a second query to
   `TaskList` that waits for the first answer, and expects the test to fail on the count. With a
-  budget of two reads, it expects the same draw to fail on its rounds. It drops `/tasks` from
+  budget of two reads, it expects the same draw to fail on its rounds, and a read that starts
+  40 ms later and needs no answer to pass in one round. It drops `/tasks` from
   `BOUNDED_PARTS`, and expects the draw to fail on that path. 0029 names its other mutations.
 
 ## Considered options
@@ -127,7 +131,7 @@ before anything renders. Only a draw shows all of them.
   route, has no budget.
 - A child that waits more than 150 ms before it reads, for example behind `React.lazy`, does not
   count.
-- A read that starts after any answer of the draw is in the next round, also when it does not use
-  that answer. In a browser it is a round trip after that answer too.
+- A read that starts after the answers of a round, but does not use them, counts in the next
+  round. Each round adds 150 ms to the draw in the gate.
 - The count does not see a section the person opens later. Such a section reads its own data, and
   the rule allows that.

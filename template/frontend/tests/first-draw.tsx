@@ -6,6 +6,7 @@ import {
   rootRouteId,
 } from "@tanstack/react-router";
 import { act, getConfig, render } from "@testing-library/react";
+import { http } from "msw";
 import { API_BASE_URL } from "@/api/base";
 import { patternOf } from "@/api/client";
 import { BOUNDED_PARTS } from "@/api/parts";
@@ -96,36 +97,53 @@ function flushed(): Promise<void> {
   return act(() => new Promise<void>((resolve) => setTimeout(resolve, FLUSH_MS)));
 }
 
+function phaseOf(
+  visited: AppRouter,
+  queryClient: QueryClient,
+  recorder: Recorder,
+): "waiting" | "idle" | "busy" {
+  const { size } = recorder.open;
+  if (recorder.held() > 0 && size === recorder.held()) return "waiting";
+  const idle =
+    visited.state.status === "idle" &&
+    !visited.state.isLoading &&
+    queryClient.isFetching() === 0 &&
+    size === 0;
+  return idle ? "idle" : "busy";
+}
+
 async function settled(
   visited: AppRouter,
   visit: string,
   queryClient: QueryClient,
-  open: Map<string, string>,
+  recorder: Recorder,
   failures: unknown[],
 ): Promise<void> {
   const patience = getConfig().asyncUtilTimeout;
   const started = performance.now();
-  let quietSince: number | undefined;
+  let begun = -1;
+  let quietSince = started;
   for (;;) {
     await flushed();
     const failure = failureOf(visited, visit, failures);
     if (failure !== undefined) {
       throw failure;
     }
-    const quiet =
-      visited.state.status === "idle" &&
-      !visited.state.isLoading &&
-      queryClient.isFetching() === 0 &&
-      open.size === 0;
+    const phase = phaseOf(visited, queryClient, recorder);
     const now = performance.now();
-    quietSince = quiet ? (quietSince ?? now) : undefined;
-    if (quietSince !== undefined && now - quietSince >= QUIET_MS) {
-      return;
+    if (recorder.begun() !== begun || phase === "busy") {
+      begun = recorder.begun();
+      quietSince = now;
+    }
+    if (now - quietSince >= QUIET_MS) {
+      if (phase === "idle") return;
+      recorder.release();
+      quietSince = now;
     }
     if (now - started > patience) {
       throw new Error(
         `the draw did not settle: router ${visited.state.status}, ` +
-          `${queryClient.isFetching()} queries fetching, open: ${[...open.values()].join(", ")}`,
+          `${queryClient.isFetching()} queries fetching, open: ${[...recorder.open.values()].join(", ")}`,
       );
     }
   }
@@ -133,6 +151,9 @@ async function settled(
 
 type Recorder = {
   open: Map<string, string>;
+  begun: () => number;
+  held: () => number;
+  release: () => void;
   takeReads: () => DrawnRead[];
   stop: () => void;
 };
@@ -146,12 +167,44 @@ function readOf(url: URL, api: string, round: number): DrawnRead {
   return { line: `GET ${url.pathname}${url.search}`, urls: [relative], round };
 }
 
+type Holder = {
+  count: () => number;
+  releases: () => number;
+  release: () => void;
+  restart: () => void;
+};
+
+function holdAnswers(api: string, open: Map<string, string>): Holder {
+  let held: (() => void)[] = [];
+  let releases = 0;
+  server.use(
+    http.get(/.*/, async ({ request, requestId }) => {
+      if (request.url.startsWith(api) && open.has(requestId)) {
+        await new Promise<void>((resolve) => held.push(resolve));
+      }
+    }),
+  );
+  return {
+    count: () => held.length,
+    releases: () => releases,
+    release: () => {
+      const answering = held;
+      held = [];
+      releases += 1;
+      for (const answer of answering) answer();
+    },
+    restart: () => {
+      releases = 0;
+    },
+  };
+}
+
 function recordRequests(streams: readonly RegExp[], failures: unknown[]): Recorder {
   const api = new URL(API_BASE_URL, window.location.href).href;
   const open = new Map<string, string>();
   const reads: DrawnRead[] = [];
-  const rounds = new Map<string, number>();
-  let answeredRound = 0;
+  const holder = holdAnswers(api, open);
+  let begun = 0;
   const pathOf = (request: Request) => `${request.method} ${new URL(request.url).pathname}`;
 
   const started = ({ request, requestId }: RequestEvent) => {
@@ -159,10 +212,9 @@ function recordRequests(streams: readonly RegExp[], failures: unknown[]): Record
       return;
     }
     open.set(requestId, pathOf(request));
+    begun += 1;
     if (request.method === "GET" && request.url.startsWith(api)) {
-      const read = readOf(new URL(request.url), api, answeredRound + 1);
-      rounds.set(requestId, read.round);
-      reads.push(read);
+      reads.push(readOf(new URL(request.url), api, holder.releases() + 1));
     }
   };
   const ended = ({ requestId }: { requestId: string }) => {
@@ -171,9 +223,7 @@ function recordRequests(streams: readonly RegExp[], failures: unknown[]): Record
   const unanswered = ({ request }: RequestEvent) => {
     failures.push(new Error(`no handler in src/mocks answers ${pathOf(request)}`));
   };
-  const answered = ({ request, requestId, response }: ResponseEvent) => {
-    const round = rounds.get(requestId);
-    if (round !== undefined) answeredRound = Math.max(answeredRound, round);
+  const answered = ({ request, response }: ResponseEvent) => {
     if (response.status >= 400) {
       failures.push(new Error(`${pathOf(request)} answered ${response.status}`));
     }
@@ -188,12 +238,15 @@ function recordRequests(streams: readonly RegExp[], failures: unknown[]): Record
   }
   return {
     open,
+    begun: () => begun,
+    held: holder.count,
+    release: holder.release,
     takeReads: () => {
-      answeredRound = 0;
-      rounds.clear();
+      holder.restart();
       return reads.splice(0);
     },
     stop: () => {
+      holder.release();
       server.events.removeListener("request:start", started);
       server.events.removeListener("request:unhandled", unanswered);
       server.events.removeListener("response:mocked", answered);
@@ -217,7 +270,6 @@ export async function readsOf(visit: string, streams: readonly RegExp[]): Promis
   });
   const stopFollowing = followNavigations(visited, queryClient);
   const recorder = recordRequests(streams, failures);
-  const { open } = recorder;
   try {
     const drawn = render(
       <QueryClientProvider client={queryClient}>
@@ -228,11 +280,11 @@ export async function readsOf(visit: string, streams: readonly RegExp[]): Promis
       { onCaughtError: (error) => failures.push(error) },
     );
     try {
-      await settled(visited, visit, queryClient, open, failures);
+      await settled(visited, visit, queryClient, recorder, failures);
       const firstDraw = recorder.takeReads();
       focusManager.setFocused(false);
       focusManager.setFocused(true);
-      await settled(visited, visit, queryClient, open, failures);
+      await settled(visited, visit, queryClient, recorder, failures);
       const landed = visited.state.matches.at(-1);
       if (landed === undefined || landed.routeId === rootRouteId) {
         throw new Error(`${visit} matches no screen`);
