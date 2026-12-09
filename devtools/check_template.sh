@@ -1955,9 +1955,31 @@ PY
 drawn=0
 pnpm -C frontend exec vitest run tests/slow/first-draw.test.tsx >"$WORK/step.log" 2>&1 || drawn=$?
 cp "$WORK/parts.ts" "$PARTS_FILE"
-[ "$drawn" -ne 0 ] || fail "tests/slow/first-draw.test.tsx passed a first draw that reads /tasks when /tasks is no part with a page or a largest size"
-grep -q 'not a part with a page or a largest size' "$WORK/step.log" \
+[ "$drawn" -ne 0 ] || fail "tests/slow/first-draw.test.tsx passed a first draw that reads /tasks when /tasks is no bounded part"
+{ grep -q 'paths that are no bounded part' "$WORK/step.log" && grep -qF '"/tasks"' "$WORK/step.log"; } \
     || { cat "$WORK/step.log" >&2; fail "tests/slow/first-draw.test.tsx failed a first draw that reads a path that is no bounded part, but not on that path"; }
+python3 - "$WORK/parts-fixture.json" <<'PY'
+import json
+import pathlib
+import sys
+
+
+def answering(schema, **extra):
+    return {"get": {"responses": {"200": {"content": {"application/json": {"schema": schema}}}}, **extra}}
+
+
+page = {"type": "object", "properties": {"rows": {"type": "array"}, "next": {"type": "string"}}}
+whole = {"type": "object", "properties": {"rows": {"type": "array"}}}
+pathlib.Path(sys.argv[1]).write_text(json.dumps({"paths": {
+    "/paged": answering(page, **{"x-part": True}),
+    "/sized": answering(whole, **{"x-part": True, "x-largest-size": 100}),
+    "/neither": answering(whole, **{"x-part": True}),
+    "/reads": {"get": {"parameters": [{"name": "part", "schema": {"maxItems": 4}}]}},
+}}))
+PY
+node frontend/devtools/parts.mjs "$WORK/parts-fixture.json" "$WORK/parts-fixture.ts"
+grep -qxF 'export const BOUNDED_PARTS: readonly string[] = ["/paged","/sized"];' "$WORK/parts-fixture.ts" \
+    || { cat "$WORK/parts-fixture.ts" >&2; fail "devtools/parts.mjs does not count a part that answers a page, and a part with a largest size, each as bounded, and no other"; }
 python3 - "$TASK_LIST" <<'PY'
 import pathlib
 import sys

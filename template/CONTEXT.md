@@ -264,7 +264,8 @@ _Avoid_: hard limit, cap.
 
 **Largest size**:
 The most bytes an answer can take, worked out from its schema before the app runs. `openapi.json`
-names it on each operation as `x-largest-size`. The gate holds it under the default limit.
+names it as `x-largest-size` on each operation whose answers fit the default limit. The gate holds
+it under the default limit.
 `docs/adr/template/0028`.
 _Avoid_: worst case, maximum size.
 

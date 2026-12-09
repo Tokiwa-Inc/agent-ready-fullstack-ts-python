@@ -37,7 +37,7 @@ test.each(Object.entries(readBudgets))(
     );
     expect(
       notBoundedPartsOf(firstDraw),
-      `the first draw read paths that are not a part with a page or a largest size:\n${linesOf(firstDraw)}`,
+      `the first draw read paths that are no bounded part:\n${linesOf(firstDraw)}`,
     ).toEqual(notBoundedPartsIn(budget));
     expect(afterFocus.length, `a focus read:\n${linesOf(afterFocus)}`).toBeLessThanOrEqual(
       budget.reads,

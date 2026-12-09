@@ -57,8 +57,9 @@ before anything renders. Only a draw shows all of them.
   size is the `x-largest-size` of the operation. Each lone read of a first draw and each part of
   each `GET /reads` must be one. A budget names each path that is not one in `notBoundedParts`, and
   says why in `because`. The list is exact. A path the draw starts to read fails until the budget
-  names it, so a new one shows in the project's own file. A path the draw stops reading fails
-  until the budget drops it.
+  names it, so a new one shows in the project's own file, where a reviewer sees it, as a higher
+  `reads` does. A path the draw stops reading fails until the budget drops it. A largest size
+  counts only when it fits the default limit: `openapi.json` names no other.
 - **A first draw is one round.** A read that starts after another read of the draw has its answer
   is in the next round. `readsOf` gives each read its round. A first draw that reads has one round,
   and one that reads nothing has none. A budget names more in `rounds`, and says why in `because`.
@@ -102,7 +103,6 @@ before anything renders. Only a draw shows all of them.
   `openapi.json` carries the size that the backend worked out.
 - **A helper that each route's `loader` calls with its reads.** It sets how a screen is written,
   not what its draw sends. The count checks the draw.
-
 - **A Playwright spec that visits each route.** It counts in a real browser. The gate runs no
   browser, so the spec would run nowhere.
 - **A conformance rule that allows a fetching query only in a route or in `src/api/`.** It

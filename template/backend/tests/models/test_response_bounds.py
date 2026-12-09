@@ -8,7 +8,7 @@ from typing import Final
 
 import pytest
 
-from app.largest_size import LARGEST_SIZE, Schemas, Unbounded, answered, largest
+from app.largest_size import LARGEST_SIZE, Schemas, Unbounded, answered, largest, named
 from app.main import create_app
 from app.models import Failure
 from app.response_limits import DEFAULT_BYTES
@@ -64,6 +64,17 @@ def test_the_contract_names_the_largest_size_of_each_answer_that_has_one() -> No
 
     assert paths["/tasks"]["get"][LARGEST_SIZE] > 0
     assert LARGEST_SIZE not in paths["/jobs/{id}"]["get"]
+
+
+def test_the_contract_names_no_largest_size_over_the_default_limit() -> None:
+    wide = {"type": "array", "maxItems": DEFAULT_BYTES, "items": SMALL}
+    answer = {"responses": {"200": {"content": {"application/json": {"schema": wide}}}}}
+    fits = {"responses": {"200": {"content": {"application/json": {"schema": SMALL}}}}}
+
+    spec = named({"paths": {"/wide": {"get": answer}, "/fits": {"get": fits}}})
+
+    assert LARGEST_SIZE not in spec["paths"]["/wide"]["get"]
+    assert spec["paths"]["/fits"]["get"][LARGEST_SIZE] == 8
 
 
 def test_an_answer_that_holds_a_failure_has_a_largest_size() -> None:

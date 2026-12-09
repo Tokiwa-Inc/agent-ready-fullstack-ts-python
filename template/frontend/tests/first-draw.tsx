@@ -16,7 +16,7 @@ import { createQueryClient, followNavigations } from "@/query-client";
 import { router } from "@/router";
 
 export type ReadBudget =
-  | { visit: string; reads: 1; lands?: string }
+  | { visit: string; reads: 1; rounds?: never; notBoundedParts?: never; lands?: string }
   | {
       visit: string;
       reads: number;
@@ -171,7 +171,7 @@ function recordRequests(streams: readonly RegExp[], failures: unknown[]): Record
   const unanswered = ({ request }: RequestEvent) => {
     failures.push(new Error(`no handler in src/mocks answers ${pathOf(request)}`));
   };
-  const refused = ({ request, requestId, response }: ResponseEvent) => {
+  const answered = ({ request, requestId, response }: ResponseEvent) => {
     const round = rounds.get(requestId);
     if (round !== undefined) answeredRound = Math.max(answeredRound, round);
     if (response.status >= 400) {
@@ -182,7 +182,7 @@ function recordRequests(streams: readonly RegExp[], failures: unknown[]): Record
 
   server.events.on("request:start", started);
   server.events.on("request:unhandled", unanswered);
-  server.events.on("response:mocked", refused);
+  server.events.on("response:mocked", answered);
   for (const event of ending) {
     server.events.on(event, ended);
   }
@@ -196,7 +196,7 @@ function recordRequests(streams: readonly RegExp[], failures: unknown[]): Record
     stop: () => {
       server.events.removeListener("request:start", started);
       server.events.removeListener("request:unhandled", unanswered);
-      server.events.removeListener("response:mocked", refused);
+      server.events.removeListener("response:mocked", answered);
       for (const event of ending) {
         server.events.removeListener(event, ended);
       }

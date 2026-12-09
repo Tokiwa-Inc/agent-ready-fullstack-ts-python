@@ -1,15 +1,18 @@
 """The largest size of an answer: the most bytes it can take, worked out from its schema before the
-app runs. `openapi.json` names it on each operation as `x-largest-size`, so the frontend can tell
-a part that has one. `docs/adr/template/0028`.
+app runs. `openapi.json` names it on each operation whose answers fit the default limit, as
+`x-largest-size`. `docs/adr/template/0028`.
 """
 
 import json
 from collections.abc import Iterator
 from typing import Any, Final
 
+from app.response_limits import DEFAULT_BYTES
+
 LARGEST_SIZE: Final = "x-largest-size"
 """The extension on an operation that names the largest size of its successful answers. An
-operation with an answer that has no largest size does not carry it."""
+operation with an answer that has no largest size, or one over `DEFAULT_BYTES`, does not carry
+it."""
 
 NUMBER_BYTES: Final = 24
 """The most bytes a JSON number takes: a 64-bit integer, or a float as Python writes one."""
@@ -102,7 +105,8 @@ def answered(operation: Schemas) -> Iterator[Schemas]:
 
 def named(spec: Schemas) -> Schemas:
     """`spec`, with `x-largest-size` on each operation whose successful answers each have a
-    largest size: the largest of them. Changes `spec` in place, and answers it."""
+    largest size: the largest of them, when it fits `DEFAULT_BYTES`. Changes `spec` in place, and
+    answers it."""
     schemas = spec.get("components", {}).get("schemas", {})
     for operations in spec["paths"].values():
         for operation in operations.values():
@@ -112,6 +116,6 @@ def named(spec: Schemas) -> Schemas:
                 ]
             except Unbounded:
                 continue
-            if sizes:
+            if sizes and max(sizes) <= DEFAULT_BYTES:
                 operation[LARGEST_SIZE] = max(sizes)
     return spec
