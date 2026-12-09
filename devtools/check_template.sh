@@ -988,6 +988,8 @@ need_grep 'reuseExistingServer: false' frontend/playwright.config.ts "Playwright
 need_grep '^dist-e2e/$' .gitignore
 need_grep 'frontend/dist-e2e' Makefile "make clean must remove the prebuilt mock E2E directory alongside frontend/dist."
 need_grep 'VITE_CACHE_DIR' frontend/vite.config.ts "build-e2e and build run side by side only when Vite cache dirs stay separate."
+need_grep '"build:e2e": "VITE_MOCK_MOVES=held ' frontend/package.json "An end-to-end bundle that runs the mock clock on time lets a spec race a mock move (docs/adr/template/0041)."
+need_grep 'build:e2e' Makefile "make build-e2e must build the bundle that holds the mock clock."
 need_grep 'dist-e2e' frontend/playwright.config.ts "e2e mock builds must stay out of frontend/dist."
 need_grep 'E2E_PREBUILT' frontend/playwright.config.ts
 need_grep '"!dist-e2e/\*\*"' frontend/biome.json "lint must ignore the prebuilt mock E2E directory."
@@ -1150,7 +1152,8 @@ need_only f docs/adr/template \
     0037-the-work-that-a-write-starts-does-not-grow-with-the-tenant-s-rows.md \
     0038-each-query-keeps-its-own-copy-and-a-render-plans-for-two-reads-that-disagree.md \
     0039-transaction-pooling-keeps-sessions-unpinned.md \
-    0040-a-pooled-connection-carries-no-session-state.md
+    0040-a-pooled-connection-carries-no-session-state.md \
+    0041-a-test-holds-the-mock-clock-and-changes-a-mock-answer-through-msw.md
 
 echo "==> assert tenant isolation is wired, not just described"
 need_grep 'FORCE ROW LEVEL SECURITY' deploy/schema.sql "Under ENABLE alone, a table's owner bypasses its own policies and reads every row."
@@ -1262,8 +1265,11 @@ need frontend/devtools/composition.mjs
 need frontend/tests/devtools/composition.test.ts "The table holds the composition rules to what Tailwind generates"
 need frontend/devtools/file-length.mjs
 need frontend/tests/devtools/file-length.test.ts
+need frontend/devtools/seams.mjs
+need frontend/tests/devtools/seams.test.ts
 need_grep 'devtools/complexity.mjs' frontend/package.json
 need_grep 'devtools/file-length.mjs' frontend/package.json
+need_grep 'devtools/seams.mjs' frontend/package.json
 need_grep 'devtools/conformance.mjs' frontend/package.json
 need_grep '"strict": true' frontend/tsconfig.json
 need_grep 'noUncheckedIndexedAccess' frontend/tsconfig.json
@@ -2052,17 +2058,17 @@ playwright_cmd() {
     )
 }
 cmd_default="$(playwright_cmd "")"
-printf '%s\n' "$cmd_default" | grep -q 'pnpm build:mock --base="/preview/" --outDir dist-e2e' \
+printf '%s\n' "$cmd_default" | grep -q 'pnpm build:e2e --base="/preview/" --outDir dist-e2e' \
     || fail "playwright webServer.command without E2E_PREBUILT was: $cmd_default"
 cmd_prebuilt="$(playwright_cmd 1)"
 printf '%s\n' "$cmd_prebuilt" | grep -q '^pnpm preview --base="/preview/" --outDir dist-e2e ' \
     || fail "playwright webServer.command with E2E_PREBUILT=1 was: $cmd_prebuilt"
-if printf '%s\n' "$cmd_prebuilt" | grep -q 'build:mock'; then
-    fail "E2E_PREBUILT=1 still ran build:mock when dist-e2e/index.html existed: $cmd_prebuilt"
+if printf '%s\n' "$cmd_prebuilt" | grep -q 'build:e2e'; then
+    fail "E2E_PREBUILT=1 still ran build:e2e when dist-e2e/index.html existed: $cmd_prebuilt"
 fi
 rm -rf frontend/dist-e2e
 cmd_missing="$(playwright_cmd 1)"
-printf '%s\n' "$cmd_missing" | grep -q 'pnpm build:mock --base="/preview/" --outDir dist-e2e' \
+printf '%s\n' "$cmd_missing" | grep -q 'pnpm build:e2e --base="/preview/" --outDir dist-e2e' \
     || fail "E2E_PREBUILT=1 did not fall back to building when dist-e2e was absent: $cmd_missing"
 
 echo "==> the secret scan passes the project and refuses a planted token"

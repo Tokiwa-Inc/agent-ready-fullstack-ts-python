@@ -1,7 +1,8 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup, configure } from "@testing-library/react";
-import { afterAll, afterEach, beforeAll, expect, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, vi } from "vitest";
 import { resetMockState } from "@/mocks/handlers";
+import { holdMockMoves, runMockMovesOnTime } from "@/mocks/mock-clock";
 import { server } from "@/mocks/node";
 import { releaseEveryHeldRequest } from "./held.ts";
 
@@ -33,6 +34,10 @@ beforeAll(() => {
   }
 });
 
+beforeEach(() => {
+  if (!againstLiveBackend) holdMockMoves();
+});
+
 afterEach(async () => {
   cleanup();
   if (!againstLiveBackend) {
@@ -55,6 +60,7 @@ afterEach(async () => {
 });
 
 afterAll(() => {
+  runMockMovesOnTime();
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();

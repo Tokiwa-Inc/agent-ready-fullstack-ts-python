@@ -178,7 +178,7 @@ build:
 	pnpm -C frontend build
 
 build-e2e:
-	VITE_CACHE_DIR=node_modules/.vite-e2e pnpm -C frontend build:mock --base="/preview/" --outDir dist-e2e
+	VITE_CACHE_DIR=node_modules/.vite-e2e pnpm -C frontend build:e2e --base="/preview/" --outDir dist-e2e
 
 upgrade:
 	pnpm -C frontend update --latest

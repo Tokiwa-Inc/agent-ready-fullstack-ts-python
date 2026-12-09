@@ -9,6 +9,8 @@ detail behind them and behind the rules the gates enforce.
 frontend/
   src/api/            the contract: base.ts, client.ts, types.ts, schema.ts and parts.ts (generated)
   src/mocks/          the second implementation of that contract -- permanent, not a scaffold
+  src/mocks/mock-clock.ts the only time the mock layer reads or waits on
+  src/mocks/seam.ts   what a spec reaches in mock mode: the worker, http and the clock
   src/components/     UI; ui/ is vendored shadcn, primitives/ is yours
   src/index.css       the @theme block, and the theme utilities
   src/router.tsx      routes
@@ -22,11 +24,28 @@ frontend/
   tests/signed-in.ts  how the read-budget test signs in -- yours
   e2e/                Playwright; *.live.spec.ts needs a running backend
   e2e/signed-in.ts    how a live spec signs in -- yours
+  e2e/mock.ts         how a spec changes a mock answer and moves mock time
   devtools/           the frontend's own gates, and the scanner they share
 ```
 
 `src/mocks/` is the fixture layer every component test runs against. Keep it when the backend
 feels real enough.
+
+**A test holds every clock it waits on.** The mock layer reads and waits on time only through
+`src/mocks/mock-clock.ts`. Each component test and each end-to-end spec holds that clock, so a
+mock move ends only when the test says so: `mockTimePasses(ms)` for one step, `mockMovesFinish()`
+for every move. A spec reaches the clock through `mockTimePasses` in `e2e/mock.ts`, and finishes
+each move with `mockChanges(page, (seam) => seam.moves.finish(), null)`. `make dev-frontend` runs
+the clock on time.
+
+**A spec changes a mock answer through MSW.** `mockChanges` runs a change on the open page, and
+`mockChangesFromTheStart` runs it before the worker starts. The change calls
+`seam.worker.use(seam.http.get(...))`. The worker answers `/reads` from its own handlers, so the
+change reaches a read alone and a read inside a group. A change is sent to the page as text, so it
+uses only `seam` and the value it is given. `pnpm run seams` refuses a replacement of
+`window.fetch`, a sleep, a route in a mock spec, and a timer or a clock read in `src/mocks/`
+outside the clock. [adr/template/0041](adr/template/0041-a-test-holds-the-mock-clock-and-changes-a-mock-answer-through-msw.md)
+says why.
 
 Test files in one worker share their modules and one jsdom window. `vitest.config.ts` sets
 `isolate: false`. Without it, each file loads again the modules that `tests/setup.ts` imports.

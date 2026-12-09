@@ -35,7 +35,7 @@ export default defineConfig({
     // decides which path those assets are actually served from.
     command: E2E_PREBUILT
       ? PREVIEW_COMMAND
-      : `pnpm build:mock --base="${BASE_PATH}" --outDir ${E2E_OUT_DIR} && ${PREVIEW_COMMAND}`,
+      : `pnpm build:e2e --base="${BASE_PATH}" --outDir ${E2E_OUT_DIR} && ${PREVIEW_COMMAND}`,
     url: `http://localhost:${PORT}${BASE_PATH}`,
     // Never reuse a server this run did not start. Playwright only checks that
     // *something* answers on the URL, not that it is this build, so any other app
