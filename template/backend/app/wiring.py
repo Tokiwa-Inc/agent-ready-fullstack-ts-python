@@ -76,7 +76,7 @@ from app.identity.shared import SENTINEL_TENANT
 from app.migrate import OWNER_URL_ENV
 from app.store import Database
 from app.store.budget import TEMPLATE_IN_PROCESS, Draws
-from app.store.conn import SCHEMA_ENV, same_target
+from app.store.conn import SCHEMA_ENV, resolve_schema, same_target
 from app.store.memory import MemoryDatabase
 from app.store.pg import Pooling, PostgresDatabase
 from app.store.timeouts import SMALLEST_BOUND, TIMEOUTS, Timeouts
@@ -606,16 +606,24 @@ def build(
     resolved_draws = _resolve_draws(
         listens=listens, draws=draws, pooling=pooling, pool_size=pool_size
     )
+    schema = os.environ.get(SCHEMA_ENV)
     return PostgresDatabase(
         dsn=dsn,
-        schema=os.environ.get(SCHEMA_ENV),
+        schema=schema,
         draws=resolved_draws,
         kinds=jobs.kinds,
         timeouts=build_timeouts(serves_requests=serves_requests),
         enforced=build_unit_of_work_enforced(),
         pooling=pooling,
         listen_dsn=listen_dsn,
+        application_name=application_name(schema, serves_requests=serves_requests),
     )
+
+
+def application_name(schema: str | None, *, serves_requests: bool) -> str:
+    """What each connection of this process names itself to Postgres: the schema, then `web`
+    for a process that answers HTTP requests or `worker` for one that does not."""
+    return f"{resolve_schema(schema)} {'web' if serves_requests else 'worker'}"
 
 
 def build_unit_of_work_enforced() -> bool:

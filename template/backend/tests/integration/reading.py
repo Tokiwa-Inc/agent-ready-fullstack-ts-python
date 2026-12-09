@@ -38,7 +38,10 @@ _SERVING: ContextVar[bool] = ContextVar("serving_a_request", default=False)
 
 
 def is_bookkeeping(query: str) -> bool:
-    """Whether `query` is a transaction-scoped `SET LOCAL` statement that `Count.asked` skips."""
+    """Whether `query` is the statement that sets a transaction's scope, in either form, which
+    `Count.asked` skips."""
+    if query.startswith("SELECT set_config("):
+        return f"set_config('{TENANT_GUC}', " in query
     return query.startswith("SET LOCAL ") and (
         f"SET LOCAL {TENANT_GUC} = " in query or "SET LOCAL search_path TO " in query
     )
@@ -170,7 +173,11 @@ def counted_here() -> Generator[None]:
 async def opened(where: Provisioned) -> AsyncGenerator[PostgresDatabase]:
     """A database on `where`, with the template's kinds of job and the contract's, closed after."""
     database = PostgresDatabase(
-        dsn=where.app_dsn, schema=where.schema, draws=ONE_PROCESS, kinds=with_contract_kinds
+        check_each_return=True,
+        dsn=where.app_dsn,
+        schema=where.schema,
+        draws=ONE_PROCESS,
+        kinds=with_contract_kinds,
     )
     try:
         yield database

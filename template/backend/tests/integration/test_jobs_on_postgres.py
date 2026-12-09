@@ -123,6 +123,7 @@ async def opened(
 
     def opening(handler: Run) -> PostgresDatabase:
         database = PostgresDatabase(
+            check_each_return=True,
             dsn=provisioned.app_dsn,
             schema=provisioned.schema,
             draws=ONE_PROCESS,
@@ -281,6 +282,7 @@ async def test_a_job_of_a_kind_that_a_later_build_retires_is_dead_and_does_not_r
     key = "its kind is retired"
     asked = await opened(starts_and_waits).jobs(SENTINEL_TENANT).ask(A_KIND, {"key": key})
     retiring = PostgresDatabase(
+        check_each_return=True,
         dsn=provisioned.app_dsn,
         schema=provisioned.schema,
         draws=ONE_PROCESS,
@@ -531,6 +533,7 @@ async def quickly(provisioned: Provisioned) -> AsyncIterator[QuicklyOpened]:
 
     def opening(handler: Callable[[PostgresDatabase], Run]) -> PostgresDatabase:
         database = PostgresDatabase(
+            check_each_return=True,
             dsn=provisioned.app_dsn,
             schema=provisioned.schema,
             draws=ONE_PROCESS,
@@ -746,6 +749,7 @@ async def test_a_worker_in_another_process_ends_a_job_that_this_process_asked_fo
     provisioned: Provisioned,
 ) -> None:
     database = PostgresDatabase(
+        check_each_return=True,
         dsn=provisioned.app_dsn,
         schema=provisioned.schema,
         draws=ONE_PROCESS,
@@ -963,6 +967,7 @@ async def test_a_worker_stopped_by_sigterm_returns_its_in_flight_claim(
     provisioned: Provisioned,
 ) -> None:
     database = PostgresDatabase(
+        check_each_return=True,
         dsn=provisioned.app_dsn,
         schema=provisioned.schema,
         draws=ONE_PROCESS,

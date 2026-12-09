@@ -315,7 +315,11 @@ async def a_postgres_database(where: Provisioned) -> Any:
     from app.store.pg import PostgresDatabase
 
     database = PostgresDatabase(
-        dsn=where.app_dsn, schema=where.schema, draws=ONE_PROCESS, kinds=kinds
+        dsn=where.app_dsn,
+        schema=where.schema,
+        draws=ONE_PROCESS,
+        kinds=kinds,
+        check_each_return=True,
     )
     await database.check()
     return database

@@ -31,6 +31,7 @@ from app.store.pg import (
     ConnectionRefused,
     Pool,
     PostgresDatabase,
+    SessionStateKept,
 )
 from app.store.timeouts import TIMEOUTS, Timeouts
 from app.units import Need
@@ -65,6 +66,7 @@ async def sized(provisioned: Provisioned) -> AsyncIterator[Sized]:
             kinds=kinds,
             timeouts=timeouts,
             min_size=size,
+            check_each_return=True,
         )
         opened.append(database)
         return database
@@ -153,7 +155,7 @@ async def test_a_request_that_finds_every_connection_in_use_waits_then_raises(
 ) -> None:
     database = one_connection_under(Timeouts(acquire=SHORT))
     timed: list[float] = []
-    database.time_waits(timed.append)
+    database.time_waits(lambda seconds, _holder: timed.append(seconds))
 
     async with database.lent():
         started = time.monotonic()
@@ -182,17 +184,17 @@ async def test_a_store_call_sets_the_tenant_and_who_acts_in_one_statement(
         sent.clear()
         _ = await store.list(None)
 
-    local_sets = [q for q in sent if q.startswith(f"SET LOCAL {TENANT_GUC} = ")]
+    local_sets = [q for q in sent if f"set_config('{TENANT_GUC}', " in q]
     assert len(sent) == 5, sent
     assert len(local_sets) == 1, sent
-    assert all(f"SET LOCAL {name} = " in local_sets[0] for name in ACTING_GUCS), local_sets[0]
+    assert all(f"set_config('{name}', " in local_sets[0] for name in ACTING_GUCS), local_sets[0]
 
 
 async def test_the_pool_times_each_wait_that_ends_in_a_connection(
     one_connection: PostgresDatabase,
 ) -> None:
     timed: list[float] = []
-    one_connection.time_waits(timed.append)
+    one_connection.time_waits(lambda seconds, _holder: timed.append(seconds))
 
     async with one_connection.lent():
         pass
@@ -323,7 +325,7 @@ async def test_a_connection_the_server_refuses_is_a_refusal_of_one_request(
     async with _connection_limit(provisioned, 1):
         try:
             async with database.lent():
-                database.time_waits(timed.append)
+                database.time_waits(lambda seconds, _holder: timed.append(seconds))
                 with pytest.raises(ConnectionRefused, match="TooManyConnectionsError") as refused:
                     await database.check()
                 assert timed == []
@@ -493,7 +495,7 @@ async def test_a_connection_held_past_its_bound_is_named_while_it_is_held(
     log.configure(None)
     database = sized(1, Timeouts(held=SHORT))
     used: list[float] = []
-    database.time_uses(used.append)
+    database.time_uses(lambda seconds, _holder: used.append(seconds))
 
     async with a_unit("GET /holds"):
         for _ in range(2):
@@ -552,3 +554,103 @@ async def test_a_terminated_database_closes_connections_and_refuses_new_work(
     assert [one for one in logged() if one["message"] == "connection held"] == []
     with pytest.raises(RuntimeError, match="terminated"):
         _ = await database.check()
+
+
+@pytest.mark.parametrize(
+    ("statement", "kept"),
+    [
+        ("SET work_mem = '64MB'", "setting work_mem"),
+        (f"SELECT set_config('{TENANT_GUC}', 'acme', false)", f"setting {TENANT_GUC}"),
+        ("LISTEN wakes", "LISTEN wakes"),
+        ("SELECT pg_advisory_lock(42)", "advisory lock 1"),
+        ("DECLARE kept CURSOR WITH HOLD FOR SELECT 1", "cursor kept"),
+        ("PREPARE twice AS SELECT 1", "prepared statement twice"),
+    ],
+)
+async def test_a_unit_that_leaves_session_state_on_its_connection_fails(
+    one_connection: PostgresDatabase, statement: str, kept: str
+) -> None:
+    with pytest.raises(SessionStateKept, match=kept):
+        async with one_connection.lent() as conn:
+            await conn.execute(statement)
+
+    async with one_connection.lent() as conn:
+        assert await conn.fetchval("SELECT 1") == 1
+
+
+async def test_a_unit_that_leaves_another_role_on_its_connection_fails(
+    provisioned: Provisioned,
+) -> None:
+    database = PostgresDatabase(
+        dsn=provisioned.admin_dsn,
+        schema=provisioned.schema,
+        draws=Draws(instances=1, in_process={}, outside={}, pool=1),
+        kinds=kinds,
+        check_each_return=True,
+    )
+    try:
+        with pytest.raises(SessionStateKept, match=f"role {provisioned.app}"):
+            async with database.lent() as conn:
+                await conn.execute(f'SET ROLE "{provisioned.app}"')
+    finally:
+        await database.close()
+
+
+async def test_a_unit_gives_its_connection_back_sending_nothing(provisioned: Provisioned) -> None:
+    database = PostgresDatabase(
+        dsn=provisioned.app_dsn,
+        schema=provisioned.schema,
+        draws=Draws(instances=1, in_process={}, outside={}, pool=1),
+        kinds=kinds,
+        min_size=1,
+    )
+    sent: list[str] = []
+
+    def logged(query: Any) -> None:
+        sent.append(query.query)
+
+    try:
+        async with database.lent() as conn:
+            conn.add_query_logger(logged)
+        with acting_as(THE_SUITE):
+            _ = await database.store(TENANT).list(None)
+        async with database.lent() as conn:
+            conn.remove_query_logger(logged)
+    finally:
+        await database.close()
+
+    assert len(sent) == 4, sent
+    assert sent[0].startswith("BEGIN"), sent
+    assert sent[1].startswith("SELECT set_config("), sent
+    assert sent[3] == "COMMIT;", sent
+
+
+async def test_the_pool_names_who_held_each_connection(one_connection: PostgresDatabase) -> None:
+    held: list[str] = []
+    one_connection.time_uses(lambda _seconds, holder: held.append(holder))
+
+    async with a_unit("GET /tasks"):
+        with acting_as(THE_SUITE):
+            _ = await one_connection.store(TENANT).list(None)
+    with units.in_a_loop("sweep"):
+        async with one_connection.unscoped():
+            pass
+    async with one_connection.lent():
+        pass
+
+    assert held == ["GET /tasks", "loop sweep", units.UNNAMED]
+
+
+async def test_each_connection_names_its_process_to_postgres(provisioned: Provisioned) -> None:
+    database = PostgresDatabase(
+        dsn=provisioned.app_dsn,
+        schema=provisioned.schema,
+        draws=Draws(instances=1, in_process={}, outside={}, pool=1),
+        kinds=kinds,
+        application_name="app worker",
+    )
+    try:
+        async with database.lent() as conn:
+            assert await conn.fetchval("SHOW application_name") == "app worker"
+    finally:
+        await database.close()

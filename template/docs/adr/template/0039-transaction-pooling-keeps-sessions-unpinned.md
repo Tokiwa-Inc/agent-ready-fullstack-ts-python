@@ -32,9 +32,9 @@ These patterns in direct-connection code break transaction pooling:
 
 ## Decision
 
-- **`SET LOCAL` with literal quoting everywhere.** `local_search_path_sql`, `local_setting_sql`,
-  and `quote_literal` in `app/store/conn.py` validate GUC names with `InvalidSettingName`, reject
-  NUL bytes, and double single quotes. `local_tenant_and_acting_sql` in `app/store/acting.py`
+- **`SET LOCAL` with literal quoting behind a transaction pooler.** `local_search_path_sql`,
+  `local_setting_sql`, and `quote_literal` in `app/store/conn.py` validate GUC names with
+  `InvalidSettingName`, reject NUL bytes, and double single quotes. `local_tenant_and_acting_sql` in `app/store/acting.py`
   builds one `; `-joined `SET LOCAL` script with optional `prefix` statements, `TENANT_GUC`
   (`app.tenant_id`), and `ACTING_GUCS`. `PostgresDatabase` executes that script with no `$n`
   parameters, so asyncpg sends one Simple Query round trip per transaction and PgBouncer,
@@ -51,13 +51,15 @@ These patterns in direct-connection code break transaction pooling:
   `idle_lifetime` (`max_inactive_connection_lifetime`) to `60.0` seconds so idle processes release
   pooler slots quickly.
 - **Explicit topology mode (`DATABASE_POOLING=direct|transaction`).**
-  - `direct` (the default) sends startup `server_settings`, keeps prepared statements enabled, runs
-    asyncpg's `RESET ALL`, and budgets connections from Postgres `max_connections` via
+  - `direct` (the default) sends startup `server_settings`, keeps prepared statements enabled, sets
+    the tenant and who acts in one `set_config` statement and sends nothing as a connection goes
+    back ([0040](0040-a-pooled-connection-carries-no-session-state.md)), and budgets connections
+    from Postgres `max_connections` via
     `server_limits()` ([0022](0022-the-connections-of-every-process-fit-inside-max-connections.md)).
     When `DATABASE_POOL_SIZE` is set in `direct` mode, it fixes `Draws.pool` within the process's
     share of `max_connections`.
-  - `transaction` omits startup `server_settings`, sets `statement_cache_size=0` and
-    `reset=_no_reset`, prepends `SET LOCAL` statements for `search_path`, `statement_timeout`, and
+  - `transaction` omits startup `server_settings`, sets `statement_cache_size=0`, prepends
+    `SET LOCAL` statements for `search_path`, `statement_timeout`, and
     `idle_in_transaction_session_timeout` to each transaction, skips querying `server_limits()`,
     and sizes the client pool via `pooled_budget(draws)` using `DATABASE_POOL_SIZE` (default `10`).
     Deployments in `transaction` mode may omit `DATABASE_INSTANCES`.

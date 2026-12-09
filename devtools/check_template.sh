@@ -1149,7 +1149,8 @@ need_only f docs/adr/template \
     0036-a-build-keeps-a-stored-value-it-does-not-know-and-leaves-it-alone.md \
     0037-the-work-that-a-write-starts-does-not-grow-with-the-tenant-s-rows.md \
     0038-each-query-keeps-its-own-copy-and-a-render-plans-for-two-reads-that-disagree.md \
-    0039-transaction-pooling-keeps-sessions-unpinned.md
+    0039-transaction-pooling-keeps-sessions-unpinned.md \
+    0040-a-pooled-connection-carries-no-session-state.md
 
 echo "==> assert tenant isolation is wired, not just described"
 need_grep 'FORCE ROW LEVEL SECURITY' deploy/schema.sql "Under ENABLE alone, a table's owner bypasses its own policies and reads every row."

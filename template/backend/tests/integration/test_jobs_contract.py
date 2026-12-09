@@ -32,6 +32,7 @@ class TestThePostgresSubstrate(JobsContract):
     @pytest.fixture
     async def database(self, provisioned: Provisioned) -> AsyncIterator[PostgresDatabase]:
         postgres = PostgresDatabase(
+            check_each_return=True,
             dsn=provisioned.app_dsn,
             schema=provisioned.schema,
             draws=ONE_PROCESS,

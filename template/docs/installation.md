@@ -1492,6 +1492,24 @@ What to expect, because it is not all free:
   - `docs/frontend.md` is yours, so copy the updated bullets starting "A failure shows its
     `said`" and "A refusal that names a wait holds every request".
 
+- **From 0.139.0 a pooled connection carries no session state, and each block names its
+  holder.** The pool sends nothing as a connection goes back: asyncpg's reset is gone. On a
+  direct connection, one `set_config` statement sets the tenant and who acts.
+  `db.client.connection.wait_time` and `use_time` carry `app.connection.holder`: the route, the
+  job, `loop <name>` from `app.loops.rounds`, or `unnamed`. Each direct connection sends
+  `application_name` as `<schema> web` or `<schema> worker`. After the update:
+  - Pass `check_each_return=True` to each `PostgresDatabase` that your own Postgres tests build.
+    `a_postgres_database` in `tests/integration/conftest.py` already does. A unit that leaves
+    session state then fails with `SessionStateKept`, which names the state. Move that work to a
+    connection of its own, or make it last one transaction (`SET LOCAL`,
+    `pg_advisory_xact_lock`).
+  - A callback that you give `time_waits` or `time_uses` now takes `(seconds, holder)`.
+  - Name each loop by what it does: the name you give `rounds` is what `app.connection.holder`
+    says.
+  - `docs/backend.md` is yours, so copy the updated bullet starting "A unit of work holds one
+    connection".
+  [adr/template/0040](adr/template/0040-a-pooled-connection-carries-no-session-state.md) says why.
+
 **If you deleted an entry from `ddl.py`, read this before updating.** Deleting one used to be
 silent. It is not any more: every database that applied that entry reports a key your build no
 longer carries. The `serving` log line names the key, and `make schema` refuses to forget it.

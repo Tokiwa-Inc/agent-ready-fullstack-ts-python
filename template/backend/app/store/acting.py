@@ -8,7 +8,7 @@ from collections.abc import Sequence
 from typing import Final
 
 from app.identity.shared import Actor
-from app.store.conn import local_setting_sql, quote_literal
+from app.store.conn import Setting, local_setting_sql, quote_literal
 from app.store.ddl import ACTING_GUCS, TENANT_GUC
 
 MIGRATION_ACTOR: Final = Actor(issuer="release", subject="migrate", name="The release step")
@@ -30,6 +30,11 @@ def acting(actor: Actor | None, request_id: str | None, trace_id: str | None) ->
         "app.trace_id": "" if trace_id is None else trace_id,
     }
     return tuple(named[name] for name in ACTING_GUCS)
+
+
+def tenant_and_acting(tenant_id: str, values: Sequence[str]) -> list[Setting]:
+    """The tenant setting, then each of `ACTING_GUCS` with its value in `values`."""
+    return list(zip((TENANT_GUC, *ACTING_GUCS), (tenant_id, *values), strict=True))
 
 
 def local_tenant_and_acting_sql(
