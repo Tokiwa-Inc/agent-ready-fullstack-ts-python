@@ -58,7 +58,7 @@ from opentelemetry.trace import Link, SpanContext, SpanKind, Status, TraceState
 from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
 from opentelemetry.util.types import Attributes
 
-from app import log
+from app import first_draw_meters, log
 from app.deployment import SEMCONV_ENV, STABLE_SEMCONV
 from app.models import FirstDraw
 from app.store import Database, Pooled
@@ -85,13 +85,9 @@ HOLDER: Final = "app.connection.holder"
 """The attribute of `CONNECTION_WAIT` and `CONNECTION_USE` that names the holder, as
 `app.units.Holder.name` gives it."""
 
-SCREEN: Final = "app.screen"
-"""The attribute of each first-draw histogram that names the screen: the router's route id, as the
-browser reported it."""
-
 METRIC_ATTRIBUTES: Final = frozenset(
     {
-        SCREEN,
+        first_draw_meters.SCREEN,
         "http.request.method",
         "http.route",
         "http.response.status_code",
@@ -120,69 +116,10 @@ CONNECTION_USE: Final = "db.client.connection.use_time"
 """The histogram of how long each pooled connection was lent, in seconds: from the end of the
 wait that took it to its return to the pool."""
 
-FIRST_DRAW_DURATION: Final = "app.first_draw.duration"
-"""The histogram of how long each first draw took in the browser, in seconds: from the start of
-the navigation to the last answer the draw read."""
-
-FIRST_DRAW_DURATION_BUCKETS: Final = (0.1, 0.25, 0.5, 1, 1.5, 2, 3, 5, 8, 13, 20, 30, 60)
-"""The bucket boundaries of `FIRST_DRAW_DURATION`, in seconds."""
-
-FIRST_DRAW_REQUESTS: Final = "app.first_draw.requests"
-"""The histogram of how many requests each first draw sent."""
-
-FIRST_DRAW_ROUNDS: Final = "app.first_draw.rounds"
-"""The histogram of how many rounds each first draw read in."""
-
-FIRST_DRAW_COUNT_BUCKETS: Final = (0, 1, 2, 3, 4, 5, 6, 8, 10, 15, 20)
-"""The bucket boundaries of `FIRST_DRAW_REQUESTS` and `FIRST_DRAW_ROUNDS`."""
-
-FIRST_DRAW_SIZE: Final = "app.first_draw.size"
-"""The histogram of how many bytes the answers of each first draw held, as the browser received
-them."""
-
-FIRST_DRAW_SIZE_BUCKETS: Final = (
-    1_000,
-    10_000,
-    50_000,
-    100_000,
-    250_000,
-    500_000,
-    1_000_000,
-    2_500_000,
-    5_000_000,
-    10_000_000,
-)
-"""The bucket boundaries of `FIRST_DRAW_SIZE`, in bytes."""
-
-SCREENS_AT_MOST: Final = 100
-"""The most screens one process names in `SCREEN`. It names each later one `OTHER_SCREEN`."""
-
-OTHER_SCREEN: Final = "other"
-"""What `SCREEN` says for a screen past `SCREENS_AT_MOST`."""
-
 PROBES: Final = r"^https?://[^/]+(/api)?/(health|ready)$"
 """The URLs never traced or measured: the two probes, bare or under `app.serve`'s prefix."""
 
 _CALLER: Final = create_key("untrusted-caller")
-
-
-class _Screens:
-    """The screens one process names in `SCREEN`: the first `SCREENS_AT_MOST` it hears of."""
-
-    def __init__(self) -> None:
-        self._named: set[str] = set()
-        self._over: bool = False
-
-    def name(self, screen: str) -> str:
-        if screen in self._named:
-            return screen
-        if len(self._named) < SCREENS_AT_MOST:
-            self._named.add(screen)
-            return screen
-        if not self._over:
-            self._over = True
-            log.screens_over_the_cap(SCREENS_AT_MOST)
-        return OTHER_SCREEN
 
 
 @dataclass(frozen=True)
@@ -248,39 +185,29 @@ class Meters:
         )
 
     def first_draws(self) -> Callable[[FirstDraw], None]:
-        """What adds one first draw to `FIRST_DRAW_DURATION`, `FIRST_DRAW_REQUESTS`,
-        `FIRST_DRAW_ROUNDS` and `FIRST_DRAW_SIZE`, named by its screen. The first
-        `SCREENS_AT_MOST` screens are named; `log.screens_over_the_cap` reports the first screen
-        past them, once."""
+        """What adds one first draw to its four histograms, `app.first_draw_meters.recorder`."""
         meter = self.meter_provider.get_meter(__name__)
-        duration = meter.create_histogram(
-            FIRST_DRAW_DURATION,
-            unit="s",
-            explicit_bucket_boundaries_advisory=FIRST_DRAW_DURATION_BUCKETS,
-        )
-        requests = meter.create_histogram(
-            FIRST_DRAW_REQUESTS,
-            unit="{request}",
-            explicit_bucket_boundaries_advisory=FIRST_DRAW_COUNT_BUCKETS,
-        )
-        rounds = meter.create_histogram(
-            FIRST_DRAW_ROUNDS,
-            unit="{round}",
-            explicit_bucket_boundaries_advisory=FIRST_DRAW_COUNT_BUCKETS,
-        )
-        size = meter.create_histogram(
-            FIRST_DRAW_SIZE, unit="By", explicit_bucket_boundaries_advisory=FIRST_DRAW_SIZE_BUCKETS
-        )
-        screens = _Screens()
+        draws = first_draw_meters
 
-        def record(draw: FirstDraw) -> None:
-            named = {SCREEN: screens.name(draw.route)}
-            duration.record(draw.milliseconds / 1000, named)
-            requests.record(draw.requests, named)
-            rounds.record(draw.rounds, named)
-            size.record(draw.bytes, named)
+        def histogram(name: str, unit: str, buckets: Sequence[float]) -> first_draw_meters.Record:
+            return meter.create_histogram(
+                name, unit=unit, explicit_bucket_boundaries_advisory=buckets
+            ).record
 
-        return record
+        return draws.recorder(
+            draws.Histograms(
+                duration=histogram(
+                    draws.FIRST_DRAW_DURATION, "s", draws.FIRST_DRAW_DURATION_BUCKETS
+                ),
+                requests=histogram(
+                    draws.FIRST_DRAW_REQUESTS, "{request}", draws.FIRST_DRAW_COUNT_BUCKETS
+                ),
+                rounds=histogram(
+                    draws.FIRST_DRAW_ROUNDS, "{round}", draws.FIRST_DRAW_COUNT_BUCKETS
+                ),
+                size=histogram(draws.FIRST_DRAW_SIZE, "By", draws.FIRST_DRAW_SIZE_BUCKETS),
+            )
+        )
 
     def shutdown(self) -> None:
         """Flush and stop the meter provider. Waits up to the export timeout when the Collector

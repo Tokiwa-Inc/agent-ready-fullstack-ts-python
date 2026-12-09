@@ -1595,6 +1595,18 @@ What to expect, because it is not all free:
     `invalidateSourcesForServerEvent` instead, and drop the map.
   [adr/template/0030](adr/template/0030-server-events-merge-and-share-a-read-budget.md) says why.
 
+- **From 0.147.0 a round of a first draw is a step of cause.** `readsOf` holds each answer until
+  the draw is quiet. A read that needs no answer then stays in its round when its component mounts
+  within that quiet. A budget's `rounds` is the same on each run. After the update, run
+  `tests/slow/first-draw.test.tsx`. Lower each `rounds` it reports as too high. A `reads` can rise:
+  a child that found its data in the cache from an answer before now sends a read of its own while
+  that answer is held. A read that no handler in `src/mocks/` answers now fails the draw too.
+  - With `example_resource: false`, the update deletes `frontend/e2e/mock.spec.ts`, also when you
+    edited it. Keep your copy with `git show HEAD:frontend/e2e/mock.spec.ts > frontend/e2e/mock.spec.ts`
+    before you commit the update.
+  - The first-draw names moved from `app/telemetry.py` to `app/first_draw_meters.py`:
+    `SCREEN`, `SCREENS_AT_MOST`, `OTHER_SCREEN` and each `FIRST_DRAW_*`. Import them from there.
+
 **If you deleted an entry from `ddl.py`, read this before updating.** Deleting one used to be
 silent. It is not any more: every database that applied that entry reports a key your build no
 longer carries. The `serving` log line names the key, and `make schema` refuses to forget it.

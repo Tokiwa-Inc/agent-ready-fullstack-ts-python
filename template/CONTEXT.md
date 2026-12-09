@@ -208,9 +208,10 @@ reason.
 _Avoid_: request limit, quota.
 
 **Round**:
-A read of a first draw is in round 1 when no other read of the draw has its answer as it starts.
-Otherwise it is in the round after the highest round that has an answer. A first draw that reads
-is one round.
+One step of cause in a first draw. A read that needs no other read's answer is in round 1. A read
+is in the round after the latest round it needs an answer from. The gate measures it by holding
+each answer until the draw is quiet. The browser estimates it from when each answer arrived. A
+budget allows one round unless it names more.
 _Avoid_: waterfall, wave, hop.
 
 **Part**:
