@@ -1,5 +1,5 @@
 from functools import cache
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Any, Final, override
 
 from fastapi import APIRouter, FastAPI, Request
 from fastapi.responses import JSONResponse
@@ -8,6 +8,7 @@ from starlette.types import Lifespan
 from app import (
     admission,
     audit_events,
+    largest_size,
     log,
     reads,
     request_events,
@@ -43,6 +44,14 @@ ROUTERS: Final = (public.router, tenant.router)
 """Every router the app serves: one for each requirement in `app/routes/`."""
 
 
+class _App(FastAPI):
+    """A FastAPI app whose `openapi.json` names the largest size of each operation's answers."""
+
+    @override
+    def openapi(self) -> dict[str, Any]:
+        return largest_size.named(super().openapi())
+
+
 def create_app() -> FastAPI:
     """The app, assembled. A function so a test can hold two with different substrates.
 
@@ -60,7 +69,7 @@ def assemble(*routers: APIRouter, lifespan: Lifespan[FastAPI] | None) -> FastAPI
     telemetry around each route. `create_app` and `tests.routed.routed` build with it.
     Configures the logging of the whole process."""
     log.configure(build_service_version())
-    app = FastAPI(
+    app = _App(
         title="Tasks API",
         version="0.1.0",
         separate_input_output_schemas=False,

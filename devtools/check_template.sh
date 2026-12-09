@@ -1925,6 +1925,39 @@ draws_with "$BESIDE"
 counted_two "sends its two reads as two requests, when request() sends each GET alone"
 draws_with "$AFTER"
 counted_two "reads again after its first answer"
+BUDGETS=frontend/tests/read-budgets.ts
+ONE_BUDGET='  "/": { visit: "/", reads: 1 },'
+grep -qxF "$ONE_BUDGET" "$BUDGETS" || fail "$BUDGETS no longer says '$ONE_BUDGET', so the rounds mutation tests nothing"
+cp "$BUDGETS" "$WORK/read-budgets.ts"
+python3 - "$BUDGETS" "$ONE_BUDGET" <<'PY'
+import pathlib
+import sys
+
+file, line = pathlib.Path(sys.argv[1]), sys.argv[2]
+file.write_text(file.read_text(encoding="utf-8").replace(line, '  "/": { visit: "/", reads: 2, because: "it reads the page after its first" },'), encoding="utf-8")
+PY
+draws_with "$AFTER"
+cp "$WORK/read-budgets.ts" "$BUDGETS"
+[ "$drawn" -ne 0 ] || fail "tests/slow/first-draw.test.tsx passed a first draw whose second read waits for the first answer, against a budget of two reads in one round"
+grep -q 'the first draw read in rounds:' "$WORK/step.log" \
+    || { cat "$WORK/step.log" >&2; fail "tests/slow/first-draw.test.tsx failed a first draw whose second read waits for the first answer, but not on its rounds"; }
+PARTS_FILE=frontend/src/api/parts.ts
+BOUNDED_LINE='export const BOUNDED_PARTS: readonly string[] = ["/tasks"];'
+grep -qxF "$BOUNDED_LINE" "$PARTS_FILE" || fail "$PARTS_FILE no longer says '$BOUNDED_LINE', so the bounded-part mutation tests nothing"
+cp "$PARTS_FILE" "$WORK/parts.ts"
+python3 - "$PARTS_FILE" "$BOUNDED_LINE" <<'PY'
+import pathlib
+import sys
+
+file, line = pathlib.Path(sys.argv[1]), sys.argv[2]
+file.write_text(file.read_text(encoding="utf-8").replace(line, line.replace('"/tasks"', "")), encoding="utf-8")
+PY
+drawn=0
+pnpm -C frontend exec vitest run tests/slow/first-draw.test.tsx >"$WORK/step.log" 2>&1 || drawn=$?
+cp "$WORK/parts.ts" "$PARTS_FILE"
+[ "$drawn" -ne 0 ] || fail "tests/slow/first-draw.test.tsx passed a first draw that reads /tasks when /tasks is no part with a page or a largest size"
+grep -q 'not a part with a page or a largest size' "$WORK/step.log" \
+    || { cat "$WORK/step.log" >&2; fail "tests/slow/first-draw.test.tsx failed a first draw that reads a path that is no bounded part, but not on that path"; }
 python3 - "$TASK_LIST" <<'PY'
 import pathlib
 import sys

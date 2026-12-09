@@ -6,7 +6,8 @@ const USAGE = `usage: node devtools/parts.mjs <openapi.json> <out.ts>
 
 Writes the path of each GET operation that carries "x-part": true, sorted, as PARTS, the
 maxItems of the part parameter of GET /reads as PATHS_AT_MOST, and the path of each GET
-operation that answers a page, one with a next, sorted, as PAGES.`;
+operation that answers a page, one with a next, sorted, as PAGES, and the path of each part that
+answers a page or names its x-largest-size, sorted, as BOUNDED_PARTS.`;
 
 const [spec, out, ...rest] = process.argv.slice(2);
 if (spec === undefined || out === undefined || rest.length > 0) fail(USAGE);
@@ -30,6 +31,10 @@ const pages = Object.entries(paths)
   .map(([path]) => path)
   .sort();
 
+const bounded = parts.filter(
+  (path) => pages.includes(path) || Number.isInteger(paths[path].get["x-largest-size"]),
+);
+
 const named = paths["/reads"]?.get?.parameters?.find((parameter) => parameter.name === "part");
 const most = named?.schema?.maxItems;
 if (!Number.isInteger(most)) fail(`${spec} gives GET /reads no maxItems for its part parameter`);
@@ -38,5 +43,6 @@ writeFileSync(
   out,
   `export const PARTS: readonly string[] = ${JSON.stringify(parts)};\n` +
     `export const PATHS_AT_MOST = ${most};\n` +
-    `export const PAGES: readonly string[] = ${JSON.stringify(pages)};\n`,
+    `export const PAGES: readonly string[] = ${JSON.stringify(pages)};\n` +
+    `export const BOUNDED_PARTS: readonly string[] = ${JSON.stringify(bounded)};\n`,
 );

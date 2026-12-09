@@ -155,7 +155,7 @@ type Group = {
 
 const queued = new Map<ReadBudget | undefined, Group>();
 
-function patternOf(template: string): RegExp {
+export function patternOf(template: string): RegExp {
   const segments = template
     .split("/")
     .map((segment) =>

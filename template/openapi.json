@@ -266,7 +266,8 @@
             }
           }
         },
-        "x-part": true
+        "x-part": true,
+        "x-largest-size": 325339
       },
       "post": {
         "summary": "Create Task",
@@ -332,7 +333,8 @@
               }
             }
           }
-        }
+        },
+        "x-largest-size": 3250
       }
     },
     "/tasks/{id}": {
@@ -421,7 +423,8 @@
               }
             }
           }
-        }
+        },
+        "x-largest-size": 3250
       },
       "delete": {
         "summary": "Delete Task",

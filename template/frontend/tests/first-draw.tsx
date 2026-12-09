@@ -7,6 +7,8 @@ import {
 } from "@tanstack/react-router";
 import { act, getConfig, render } from "@testing-library/react";
 import { API_BASE_URL } from "@/api/base";
+import { patternOf } from "@/api/client";
+import { BOUNDED_PARTS } from "@/api/parts";
 import { AppProviders } from "@/app-providers";
 import { server } from "@/mocks/node";
 import { pageAtMost } from "@/mocks/pages";
@@ -15,9 +17,16 @@ import { router } from "@/router";
 
 export type ReadBudget =
   | { visit: string; reads: 1; lands?: string }
-  | { visit: string; reads: number; because: string; lands?: string };
+  | {
+      visit: string;
+      reads: number;
+      rounds?: number;
+      notBoundedParts?: readonly string[];
+      because: string;
+      lands?: string;
+    };
 
-export type DrawnRead = { line: string; urls: string[] };
+export type DrawnRead = { line: string; urls: string[]; round: number };
 
 export type Reads = { landed: string; firstDraw: DrawnRead[]; afterFocus: DrawnRead[] };
 
@@ -30,6 +39,27 @@ type ResponseEvent = RequestEvent & { response: Response };
 const QUIET_MS = 150;
 
 const FLUSH_MS = 20;
+
+const BOUNDED = BOUNDED_PARTS.map(patternOf);
+
+export function roundsOf(reads: readonly DrawnRead[]): number {
+  return Math.max(0, ...reads.map((read) => read.round));
+}
+
+export function roundsIn(budget: ReadBudget): number {
+  if ("rounds" in budget && budget.rounds !== undefined) return budget.rounds;
+  return Math.min(1, budget.reads);
+}
+
+export function notBoundedPartsIn(budget: ReadBudget): string[] {
+  if (!("notBoundedParts" in budget) || budget.notBoundedParts === undefined) return [];
+  return [...budget.notBoundedParts].sort();
+}
+
+export function notBoundedPartsOf(reads: readonly DrawnRead[]): string[] {
+  const paths = reads.flatMap((read) => read.urls.map((url) => url.replace(/\?.*$/s, "")));
+  return [...new Set(paths.filter((path) => !BOUNDED.some((part) => part.test(path))))].sort();
+}
 
 export function screens(): string[] {
   return Object.values(router.routesById)
@@ -107,19 +137,21 @@ type Recorder = {
   stop: () => void;
 };
 
-function readOf(url: URL, api: string): DrawnRead {
+function readOf(url: URL, api: string, round: number): DrawnRead {
   const relative = url.href.slice(api.length);
   const parts = url.searchParams.getAll("part");
   if (url.pathname === new URL(`${api}/reads`).pathname) {
-    return { line: `GET ${url.pathname} [${parts.join(", ")}]`, urls: parts };
+    return { line: `GET ${url.pathname} [${parts.join(", ")}]`, urls: parts, round };
   }
-  return { line: `GET ${url.pathname}${url.search}`, urls: [relative] };
+  return { line: `GET ${url.pathname}${url.search}`, urls: [relative], round };
 }
 
 function recordRequests(streams: readonly RegExp[], failures: unknown[]): Recorder {
   const api = new URL(API_BASE_URL, window.location.href).href;
   const open = new Map<string, string>();
   const reads: DrawnRead[] = [];
+  const rounds = new Map<string, number>();
+  let answeredRound = 0;
   const pathOf = (request: Request) => `${request.method} ${new URL(request.url).pathname}`;
 
   const started = ({ request, requestId }: RequestEvent) => {
@@ -128,7 +160,9 @@ function recordRequests(streams: readonly RegExp[], failures: unknown[]): Record
     }
     open.set(requestId, pathOf(request));
     if (request.method === "GET" && request.url.startsWith(api)) {
-      reads.push(readOf(new URL(request.url), api));
+      const read = readOf(new URL(request.url), api, answeredRound + 1);
+      rounds.set(requestId, read.round);
+      reads.push(read);
     }
   };
   const ended = ({ requestId }: { requestId: string }) => {
@@ -137,7 +171,9 @@ function recordRequests(streams: readonly RegExp[], failures: unknown[]): Record
   const unanswered = ({ request }: RequestEvent) => {
     failures.push(new Error(`no handler in src/mocks answers ${pathOf(request)}`));
   };
-  const refused = ({ request, response }: ResponseEvent) => {
+  const refused = ({ request, requestId, response }: ResponseEvent) => {
+    const round = rounds.get(requestId);
+    if (round !== undefined) answeredRound = Math.max(answeredRound, round);
     if (response.status >= 400) {
       failures.push(new Error(`${pathOf(request)} answered ${response.status}`));
     }
@@ -152,7 +188,11 @@ function recordRequests(streams: readonly RegExp[], failures: unknown[]): Record
   }
   return {
     open,
-    takeReads: () => reads.splice(0),
+    takeReads: () => {
+      answeredRound = 0;
+      rounds.clear();
+      return reads.splice(0);
+    },
     stop: () => {
       server.events.removeListener("request:start", started);
       server.events.removeListener("request:unhandled", unanswered);
