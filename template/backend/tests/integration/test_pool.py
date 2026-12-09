@@ -582,6 +582,16 @@ async def test_a_unit_that_leaves_session_state_on_its_connection_fails(
         assert await conn.fetchval("SELECT 1") == 1
 
 
+async def test_a_session_setting_left_at_the_value_reset_gives_is_no_state(
+    one_connection: PostgresDatabase,
+) -> None:
+    async with one_connection.lent() as conn:
+        await conn.execute("SELECT set_config('work_mem', current_setting('work_mem'), false)")
+
+    async with one_connection.lent() as conn:
+        assert await conn.fetchval("SELECT 1") == 1
+
+
 async def test_a_unit_that_leaves_another_role_on_its_connection_fails(
     provisioned: Provisioned,
 ) -> None:

@@ -177,7 +177,8 @@ class SessionStateKept(RuntimeError):
 _SCOPE_SETTINGS: Final = ", ".join(quote_literal(name) for name in (TENANT_GUC, *ACTING_GUCS))
 
 _SESSION_STATE: Final = f"""SELECT array_remove(ARRAY[
-  (SELECT 'setting ' || string_agg(name, ', ') FROM pg_settings WHERE source = 'session'),
+  (SELECT 'setting ' || string_agg(name, ', ') FROM pg_settings
+     WHERE source = 'session' AND setting IS DISTINCT FROM reset_val),
   (SELECT 'setting ' || string_agg(name, ', ') FROM unnest(ARRAY[{_SCOPE_SETTINGS}]) AS name
      WHERE coalesce(current_setting(name, true), '') <> ''),
   (SELECT 'role ' || current_user WHERE current_user <> session_user),

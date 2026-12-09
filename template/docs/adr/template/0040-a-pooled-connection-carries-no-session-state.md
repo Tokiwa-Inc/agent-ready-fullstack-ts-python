@@ -25,10 +25,12 @@ cannot tell which loop or route runs the blocks.
 
 ## Decision
 
-- **A unit of work leaves no session state on its connection.** It sets no session setting and
-  holds no `LISTEN`, no session advisory lock, no cursor `WITH HOLD`, no SQL prepared statement
-  and no temporary table past its transaction. A unit that needs one of them opens a connection
-  of its own, as `JobClaims.listen` and `app/migrate.py` do.
+- **A unit of work leaves no session state on its connection.** It leaves no session setting at a
+  value other than the one `RESET` gives, and holds no `LISTEN`, no session advisory lock, no cursor
+  `WITH HOLD`, no SQL prepared statement and no temporary table past its transaction. A unit that
+  needs one of them opens a connection of its own, as `JobClaims.listen` and `app/migrate.py` do.
+  asyncpg sets `jit` for the session when it reads the types of a database, and sets it back, which
+  this rule allows.
 - **The pool sends nothing as a connection goes back.** `Pool` gives asyncpg a `reset` that
   sends no statement, in both modes. asyncpg still rolls back a transaction left open, first, and
   reports it to the event loop's exception handler.
