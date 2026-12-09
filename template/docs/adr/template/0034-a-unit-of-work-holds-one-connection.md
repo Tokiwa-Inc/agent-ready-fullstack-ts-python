@@ -77,7 +77,7 @@ start. No check sees such a wait.
   `test_units_that_wait_between_two_blocks_share_one_connection_and_none_times_out` hold this.
 - **An HTTP request holds its connection between blocks, until it ends, its response starts, or
   it calls `units.return_the_connection`.** Its snapshot lives on that connection,
-  and its session check, snapshot and request event share one reset. `UnitPerRequest` gives it
+  and its session check, snapshot and request event share that connection. `UnitPerRequest` gives it
   back at `http.response.start`, after the request event. A block that is still open then, as in a
   dependency with `yield`, gives it back when it ends. After the start, each block takes a
   connection of its own. `units.return_the_connection` gives it back before a wait.

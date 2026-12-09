@@ -29,6 +29,7 @@ backend/
     shared.py         what every resolver shares: Principal, Actor, Unauthenticated -- the template's
   app/audit_events.py who read or changed which rows, and who acts: serve, acting_as
   app/request_events.py one request event for each request a principal makes
+  app/request_units.py one unit of work for each request, named by method and route
   app/log.py          how the application logs, and the template's own lines
   app/log_lines.py    every other line the application logs -- yours
   app/telemetry.py    traces and metrics over OTLP; nothing else instruments the app

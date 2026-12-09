@@ -18,6 +18,7 @@ from app.store.acting import acting, local_tenant_and_acting_sql, tenant_and_act
 from app.store.budget import Draws
 from app.store.conn import (
     InvalidSettingName,
+    application_name,
     local_search_path_sql,
     local_setting_sql,
     local_settings_sql,
@@ -582,3 +583,8 @@ def test_a_pool_behind_a_pooler_cannot_check_each_return() -> None:
             listen_dsn="postgresql://app@127.0.0.1:5432/app",
             check_each_return=True,
         )
+
+
+def test_each_process_names_itself_to_postgres_by_its_schema_and_kind() -> None:
+    assert application_name(None, serves_requests=True) == "app web"
+    assert application_name("billing", serves_requests=False) == "billing worker"

@@ -1520,6 +1520,14 @@ What to expect, because it is not all free:
     comment.
   - A holder names an HTTP method outside the standard set as `_OTHER`.
 
+- **From 0.141.0 `app/request_units.py` holds the unit of work of each HTTP request, and
+  `application_name` is in `app/store/conn.py`.** `UnitPerRequest`, `instrument` and `METHODS`
+  moved from `app/units.py`, which no longer imports FastAPI directly. `application_name` moved from
+  `app/wiring.py`. After the update:
+  - Call `request_units.instrument(app)` where you called `units.instrument(app)`.
+  - Import `application_name` from `app.store.conn`.
+  - If you listed `app/units.py` over a file-length cap, drop the entry.
+
 **If you deleted an entry from `ddl.py`, read this before updating.** Deleting one used to be
 silent. It is not any more: every database that applied that entry reports a key your build no
 longer carries. The `serving` log line names the key, and `make schema` refuses to forget it.
