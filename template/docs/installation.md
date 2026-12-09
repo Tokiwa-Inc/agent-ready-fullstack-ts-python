@@ -1510,13 +1510,15 @@ What to expect, because it is not all free:
     connection".
   [adr/template/0040](adr/template/0040-a-pooled-connection-carries-no-session-state.md) says why.
 
-- **From 0.140.0 each query of a block carries a SQLCommenter tag.** The connection that `lent`,
+- **From 0.140.0 each query of a block carries a query comment.** The connection that `lent`,
   `unscoped`, `reading` and `scoped` yield appends `/*application='<name>',route='<holder>'*/` to
   each query, so Cloud SQL Query Insights with `record_application_tags` groups load by holder.
   After the update:
-  - A test that compares the exact text of a query that a block sent now sees the tag. Compare
-    the start of the text, or strip the tag.
-  - Use only the yielded connection inside a block: a query on another connection carries no tag.
+  - A test that compares the exact text of a query that a block sent now sees the comment.
+    Compare the start of the text, or strip the comment.
+  - Use only the yielded connection inside a block: a query on another connection carries no
+    comment.
+  - A holder names an HTTP method outside the standard set as `_OTHER`.
 
 **If you deleted an entry from `ddl.py`, read this before updating.** Deleting one used to be
 silent. It is not any more: every database that applied that entry reports a key your build no

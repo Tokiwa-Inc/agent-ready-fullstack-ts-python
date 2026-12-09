@@ -441,6 +441,11 @@ The `X-Request-ID` a response carries and every log line written while serving i
 may send one that is a uuid; anything else is replaced.
 _Avoid_: correlation id, trace id (a trace id is OpenTelemetry's, and a different thing).
 
+**Query comment**:
+The SQLCommenter comment that the connection of a block appends to each query it sends: the
+process as `application`, and the holder as `route`. `app/store/query_comments.py` builds it.
+_Avoid_: tag, SQL comment.
+
 **Span attribute**:
 A field on a span. Only the ones in `SPAN_ATTRIBUTES` in `app/telemetry.py` leave the process;
 the rest are dropped and named once in the log.

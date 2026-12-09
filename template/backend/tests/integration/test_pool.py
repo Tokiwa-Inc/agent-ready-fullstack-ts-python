@@ -661,7 +661,7 @@ async def test_each_connection_names_its_process_to_postgres(provisioned: Provis
         await database.close()
 
 
-async def test_each_query_of_a_block_reaches_postgres_tagged_with_its_holder(
+async def test_each_query_of_a_block_reaches_postgres_commented_with_its_holder(
     provisioned: Provisioned,
 ) -> None:
     database = PostgresDatabase(
@@ -689,9 +689,9 @@ async def test_each_query_of_a_block_reaches_postgres_tagged_with_its_holder(
     finally:
         await database.close()
 
-    tag = "/*application='app%20web',route='GET%20%2Ftasks'*/"
-    queries = [query for query in sent if query.endswith(tag)]
-    bookkeeping = [query for query in sent if not query.endswith(tag)]
+    comment = "/*application='app%20web',route='GET%20%2Ftasks'*/"
+    queries = [query for query in sent if query.endswith(comment)]
+    bookkeeping = [query for query in sent if not query.endswith(comment)]
     assert len(queries) == 1, sent
     assert all(
         query.startswith(("BEGIN", "SELECT set_config(", "COMMIT", "SELECT array_remove("))

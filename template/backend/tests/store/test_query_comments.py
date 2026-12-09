@@ -1,26 +1,27 @@
-"""Each query of a block carries its holder and process as a SQLCommenter tag, and no value ends
+"""Each query of a block carries its holder and process in a query comment, and no value ends
 the comment. `docs/adr/template/0040`."""
 
+import contextlib
 from typing import Any
 
 import pytest
 
 from app import units
-from app.store.tags import Tagged, sql_comment, tagged
+from app.store.query_comments import Commented, query_comment, with_comment
 
 
-def test_a_tag_sorts_its_keys_and_encodes_every_character_that_could_end_it() -> None:
-    comment = sql_comment({"route": "GET /runs/{id}", "application": "app web"})
+def test_a_query_comment_sorts_its_keys_and_encodes_every_character_that_could_end_it() -> None:
+    comment = query_comment({"route": "GET /runs/{id}", "application": "app web"})
 
     assert comment == "/*application='app%20web',route='GET%20%2Fruns%2F%7Bid%7D'*/"
-    assert sql_comment({"route": "*/ DROP TABLE x; '--"}) == (
+    assert query_comment({"route": "*/ DROP TABLE x; '--"}) == (
         "/*route='%2A%2F%20DROP%20TABLE%20x%3B%20%27--'*/"
     )
 
 
 def test_a_query_that_already_ends_in_a_comment_is_sent_as_it_is() -> None:
-    assert tagged("SELECT 1", "/*route='x'*/") == "SELECT 1 /*route='x'*/"
-    assert tagged("SELECT 1 /*mine*/", "/*route='x'*/") == "SELECT 1 /*mine*/"
+    assert with_comment("SELECT 1", "/*route='x'*/") == "SELECT 1 /*route='x'*/"
+    assert with_comment("SELECT 1 /*mine*/", "/*route='x'*/") == "SELECT 1 /*mine*/"
 
 
 class _Sent:
@@ -36,21 +37,18 @@ class _Sent:
 
 
 @pytest.mark.parametrize(
-    ("named", "route"),
+    ("loop", "route"),
     [
         (None, units.UNNAMED),
         ("sweep", "loop%20sweep"),
     ],
 )
-async def test_each_query_names_the_holder_that_sends_it(named: str | None, route: str) -> None:
+async def test_each_query_names_the_holder_that_sends_it(loop: str | None, route: str) -> None:
     sent = _Sent()
-    conn = Tagged(sent, "app worker")
+    conn = Commented(sent, "app worker")
 
-    if named is None:
+    with units.in_a_loop(loop) if loop is not None else contextlib.nullcontext():
         _ = await conn.fetch("SELECT 1")
-    else:
-        with units.in_a_loop(named):
-            _ = await conn.fetch("SELECT 1")
     async with units.unit(lambda: "GET /tasks", reads_a_snapshot=False):
         _ = await conn.fetch("SELECT 2")
 

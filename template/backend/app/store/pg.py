@@ -11,8 +11,10 @@ which PgBouncer, Cloud SQL Managed Pooling, and AWS RDS Proxy do not pin. Both q
 `quote_literal`. `docs/adr/template/0017`, `0039`, `0040`.
 
 **A pooled connection carries no session state.** The pool sends nothing as a connection goes
-back, and each query of a block carries its holder as a SQLCommenter tag.
-`docs/adr/template/0040`.
+back. `docs/adr/template/0040`.
+
+**Each query of a block names its holder.** The connection that a block yields appends a query
+comment. `docs/adr/template/0040`.
 
 **The pool size comes from `budget.py`.** Direct mode reads Postgres `max_connections` once via
 `server_limits` and checks the budget. Transaction mode uses the declared client pool size
@@ -99,7 +101,7 @@ from app.store.loads import Loader, loader_of
 from app.store.locations import AUDIT_EVENTS, JOBS
 from app.store.migrate import check, schema_version
 from app.store.paging import fetch_page
-from app.store.tags import Tagged
+from app.store.query_comments import Commented
 from app.store.timeouts import TIMEOUTS, Timeouts, milliseconds
 from app.units import HOLDS, Holder, Need, Opened, Switched
 
@@ -1063,7 +1065,7 @@ class PostgresDatabase:
         switched: Switched | None = None,
         alone: tuple[Need, Opened] | None = None,
     ) -> AbstractAsyncContextManager[Any]:
-        return self._tagging(
+        return self._commenting(
             units.block(
                 self,
                 self._pool,
@@ -1076,9 +1078,9 @@ class PostgresDatabase:
         )
 
     @asynccontextmanager
-    async def _tagging(self, block: AbstractAsyncContextManager[Any]) -> AsyncGenerator[Any]:
+    async def _commenting(self, block: AbstractAsyncContextManager[Any]) -> AsyncGenerator[Any]:
         async with block as conn:
-            yield Tagged(conn, self._application_name)
+            yield Commented(conn, self._application_name)
 
     async def _set_scope(self, conn: Any, tenant_id: str, *, with_prefix: bool = True) -> None:
         if self.pooling == DIRECT_POOLING:

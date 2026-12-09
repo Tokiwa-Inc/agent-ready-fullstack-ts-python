@@ -585,6 +585,19 @@ def test_each_request_is_a_unit_that_gives_its_connection_back_before_its_respon
     assert [holder.unit() for holder in pool.holders] == ["GET /read", "POST /read"]
 
 
+def test_a_request_names_its_holder_by_method_and_route_and_any_other_method_as_other() -> None:
+    app = FastAPI()
+    units.instrument(app)
+
+    @app.api_route("/runs/{id}", methods=["GET", "PROPFIND"])
+    async def route() -> str:
+        return units.holder_name()
+
+    with TestClient(app) as client:
+        assert client.get("/runs/7").json() == "GET /runs/{id}"
+        assert client.request("PROPFIND", "/runs/7").json() == "_OTHER /runs/{id}"
+
+
 def test_a_body_that_streams_reads_on_a_connection_of_its_own_for_each_block() -> None:
     pool = Pool()
     lent: list[int] = []

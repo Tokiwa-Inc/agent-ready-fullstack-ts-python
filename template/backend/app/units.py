@@ -25,6 +25,7 @@ A database that does not enforce the unit lends a second connection to a block t
 """
 
 import asyncio
+import functools
 import inspect
 import time
 from collections.abc import AsyncGenerator, Awaitable, Callable, Coroutine, Generator, Hashable
@@ -48,6 +49,11 @@ from app.read_snapshots import Kept
 
 HOLDS: Final = 1
 """The most connections of one database that a unit of work holds at a time."""
+
+METHODS: Final = frozenset(
+    {"CONNECT", "DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT", "TRACE"}
+)
+"""The HTTP methods a holder names as they are. Any other is `_OTHER`, as OpenTelemetry names it."""
 
 UNNAMED: Final = "unnamed"
 """The name of a holder outside every unit of work and every loop."""
@@ -601,8 +607,10 @@ class UnitPerRequest:
             return
         request = Request(scope)
 
+        @functools.cache
         def route() -> str:
-            return f"{request.method} {log.route_answering(request)}"
+            method = request.method if request.method in METHODS else "_OTHER"
+            return f"{method} {log.route_answering(request)}"
 
         async with unit(route, reads_a_snapshot=True) as opened:
 
