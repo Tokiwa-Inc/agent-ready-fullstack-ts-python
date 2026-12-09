@@ -317,6 +317,12 @@ def client_event(event: ClientEvent) -> None:
     )
 
 
+def screens_over_the_cap(at_most: int) -> None:
+    """The browser reported a first draw of a screen past the `at_most` screens this process names
+    in its metrics. Its draws count under `other` from now on. Written once a process."""
+    _LOG.warning("screens over the cap", at_most=at_most)
+
+
 def span_attribute_dropped(attribute: str) -> None:
     """A span attribute `app.telemetry` did not declare, named once. Never its value."""
     _LOG.info("span attribute dropped", attribute=attribute)

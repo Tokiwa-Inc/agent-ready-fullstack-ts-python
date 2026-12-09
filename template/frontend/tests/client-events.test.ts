@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { API_BASE_URL } from "@/api/base";
 import { ApiError } from "@/api/client";
 import type { ClientEvents } from "@/api/types";
-import { type RecordClientEvent, startClientEvents } from "@/client-events";
+import { type RecordClientEvent, startClientEvents, startFirstDraws } from "@/client-events";
 import { server } from "@/mocks/node";
 import { router } from "@/router";
 
@@ -61,7 +61,7 @@ describe("client events", () => {
     record("uncaught", new TypeError(CANARY));
 
     await settled(posted, 1);
-    expect(posted[0]?.events[0]?.error).toBe("TypeError");
+    expect(posted[0]?.events[0]).toMatchObject({ error: "TypeError" });
     expect(JSON.stringify(posted)).not.toContain(CANARY);
   });
 
@@ -109,5 +109,37 @@ describe("client events", () => {
     await expect.poll(() => said.mock.calls.length).toBe(1);
     expect(refusals).toHaveLength(1);
     said.mockRestore();
+  });
+});
+
+describe("first draws", () => {
+  const DRAW = {
+    kind: "first_draw" as const,
+    route: "/",
+    requests: 1,
+    rounds: 1,
+    bytes: 10,
+    milliseconds: 100,
+  };
+
+  it("holds draws, and sends them as one batch when the batch is full", async () => {
+    const posted = capturePosts();
+    const send = startFirstDraws(window);
+
+    for (let draw = 0; draw < 20; draw += 1) send(DRAW);
+
+    await settled(posted, 1);
+    expect(posted[0]?.events).toHaveLength(20);
+  });
+
+  it("sends the draws it holds when the page is hidden", async () => {
+    const posted = capturePosts();
+    const send = startFirstDraws(window);
+    send(DRAW);
+
+    window.dispatchEvent(new Event("pagehide"));
+
+    await settled(posted, 1);
+    expect(posted[0]?.events).toEqual([DRAW]);
   });
 });

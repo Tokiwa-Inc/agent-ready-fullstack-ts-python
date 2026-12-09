@@ -92,6 +92,7 @@ def assemble(*routers: APIRouter, lifespan: Lifespan[FastAPI] | None) -> FastAPI
     reads.instrument(app, build_reads(policy.limits))
     log.instrument(app)
     settings = build_telemetry()
+    app.state.first_draws = None
     app.state.instruments = None if settings is None else _instrument(app, settings)
     return app
 

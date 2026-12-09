@@ -363,6 +363,56 @@ def test_a_loop_delay_is_recorded_in_seconds_in_its_own_buckets(untrusting: Inst
     assert dict(point.attributes or {}) == {}
 
 
+def a_first_draw(route: str) -> dict[str, Any]:
+    return {
+        "kind": "first_draw",
+        "route": route,
+        "requests": 2,
+        "rounds": 1,
+        "bytes": 4200,
+        "milliseconds": 640,
+    }
+
+
+def test_a_first_draw_is_recorded_in_each_of_its_histograms_named_by_its_screen(
+    untrusting: Instrumented,
+) -> None:
+    answered = untrusting.client.post(
+        "/client-events", json={"events": [a_first_draw("/widgets/$id")]}
+    )
+
+    assert answered.status_code == 204
+    recorded = {
+        name: (point.sum, dict(point.attributes or {}))
+        for name, point in untrusting.points()
+        if name.startswith("app.first_draw.")
+    }
+    screen = {telemetry.SCREEN: "/widgets/$id"}
+    assert recorded == {
+        telemetry.FIRST_DRAW_DURATION: (0.64, screen),
+        telemetry.FIRST_DRAW_REQUESTS: (2, screen),
+        telemetry.FIRST_DRAW_ROUNDS: (1, screen),
+        telemetry.FIRST_DRAW_SIZE: (4200, screen),
+    }
+
+
+def test_a_screen_past_the_cap_counts_as_other_and_is_reported_once(
+    untrusting: Instrumented, logged: Logged
+) -> None:
+    routes = [f"/screen{index}" for index in range(telemetry.SCREENS_AT_MOST + 2)]
+    for route in routes:
+        untrusting.client.post("/client-events", json={"events": [a_first_draw(route)]})
+
+    screens = {
+        attrs[telemetry.SCREEN]
+        for name, attrs in untrusting.data_points()
+        if name == telemetry.FIRST_DRAW_DURATION
+    }
+    assert screens == {*routes[: telemetry.SCREENS_AT_MOST], telemetry.OTHER_SCREEN}
+    over = [line for line in logged() if line["message"] == "screens over the cap"]
+    assert [line["at_most"] for line in over] == [telemetry.SCREENS_AT_MOST]
+
+
 def test_a_process_that_serves_no_request_measures_its_loop_and_instruments_nothing_else() -> None:
     metrics = InMemoryMetricReader()
     propagator = get_global_textmap()

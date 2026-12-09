@@ -1,6 +1,6 @@
 import { configureSync, getConsoleSink, getLogger, type LogRecord } from "@logtape/logtape";
 import { ApiError, clientEventsApi } from "@/api/client";
-import type { ClientEvent } from "@/api/types";
+import type { ClientEvent, ClientEvents, FirstDraw } from "@/api/types";
 import { router } from "@/router";
 
 export type RecordClientEvent = (kind: ClientEvent["kind"], error: unknown) => void;
@@ -8,6 +8,7 @@ export type RecordClientEvent = (kind: ClientEvent["kind"], error: unknown) => v
 const CATEGORY = ["app", "client-events"];
 const UNDELIVERABLE = [...CATEGORY, "undeliverable"];
 const MAX_PER_PAGE = 20;
+const DRAWS_PER_BATCH = 20;
 
 function clientEventFor(kind: ClientEvent["kind"], error: unknown): ClientEvent {
   const refused = error instanceof ApiError ? error : null;
@@ -20,11 +21,30 @@ function clientEventFor(kind: ClientEvent["kind"], error: unknown): ClientEvent 
   };
 }
 
+function deliver(events: ClientEvents["events"]): void {
+  clientEventsApi.record({ events }).catch((failure: unknown) => {
+    getLogger(UNDELIVERABLE).error("client event undeliverable", { events, failure });
+  });
+}
+
+export function startFirstDraws(tab: Window): (draw: FirstDraw) => void {
+  const held: FirstDraw[] = [];
+  const flush = () => {
+    if (held.length > 0) deliver(held.splice(0));
+  };
+  tab.addEventListener("pagehide", flush);
+  tab.document.addEventListener("visibilitychange", () => {
+    if (tab.document.visibilityState === "hidden") flush();
+  });
+  return (draw) => {
+    held.push(draw);
+    if (held.length >= DRAWS_PER_BATCH) flush();
+  };
+}
+
 function sendToBackend(record: LogRecord): void {
   const { event } = record.properties as { event: ClientEvent };
-  clientEventsApi.record({ events: [event] }).catch((failure: unknown) => {
-    getLogger(UNDELIVERABLE).error("client event undeliverable", { event, failure });
-  });
+  deliver([event]);
 }
 
 export function startClientEvents(): RecordClientEvent {

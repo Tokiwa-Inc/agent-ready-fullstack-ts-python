@@ -1553,6 +1553,18 @@ What to expect, because it is not all free:
   [adr/template/0019](adr/template/0019-the-gate-counts-the-reads-of-each-screen-s-first-draw.md)
   says why.
 
+- **From 0.144.0 the browser reports how each screen's first draw went.** `measureFirstDraws` in
+  `src/first-draws.ts` measures each navigation, and `POST /client-events` takes a `first_draw`
+  event beside the failures. With telemetry on, the web process adds it to
+  `app.first_draw.duration`, `app.first_draw.requests`, `app.first_draw.rounds` and
+  `app.first_draw.size`, named by `app.screen`. After the update:
+  - Run `make openapi`, and commit `openapi.json` and `src/api/schema.ts`.
+  - If you merged `src/main.tsx` by hand, take the template's call to `measureFirstDraws`.
+  - A test that reads `events[0].error` of a posted batch narrows the event first: a batch may
+    now hold a `first_draw`.
+  [adr/template/0012](adr/template/0012-traces-and-metrics-leave-over-otlp-to-a-collector-the-deployment-owns.md)
+  says why the browser reports through the backend.
+
 **If you deleted an entry from `ddl.py`, read this before updating.** Deleting one used to be
 silent. It is not any more: every database that applied that entry reports a key your build no
 longer carries. The `serving` log line names the key, and `make schema` refuses to forget it.

@@ -737,6 +737,12 @@ the loop late while nothing holds it. There the delay rises on an idle instance,
 stays silent. The line also stays silent when CPU work in another thread holds the interpreter
 lock. Only the delay rises then, on an instance that serves requests.
 
+**A slow screen.** The web process reports `app.first_draw.duration`, `app.first_draw.requests`,
+`app.first_draw.rounds` and `app.first_draw.size`, named by `app.screen`, from what each browser
+measured of each first draw. Alert on the p90 of the duration of each screen. A screen whose
+rounds rise has a read that waits for another. A screen whose size rises reads more than a page.
+A browser reports these, so read them as reports.
+
 **Probes.** `/health` answers while the process does; point liveness at it. `/ready` answers
 once the substrate does and its schema is current; point readiness at it, so a database outage
 takes an instance out of rotation instead of restarting it. Under `app.serve` both sit under

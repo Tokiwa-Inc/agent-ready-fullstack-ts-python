@@ -38,6 +38,13 @@ can send it forged ids, and can make it sample everything.
   callers are the deployment's own. `test_a_trusted_caller_is_continued_in_the_same_trace` holds
   it.
 - Baggage is never read or forwarded.
+- The browser reports how each screen's first draw went, as a `first_draw` event to
+  `POST /client-events`: its requests, its rounds, the bytes of its answers and the time to its
+  last answer. `measureFirstDraws` in `src/first-draws.ts` measures each navigation from the
+  browser's resource timings. `Meters.first_draws` adds each report to four histograms, named
+  by `app.screen`. Anybody can post a report, so a process names at most `SCREENS_AT_MOST`
+  screens and counts each later one as `other`. `log.screens_over_the_cap` says so once.
+  `test_a_screen_past_the_cap_counts_as_other_and_is_reported_once` holds this.
 - Only a server span starts a trace. A query in a probe, or in work outside any request, exports
   no span. Work that polls Postgres then adds no trace. `_RequestsOnly` in `app/telemetry.py` does
   this. `test_a_span_outside_any_request_starts_no_trace` and
@@ -52,7 +59,9 @@ can send it forged ids, and can make it sample everything.
 - **Export straight to a cloud.** Each cloud needs its own exporter and credentials in the
   application, and the application is then bound to that cloud.
 - **OpenTelemetry in the browser.** It is experimental, and it needs a `connect-src` wider than
-  `'self'`.
+  `'self'`. Its spans would reach the Collector from anybody, and `_CallerAsLink` would keep them
+  out of the backend's traces. A `first_draw` event goes through the route the browser already
+  uses, and the backend's own metrics carry it.
 
 ## Consequences
 
@@ -63,6 +72,11 @@ can send it forged ids, and can make it sample everything.
 - A Collector that does not answer loses spans from a bounded queue, and never blocks a request.
   Shutdown waits up to the export timeout for traces, then again for metrics.
   `test_a_collector_that_hangs_slows_no_request_and_holds_shutdown_to_two_timeouts` holds this.
+- A first draw is a report from a browser, and anybody can post one. A caller who posts
+  `SCREENS_AT_MOST` invented screens after a start pushes each real screen not yet named into
+  `other` until the next start. The cap bounds what the metrics cost, not what they are worth.
+- Behind an API on another origin, a browser measures no bytes unless the API answers
+  `Timing-Allow-Origin`. `app.first_draw.size` then reads 0.
 - A process has one instrumented app. The propagator and the asyncpg instrumentation are
   process-wide, so `instrument` raises on a second app.
   `test_a_second_app_in_the_same_process_refuses_to_be_instrumented` holds this.

@@ -15,8 +15,9 @@ export interface paths {
         put?: never;
         /**
          * Record Client Events
-         * @description Failures the browser saw, written to this process's log. Public, and so untrusted:
-         *     `ClientEvent` takes no free text. `docs/adr/template/0011`.
+         * @description Failures the browser saw, written to this process's log, and first draws, added to its
+         *     metrics when telemetry is on. Public, and so untrusted: no event takes free text.
+         *     `docs/adr/template/0011` and `docs/adr/template/0019`.
          */
         post: operations["record_client_events_client_events_post"];
         delete?: never;
@@ -144,10 +145,10 @@ export interface components {
          */
         ClientEvent: {
             /**
-             * Kind
+             * @description discriminator enum property added by openapi-typescript
              * @enum {string}
              */
-            kind: "uncaught" | "caught" | "query" | "mutation" | "build";
+            kind: "build" | "caught" | "mutation" | "query" | "uncaught";
             /** Route */
             route: string | null;
             /** Error */
@@ -160,7 +161,7 @@ export interface components {
         /** ClientEvents */
         ClientEvents: {
             /** Events */
-            events: components["schemas"]["ClientEvent"][];
+            events: (components["schemas"]["ClientEvent"] | components["schemas"]["FirstDraw"])[];
         };
         /** CreateTaskBody */
         CreateTaskBody: {
@@ -182,6 +183,30 @@ export interface components {
             cause: ("internal" | "attempts_spent" | "kind_retired") | string;
             /** Said */
             readonly said: ("Something went wrong in this service." | "The work stopped before it could finish." | "This work is no longer done.") | string;
+        };
+        /**
+         * FirstDraw
+         * @description How one screen's first draw went in the browser: the requests to the API it sent, writes
+         *     included, in how many rounds, the bytes of their answers, and the time from the start of the
+         *     navigation to the last answer. The browser reports a value past a bound as the bound.
+         *     Anybody can post one: read it as a report, never as a measure of what the server did.
+         */
+        FirstDraw: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "first_draw";
+            /** Route */
+            route: string;
+            /** Requests */
+            requests: number;
+            /** Rounds */
+            rounds: number;
+            /** Bytes */
+            bytes: number;
+            /** Milliseconds */
+            milliseconds: number;
         };
         /** HTTPValidationError */
         HTTPValidationError: {

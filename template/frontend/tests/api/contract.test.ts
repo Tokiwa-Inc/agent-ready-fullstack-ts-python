@@ -11,6 +11,15 @@ const DECLARED = {
   request_id: null,
 };
 
+const DRAWN = {
+  kind: "first_draw",
+  route: "/_signed/(group)/{-$opt}",
+  requests: 1000,
+  rounds: 1000,
+  bytes: 2 ** 30,
+  milliseconds: 600_000,
+};
+
 function postClientEvents(body: unknown): Promise<Response> {
   return fetch(`${API_BASE_URL}/client-events`, {
     method: "POST",
@@ -33,6 +42,10 @@ const REFUSED: [string, unknown][] = [
   ["an empty batch", { events: [] }],
   ["a batch past its cap", { events: Array.from({ length: 21 }, () => DECLARED) }],
   ["a batch field nobody declared", { events: [DECLARED], note: "anything" }],
+  ["a first draw past its requests", { events: [{ ...DRAWN, requests: 1001 }] }],
+  ["a first draw past its bytes", { events: [{ ...DRAWN, bytes: 2 ** 30 + 1 }] }],
+  ["a first draw past its time", { events: [{ ...DRAWN, milliseconds: 600_001 }] }],
+  ["a first draw with no route", { events: [{ ...DRAWN, route: null }] }],
 ];
 
 describe(`client events contract (${againstLiveBackend ? "live backend" : "mock handlers"})`, () => {
@@ -51,6 +64,10 @@ describe(`client events contract (${againstLiveBackend ? "live backend" : "mock 
       request_id: "0f8c2c1b9d2e4b6f8a1c3e5d7f9b0a2c",
     };
     expect((await postClientEvents({ events: [fullest] })).status).toBe(204);
+  });
+
+  it("accepts a first draw at each of its bounds, beside a failure", async () => {
+    expect((await postClientEvents({ events: [DRAWN, DECLARED] })).status).toBe(204);
   });
 
   it.each(REFUSED)("refuses %s", async (_case, body) => {
