@@ -88,8 +88,10 @@ before anything renders. Only a draw shows all of them.
   drawn signed out. A project that signs in stores a credential before the draw, and removes it
   in a `finally`. `tests/setup.ts` clears the browser storage only after each file, so a draw
   that throws would otherwise leave the credential for the next draw.
+- **A draw runs in a tab without focus.** TanStack Query runs no `refetchInterval` there, so a
+  poll never adds a read or a round to a count, however long the held answers make a draw.
 - **A focus reads within the same budget.** After the first draw, `readsOf` reports a focus to
-  TanStack Query and counts again. The focus may send fewer requests than the budget.
+  TanStack Query, takes the focus away again, and counts again. The focus may send fewer requests than the budget.
 - **A draw that fails is a failure, not a count.** An error in a route, in a render or in a
   query fails the test with that error. A request that no handler in `src/mocks/` answers, or
   that a handler answers with a status of 400 or more, fails it with the method and the path. A

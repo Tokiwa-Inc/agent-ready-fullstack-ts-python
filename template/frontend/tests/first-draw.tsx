@@ -279,6 +279,7 @@ function recordRequests(streams: readonly RegExp[], failures: unknown[]): Record
 
 export async function readsOf(visit: string, streams: readonly RegExp[]): Promise<Reads> {
   pageAtMost(1);
+  focusManager.setFocused(false);
   const failures: unknown[] = [];
   const queryClient = createQueryClient((_kind, error) => failures.push(error));
   const defaults = queryClient.getDefaultOptions();
@@ -302,8 +303,8 @@ export async function readsOf(visit: string, streams: readonly RegExp[]): Promis
     try {
       await settled(visited, visit, queryClient, recorder, failures);
       const firstDraw = recorder.takeReads();
-      focusManager.setFocused(false);
       focusManager.setFocused(true);
+      focusManager.setFocused(false);
       await settled(visited, visit, queryClient, recorder, failures);
       const landed = visited.state.matches.at(-1);
       if (landed === undefined || landed.routeId === rootRouteId) {

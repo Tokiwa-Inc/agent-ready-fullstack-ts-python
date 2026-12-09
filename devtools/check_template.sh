@@ -1993,6 +1993,21 @@ cp "$WORK/task-list.tsx" "$TASK_LIST"
 [ "$drawn" -ne 0 ] || fail "tests/slow/first-draw.test.tsx passed a first draw that reads a path no handler in src/mocks answers"
 grep -qF 'no handler in src/mocks answers GET /api/no-such-mock' "$WORK/step.log" \
     || { cat "$WORK/step.log" >&2; fail "tests/slow/first-draw.test.tsx failed a first draw that reads an unmocked path, but not by naming it. readsOf answers each read it holds from src/mocks, and a read that none answers fails"; }
+python3 - "$TASK_LIST" <<'PY'
+import pathlib
+import sys
+
+tasks = pathlib.Path(sys.argv[1])
+paging = "  getNextPageParam: (page: TaskPage) => page.next,\n"
+text = tasks.read_text(encoding="utf-8")
+if paging not in text:
+    sys.exit(f"{tasks} no longer has what the poll mutation edits")
+tasks.write_text(text.replace(paging, paging + "  refetchInterval: 40,\n"), encoding="utf-8")
+PY
+drawn=0
+pnpm -C frontend exec vitest run tests/slow/first-draw.test.tsx >"$WORK/step.log" 2>&1 || drawn=$?
+cp "$WORK/task-list.tsx" "$TASK_LIST"
+[ "$drawn" -eq 0 ] || { cat "$WORK/step.log" >&2; fail "tests/slow/first-draw.test.tsx counted the ticks of a 40 ms poll in a first draw. readsOf draws in an unfocused tab, where TanStack runs no interval, so a poll never moves a count"; }
 PARTS_FILE=frontend/src/api/parts.ts
 BOUNDED_LINE='export const BOUNDED_PARTS: readonly string[] = ["/tasks"];'
 grep -qxF "$BOUNDED_LINE" "$PARTS_FILE" || fail "$PARTS_FILE no longer says '$BOUNDED_LINE', so the bounded-part mutation tests nothing"
