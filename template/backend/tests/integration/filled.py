@@ -77,6 +77,11 @@ over the default limit, and the reason. `tests/models/test_response_bounds.py` f
 that the list names and whose answer fits, and on a reason that is empty. Remove a route when its
 schema bounds its answer."""
 
+NOT_SOURCED_YET: dict[str, str] = {}
+"""Each part, as `GET /path`, that names no source yet, and the reason. A server event reads no
+such part again. `tests/reads/test_sources.py` fails on a part with no source that the list does
+not name, and on a listed part that names one. Remove a part when it names its sources."""
+
 NOT_READ_YET: dict[str, str] = {}
 """Each GET route template that `filled` answers no path for, and the reason. The test reads no
 such route. It fails on a route that the list names and that `filled` answers a path for, and on

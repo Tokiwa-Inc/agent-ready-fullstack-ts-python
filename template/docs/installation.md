@@ -1581,6 +1581,20 @@ What to expect, because it is not all free:
   [adr/template/0042](adr/template/0042-a-part-answers-304-to-a-caller-that-holds-its-version.md)
   says why.
 
+- **From 0.146.0 each part names the sources it reads, and a server event can name sources.**
+  `sources(...)` in `app/reads.py` adds `x-source` to a part, and `make openapi` writes `SOURCES`
+  to `src/api/parts.ts`. `invalidateSourcesForServerEvent` makes stale each query that read a part
+  of a source, whatever its key. After the update:
+  - Run `make openapi`, and commit `openapi.json` and `src/api/parts.ts`.
+  - Add `NOT_SOURCED_YET: dict[str, str] = {}` to `backend/tests/integration/filled.py`, and
+    `"NOT_SOURCED_YET": []` to `backend/.list-debt.json`. Both files are yours, so the update
+    writes neither.
+  - Run `backend/tests/reads/test_sources.py`. Give each part it names `sources(...)`, or name the
+    part in `NOT_SOURCED_YET` with a reason, and in `backend/.list-debt.json`.
+  - A stream that keeps a map from tables to query keys can call
+    `invalidateSourcesForServerEvent` instead, and drop the map.
+  [adr/template/0030](adr/template/0030-server-events-merge-and-share-a-read-budget.md) says why.
+
 **If you deleted an entry from `ddl.py`, read this before updating.** Deleting one used to be
 silent. It is not any more: every database that applied that entry reports a key your build no
 longer carries. The `serving` log line names the key, and `make schema` refuses to forget it.

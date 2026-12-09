@@ -116,6 +116,12 @@ The rules are in [AGENTS.md](../AGENTS.md). This is how the project meets them t
   the kept body.
   [adr/template/0042](adr/template/0042-a-part-answers-304-to-a-caller-that-holds-its-version.md)
   says why.
+- **A server event names the sources that changed.** A stream under `src/streams/` calls
+  `invalidateSourcesForServerEvent` with them. Each query whose read reaches a part of them goes
+  stale, whatever its key, and a shown query reads again. A query reaches a part only through the
+  signal its `queryFn` gets: pass that signal to `request`. A read of a GET route that is no part
+  names no source: name its key with `invalidateForServerEvent`.
+  [adr/template/0030](adr/template/0030-server-events-merge-and-share-a-read-budget.md) says why.
 - **A list is read a page at a time.** `TaskList` reads the first page, newest first, in its
   first draw. It reads the page that `next` names when the person clicks "Load more". After a
   read of a page fails, "Load more" reads every page again from the first. A focus, and a

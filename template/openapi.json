@@ -194,7 +194,10 @@
             }
           }
         },
-        "x-part": true
+        "x-part": true,
+        "x-source": [
+          "jobs"
+        ]
       }
     },
     "/tasks": {
@@ -282,6 +285,9 @@
           }
         },
         "x-part": true,
+        "x-source": [
+          "tasks"
+        ],
         "x-largest-size": 325339
       },
       "post": {

@@ -19,10 +19,10 @@ const INVALIDATOR = /(?:^|\/)src\/query-client\.ts$/;
 const INVALIDATION_HINT =
   "a read starts from an outside cause, and a call here can be the client answering its own cache; name the keys in a mutation's meta.invalidates";
 
-const SERVER_EVENT = /\binvalidateForServerEvent\b/g;
+const SERVER_EVENT = /\binvalidate(?:Sources)?ForServerEvent\b/g;
 const STREAM = /(?:^|\/)src\/(?:streams\/|query-client\.ts$)/;
 const SERVER_EVENT_HINT =
-  "only a stream hears a server event; put the code that receives the stream under src/streams/, and call invalidateForServerEvent there";
+  "only a stream hears a server event; put the code that receives the stream under src/streams/, and call invalidateForServerEvent or invalidateSourcesForServerEvent there";
 
 const ERROR_MESSAGE =
   /\b(?:\w*(?:[eE]rror|[fF]ailure|[rR]eason)|[fF]ailed\w*|err|e)(?:\s+as\s+\w+\))?[?!]?\.message\b/g;
