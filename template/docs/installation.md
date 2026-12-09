@@ -1607,6 +1607,11 @@ What to expect, because it is not all free:
   - The first-draw names moved from `app/telemetry.py` to `app/first_draw_meters.py`:
     `SCREEN`, `SCREENS_AT_MOST`, `OTHER_SCREEN` and each `FIRST_DRAW_*`. Import them from there.
 
+- **From 0.147.1 a first draw runs in a tab without focus.** No poll fires inside a counted draw,
+  so a screen with a `refetchInterval` counts the same on each run. If you raised a budget for a
+  poll tick, lower it. A query with `refetchIntervalInBackground` still polls, and its draw does
+  not settle.
+
 **If you deleted an entry from `ddl.py`, read this before updating.** Deleting one used to be
 silent. It is not any more: every database that applied that entry reports a key your build no
 longer carries. The `serving` log line names the key, and `make schema` refuses to forget it.

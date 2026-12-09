@@ -291,6 +291,7 @@ export async function readsOf(visit: string, streams: readonly RegExp[]): Promis
   const stopFollowing = followNavigations(visited, queryClient);
   const recorder = recordRequests(streams, failures);
   try {
+    focusManager.setFocused(false);
     const drawn = render(
       <QueryClientProvider client={queryClient}>
         <AppProviders>
@@ -302,8 +303,8 @@ export async function readsOf(visit: string, streams: readonly RegExp[]): Promis
     try {
       await settled(visited, visit, queryClient, recorder, failures);
       const firstDraw = recorder.takeReads();
-      focusManager.setFocused(false);
       focusManager.setFocused(true);
+      focusManager.setFocused(false);
       await settled(visited, visit, queryClient, recorder, failures);
       const landed = visited.state.matches.at(-1);
       if (landed === undefined || landed.routeId === rootRouteId) {

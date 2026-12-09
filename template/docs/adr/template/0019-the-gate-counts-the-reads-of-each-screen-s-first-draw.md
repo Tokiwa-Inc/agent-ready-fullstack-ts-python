@@ -52,14 +52,14 @@ before anything renders. Only a draw shows all of them.
   [0029](0029-the-reads-that-start-in-one-task-are-one-request.md) sends the reads that start in one
   task as one request.
 - **A first draw reads only bounded parts.** A bounded part is a part that answers a page, or whose
-  largest size fits the default limit ([0028](0028-every-finite-response-has-a-byte-bound.md)). `make openapi` writes them
-  to `BOUNDED_PARTS` in `src/api/parts.ts`, from `openapi.json`: a page has a `next`, and a largest
-  size is the `x-largest-size` of the operation. Each lone read of a first draw and each part of
-  each `GET /reads` must be one. A budget names each path that is not one in `notBoundedParts`, and
-  says why in `because`. The list is exact. A path the draw starts to read fails until the budget
-  names it, so a new one shows in the project's own file, where a reviewer sees it, as a higher
-  `reads` does. A path the draw stops reading fails until the budget drops it. `openapi.json` names
-  no largest size over the default limit.
+  largest size fits the default limit ([0028](0028-every-finite-response-has-a-byte-bound.md)).
+  `make openapi` writes them to `BOUNDED_PARTS` in `src/api/parts.ts`, from `openapi.json`: a page
+  has a `next`, and a largest size is the `x-largest-size` of the operation. Each lone read of a
+  first draw and each part of each `GET /reads` must be one. A budget names each path that is not
+  one in `notBoundedParts`, and says why in `because`. The list is exact. A path the draw starts to
+  read fails until the budget names it, so a new one shows in the project's own file, where a
+  reviewer sees it, as a higher `reads` does. A path the draw stops reading fails until the budget
+  drops it. `openapi.json` names no largest size over the default limit.
 - **A first draw is one round.** `readsOf` holds the answer of each read until the draw has
   started no request for 150 ms, then answers them all at once. A read that starts after that is
   in the next round. So a round is one step of cause: a read that needs no answer stays in its
@@ -88,8 +88,12 @@ before anything renders. Only a draw shows all of them.
   drawn signed out. A project that signs in stores a credential before the draw, and removes it
   in a `finally`. `tests/setup.ts` clears the browser storage only after each file, so a draw
   that throws would otherwise leave the credential for the next draw.
+- **A draw runs in a tab without focus.** TanStack Query runs no `refetchInterval` there, so a
+  poll never adds a read or a round to a count, however long the held answers make a draw. A
+  query with `refetchIntervalInBackground` still polls, and its draw does not settle.
 - **A focus reads within the same budget.** After the first draw, `readsOf` reports a focus to
-  TanStack Query and counts again. The focus may send fewer requests than the budget.
+  TanStack Query, takes the focus away again, and counts again. The focus may send fewer requests
+  than the budget.
 - **A draw that fails is a failure, not a count.** An error in a route, in a render or in a
   query fails the test with that error. A request that no handler in `src/mocks/` answers, or
   that a handler answers with a status of 400 or more, fails it with the method and the path. A
