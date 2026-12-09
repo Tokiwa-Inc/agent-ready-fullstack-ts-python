@@ -63,7 +63,9 @@ WITHIN = 30.0
 def a_database(schema: str) -> Any:
     from app.store.pg import PostgresDatabase
 
-    return PostgresDatabase(dsn=postgres_dsn(), schema=schema, draws=ONE_PROCESS, kinds=kinds)
+    return PostgresDatabase(
+        dsn=postgres_dsn(), schema=schema, draws=ONE_PROCESS, kinds=kinds, check_each_return=True
+    )
 
 
 async def test_the_schema_applies_and_reports_its_version(database: Database) -> None:

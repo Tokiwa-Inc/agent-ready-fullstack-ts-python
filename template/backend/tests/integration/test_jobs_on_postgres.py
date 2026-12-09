@@ -123,6 +123,7 @@ async def opened(
 
     def opening(handler: Run) -> PostgresDatabase:
         database = PostgresDatabase(
+            check_each_return=True,
             dsn=provisioned.app_dsn,
             schema=provisioned.schema,
             draws=ONE_PROCESS,
@@ -281,6 +282,7 @@ async def test_a_job_of_a_kind_that_a_later_build_retires_is_dead_and_does_not_r
     key = "its kind is retired"
     asked = await opened(starts_and_waits).jobs(SENTINEL_TENANT).ask(A_KIND, {"key": key})
     retiring = PostgresDatabase(
+        check_each_return=True,
         dsn=provisioned.app_dsn,
         schema=provisioned.schema,
         draws=ONE_PROCESS,
@@ -531,6 +533,7 @@ async def quickly(provisioned: Provisioned) -> AsyncIterator[QuicklyOpened]:
 
     def opening(handler: Callable[[PostgresDatabase], Run]) -> PostgresDatabase:
         database = PostgresDatabase(
+            check_each_return=True,
             dsn=provisioned.app_dsn,
             schema=provisioned.schema,
             draws=ONE_PROCESS,
@@ -746,6 +749,7 @@ async def test_a_worker_in_another_process_ends_a_job_that_this_process_asked_fo
     provisioned: Provisioned,
 ) -> None:
     database = PostgresDatabase(
+        check_each_return=True,
         dsn=provisioned.app_dsn,
         schema=provisioned.schema,
         draws=ONE_PROCESS,
@@ -761,7 +765,7 @@ async def test_a_worker_in_another_process_ends_a_job_that_this_process_asked_fo
         "from tests.integration.conftest import ONE_PROCESS\n"
         "from tests.jobs_contract import contract_kinds\n"
         "database = PostgresDatabase(dsn=sys.argv[1], schema=sys.argv[2], draws=ONE_PROCESS, "
-        "kinds=contract_kinds)\n"
+        "kinds=contract_kinds, check_each_return=True)\n"
         "asyncio.run(work(JobClaims(database), sweep=3600.0))\n",
         provisioned.app_dsn,
         provisioned.schema,
@@ -963,6 +967,7 @@ async def test_a_worker_stopped_by_sigterm_returns_its_in_flight_claim(
     provisioned: Provisioned,
 ) -> None:
     database = PostgresDatabase(
+        check_each_return=True,
         dsn=provisioned.app_dsn,
         schema=provisioned.schema,
         draws=ONE_PROCESS,
@@ -981,7 +986,7 @@ async def test_a_worker_stopped_by_sigterm_returns_its_in_flight_claim(
         "        await asyncio.Event().wait()\n"
         "        return {}\n"
         f"    return {{{A_KIND!r}: Handler(JsonObject, wait_forever)}}\n"
-        "database = PostgresDatabase(dsn=sys.argv[1], schema=sys.argv[2], draws=ONE_PROCESS, kinds=make_kinds)\n"
+        "database = PostgresDatabase(dsn=sys.argv[1], schema=sys.argv[2], draws=ONE_PROCESS, kinds=make_kinds, check_each_return=True)\n"
         "asyncio.run(serve(database, None, shutdown=Shutdown(drain=0.05, cancel=0.5, return_within=1.0, close=1.0)))\n"
     )
     worker = await asyncio.create_subprocess_exec(

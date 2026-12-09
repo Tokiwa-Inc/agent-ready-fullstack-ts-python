@@ -126,6 +126,7 @@ async def test_a_request_reads_each_tenant_on_its_one_connection_under_that_tena
     provisioned: Provisioned,
 ) -> None:
     database = PostgresDatabase(
+        check_each_return=True,
         dsn=provisioned.app_dsn,
         schema=provisioned.schema,
         draws=replace(ONE_PROCESS, pool=1),

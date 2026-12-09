@@ -275,13 +275,15 @@ backend/
   client of a module that it names. A block that cannot share the transaction of the block it is
   inside raises `BlockInsideABlock`, and `UNIT_OF_WORK_MODE=evaluate` reports it in place of the
   refusal. Every transactional block of `PostgresDatabase` (`unscoped`, `reading`, or `scoped`)
-  runs `SET LOCAL` + `quote_literal` in one Simple Query round trip (`lent()` opens no transaction
-  and sets no scope). `PostgresDatabase` defaults to `min_size=0` and `idle_lifetime=60.0`,
+  sets its scope in one Simple Query round trip (`lent()` opens no transaction and sets no scope).
+  A unit of work leaves no session state on a pooled connection, and the tests on Postgres fail
+  one that does. `PostgresDatabase` defaults to `min_size=0` and `idle_lifetime=60.0`,
   `JobClaims.listen` uses `listen_connection()`, and `PostgresDatabase`, `Pool`, and
   `app.migrate.connect` accept async or sync `password` (`listen_password`) callbacks. Never take a
   connection from asyncpg: only `Pool` in `app/store/pg.py` does.
-  [adr/template/0034](adr/template/0034-a-unit-of-work-holds-one-connection.md) and
-  [adr/template/0039](adr/template/0039-transaction-pooling-keeps-sessions-unpinned.md) say why.
+  [adr/template/0034](adr/template/0034-a-unit-of-work-holds-one-connection.md),
+  [adr/template/0039](adr/template/0039-transaction-pooling-keeps-sessions-unpinned.md) and
+  [adr/template/0040](adr/template/0040-a-pooled-connection-carries-no-session-state.md) say why.
 - **A request reads one snapshot until it writes, and sends each statement once.** A Postgres store
   method that only reads takes `self._database.reading(self._tenant_id)`, and one that writes takes
   `scoped`. `reading` is READ ONLY, so a write through it fails. In a request of any method, every

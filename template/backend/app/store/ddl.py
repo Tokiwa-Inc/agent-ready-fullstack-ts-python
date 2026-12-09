@@ -298,7 +298,7 @@ TENANT_GUC = "app.tenant_id"
 
 Fixed rather than derived from the schema name: it is a property of the *connection*, and one
 connection serves one tenant no matter how many schemas it can reach. Unset it reads as NULL,
-and after a pool issues `RESET ALL` it reads as the empty string. Neither matches any row --
+and after a transaction that set it ends it reads as the empty string. Neither matches any row --
 NULL because nothing equals NULL, and the empty string because `tasks_tenant_id_not_empty`
 refuses to store one.
 """

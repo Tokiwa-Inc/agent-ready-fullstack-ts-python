@@ -54,6 +54,7 @@ from app.wiring import (
     TelemetrySettings,
     TimeoutsMisconfigured,
     UnitOfWorkMisconfigured,
+    application_name,
     build,
     build_admission,
     build_draws,
@@ -620,3 +621,8 @@ def test_build_refuses_both_draws_and_pool_size_env(monkeypatch: pytest.MonkeyPa
 
     with pytest.raises(PoolingMisconfigured, match=POOL_SIZE_ENV):
         build(draws=Draws(instances=1, in_process={}, outside={}, pool=4))
+
+
+def test_each_process_names_itself_to_postgres_by_its_schema_and_kind() -> None:
+    assert application_name(None, serves_requests=True) == "app web"
+    assert application_name("billing", serves_requests=False) == "billing worker"

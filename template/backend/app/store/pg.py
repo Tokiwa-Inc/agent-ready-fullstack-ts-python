@@ -34,7 +34,7 @@ import asyncio
 import json
 import math
 import time
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from typing import Any, Final, Literal
 from uuid import UUID, uuid4
@@ -67,15 +67,18 @@ from app.store import (
     TenantUnset,
     numbered,
 )
-from app.store.acting import acting, local_tenant_and_acting_sql
+from app.store.acting import acting, local_tenant_and_acting_sql, tenant_and_acting
 from app.store.budget import ConnectionBudget, Draws, budgeted, pooled_budget, server_limits
 from app.store.conn import (
     PasswordProvider,
     local_search_path_sql,
     local_setting_sql,
+    local_settings_sql,
+    quote_literal,
     resolve_schema,
     same_target,
 )
+from app.store.ddl import ACTING_GUCS, TENANT_GUC
 from app.store.jobs import (
     Kinds,
     LeaseLost,
@@ -159,8 +162,40 @@ type Pooling = Literal["direct", "transaction"]
 DEFAULT_IDLE_LIFETIME: Final = 60.0
 
 
-async def _no_reset(_conn: Any) -> None:
-    return None
+class SessionStateKept(RuntimeError):
+    """A connection went back to the pool keeping state past its transaction, which the message
+    names. `docs/adr/template/0040`."""
+
+
+_SCOPE_SETTINGS: Final = ", ".join(quote_literal(name) for name in (TENANT_GUC, *ACTING_GUCS))
+
+_SESSION_STATE: Final = f"""SELECT array_remove(ARRAY[
+  (SELECT 'setting ' || string_agg(name, ', ') FROM pg_settings WHERE source = 'session'),
+  (SELECT 'setting ' || string_agg(name, ', ') FROM unnest(ARRAY[{_SCOPE_SETTINGS}]) AS name
+     WHERE coalesce(current_setting(name, true), '') <> ''),
+  (SELECT 'role ' || current_user WHERE current_user <> session_user),
+  (SELECT 'LISTEN ' || string_agg(channel, ', ') FROM pg_listening_channels() AS channel),
+  (SELECT 'advisory lock ' || count(*) FROM pg_locks
+     WHERE locktype = 'advisory' AND pid = pg_backend_pid() HAVING count(*) > 0),
+  (SELECT 'cursor ' || string_agg(name, ', ') FROM pg_cursors WHERE name <> ''),
+  (SELECT 'prepared statement ' || string_agg(name, ', ') FROM pg_prepared_statements
+     WHERE from_sql),
+  (SELECT 'temporary table ' || string_agg(relname, ', ') FROM pg_class
+     WHERE relnamespace = pg_my_temp_schema())
+], NULL)"""
+
+
+async def _send_nothing(_conn: Any) -> None:
+    """Send nothing as a connection goes back. asyncpg still rolls back a transaction left open,
+    first."""
+
+
+async def _refuse_session_state(conn: Any) -> None:
+    """Raise `SessionStateKept` when the connection going back keeps session state. One statement
+    for each return: what a test of the store runs, and no deployment."""
+    kept = await conn.fetchval(_SESSION_STATE)
+    if kept:
+        raise SessionStateKept(f"a connection went back to the pool keeping {'; '.join(kept)}")
 
 
 def _validate_listen_config(
@@ -506,6 +541,8 @@ class Pool:
         listen_dsn: str | None = None,
         password: PasswordProvider | None = None,
         listen_password: PasswordProvider | None = None,
+        application_name: str | None = None,
+        check_each_return: bool = False,
     ) -> None:
         clean_dsn = dsn.strip()
         clean_listen_dsn = None if listen_dsn is None else listen_dsn.strip()
@@ -522,14 +559,18 @@ class Pool:
         self._listen_dsn: str | None = clean_listen_dsn
         self._password: PasswordProvider | None = password
         self._listen_password: PasswordProvider | None = listen_password
+        self._application_name: str | None = application_name
+        self._returned: Callable[[Any], Awaitable[None]] = (
+            _refuse_session_state if check_each_return else _send_nothing
+        )
         self._transaction_prefix: tuple[str, ...] = _build_transaction_prefix(
             pooling, schema, timeouts
         )
         self._budget: ConnectionBudget | None = None
         self._pool: Any = None
         self._opening: asyncio.Lock = asyncio.Lock()
-        self._waited: Callable[[float], None] | None = None
-        self._used: Callable[[float], None] | None = None
+        self._waited: Callable[[float, str], None] | None = None
+        self._used: Callable[[float, str], None] | None = None
         self._holders: dict[Holder, tuple[Any, asyncio.TimerHandle]] = {}
         """The asyncpg pool that lent each holder its connection, and the report of its hold."""
         self._terminated: bool = False
@@ -548,7 +589,11 @@ class Pool:
         return self._budget
 
     def _server_settings(self) -> dict[str, str]:
+        named = (
+            {} if self._application_name is None else {"application_name": self._application_name}
+        )
         return {
+            **named,
             "search_path": self._schema,
             "statement_timeout": milliseconds(self._timeouts.statement),
             "idle_in_transaction_session_timeout": milliseconds(self._timeouts.idle_in_transaction),
@@ -571,10 +616,10 @@ class Pool:
         }
         if password is not None:
             options["password"] = password
+        if for_pool:
+            options["reset"] = self._returned
         if pooled:
             options["statement_cache_size"] = 0
-            if for_pool:
-                options["reset"] = _no_reset
             return options
         options["server_settings"] = self._server_settings()
         return options
@@ -667,7 +712,7 @@ class Pool:
         try:
             conn = await pool.acquire(timeout=self._timeouts.acquire)
         except TimeoutError as waited:
-            self._record(self._waited, started)
+            self._record(self._waited, started, holder)
             self._report_holders(pool, started)
             raise AcquireTimedOut(
                 f"no connection within {self._timeouts.acquire}s: all {self.budget().pool} "
@@ -676,7 +721,7 @@ class Pool:
             ) from waited
         except _refused_by_the_server() as refused:
             raise self.refused(refused) from refused
-        self._record(self._waited, started)
+        self._record(self._waited, started, holder)
         self._holders[holder] = (
             pool,
             asyncio.get_running_loop().call_later(self._timeouts.held, self._report_held, holder),
@@ -699,7 +744,7 @@ class Pool:
             report.cancel()
             del self._holders[holder]
             if self._used is not None:
-                self._used(holder.released - holder.acquired)
+                self._used(holder.released - holder.acquired, holder.name())
 
     def lost(self, conn: Any, failed: BaseException) -> BaseException | None:
         if not _ended(conn):
@@ -786,15 +831,17 @@ class Pool:
             max_size=pool.get_max_size(),
         )
 
-    def time_waits(self, record: Callable[[float], None]) -> None:
+    def time_waits(self, record: Callable[[float, str], None]) -> None:
         self._waited = record
 
-    def time_uses(self, record: Callable[[float], None]) -> None:
+    def time_uses(self, record: Callable[[float, str], None]) -> None:
         self._used = record
 
-    def _record(self, recorder: Callable[[float], None] | None, started: float) -> None:
+    def _record(
+        self, recorder: Callable[[float, str], None] | None, started: float, holder: Holder
+    ) -> None:
         if recorder is not None:
-            recorder(time.monotonic() - started)
+            recorder(time.monotonic() - started, holder.name())
 
     async def close(self) -> None:
         if self._pool is not None:
@@ -839,7 +886,16 @@ class PostgresDatabase:
         listen_dsn: str | None = None,
         password: PasswordProvider | None = None,
         listen_password: PasswordProvider | None = None,
+        application_name: str | None = None,
+        check_each_return: bool = False,
     ) -> None:
+        """`application_name` names this process to Postgres on each direct connection.
+        `check_each_return` asks Postgres, as each connection goes back, whether it keeps
+        session state, and raises `SessionStateKept` when it does: one statement for each
+        return, for a test of the store and no deployment. Raises `ValueError` for
+        `check_each_return` in transaction pooling."""
+        if check_each_return and pooling == TRANSACTION_POOLING:
+            raise ValueError("check_each_return needs direct pooling: the pooler owns the session")
         self.schema: str = resolve_schema(schema)
         self.pooling: Final[Pooling] = pooling
         self._pool: Final = Pool(
@@ -853,6 +909,8 @@ class PostgresDatabase:
             listen_dsn=listen_dsn,
             password=password,
             listen_password=listen_password,
+            application_name=application_name,
+            check_each_return=check_each_return,
         )
         self.enforced: Final = enforced
         """Whether a block that the unit of work cannot run on its one connection raises
@@ -893,10 +951,10 @@ class PostgresDatabase:
         reader does."""
         return self._pool.connections()
 
-    def time_waits(self, record: Callable[[float], None]) -> None:
+    def time_waits(self, record: Callable[[float, str], None]) -> None:
         self._pool.time_waits(record)
 
-    def time_uses(self, record: Callable[[float], None]) -> None:
+    def time_uses(self, record: Callable[[float, str], None]) -> None:
         self._pool.time_uses(record)
 
     def store(self, tenant_id: str) -> TaskStore:
@@ -1010,6 +1068,9 @@ class PostgresDatabase:
         )
 
     async def _set_scope(self, conn: Any, tenant_id: str, *, with_prefix: bool = True) -> None:
+        if self.pooling == DIRECT_POOLING:
+            await conn.execute(local_settings_sql(tenant_and_acting(tenant_id, _who_acts())))
+            return
         prefix = self._pool.transaction_prefix() if with_prefix else ()
         await conn.execute(local_tenant_and_acting_sql(tenant_id, _who_acts(), prefix=prefix))
 

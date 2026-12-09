@@ -14,12 +14,13 @@ import asyncpg
 import pytest
 
 from app.store import Checked
-from app.store.acting import acting, local_tenant_and_acting_sql
+from app.store.acting import acting, local_tenant_and_acting_sql, tenant_and_acting
 from app.store.budget import Draws
 from app.store.conn import (
     InvalidSettingName,
     local_search_path_sql,
     local_setting_sql,
+    local_settings_sql,
     quote_literal,
     same_target,
 )
@@ -340,7 +341,9 @@ async def test_direct_pool_defaults_and_kwargs(monkeypatch: pytest.MonkeyPatch) 
     [direct_kwargs] = pool_calls
     assert "server_settings" in direct_kwargs
     assert "statement_cache_size" not in direct_kwargs
-    assert "reset" not in direct_kwargs
+    assert "application_name" not in direct_kwargs["server_settings"]
+    reset = direct_kwargs["reset"]
+    assert await reset(object()) is None
     assert "password" not in direct_kwargs
     assert direct_kwargs["min_size"] == 0
     assert direct_kwargs["timeout"] == TIMEOUTS.connect
@@ -528,6 +531,8 @@ async def test_unscoped_cannot_nest_inside_scoped_or_reading(
 
 def test_is_bookkeeping_matches_set_local_scope_and_prefix() -> None:
     assert is_bookkeeping(local_search_path_sql("app"))
+    assert is_bookkeeping(local_settings_sql(tenant_and_acting("acme", acting(None, None, None))))
+    assert not is_bookkeeping(local_settings_sql([("work_mem", "64MB")]))
     assert is_bookkeeping(local_tenant_and_acting_sql("acme", acting(None, None, None)))
     assert is_bookkeeping(
         "; ".join([local_search_path_sql("app"), local_setting_sql("statement_timeout", "5000")])
@@ -555,3 +560,25 @@ async def test_migrate_connect_forwards_password_callback(monkeypatch: pytest.Mo
 
     assert calls[0] == {"dsn": "postgresql://owner@127.0.0.1:5432/app"}
     assert calls[1] == {"dsn": "postgresql://owner@127.0.0.1:5432/app", "password": cb}
+
+
+def test_local_settings_sql_sets_every_setting_in_one_statement() -> None:
+    assert local_settings_sql([(TENANT_GUC, "ac'me"), ("app.request_id", "r1")]) == (
+        "SELECT set_config('app.tenant_id', 'ac''me', true), set_config('app.request_id', 'r1', true)"
+    )
+    with pytest.raises(InvalidSettingName):
+        local_settings_sql([("work_mem; RESET ALL", "1")])
+    with pytest.raises(ValueError, match="at least one"):
+        local_settings_sql([])
+
+
+def test_a_pool_behind_a_pooler_cannot_check_each_return() -> None:
+    with pytest.raises(ValueError, match="direct pooling"):
+        PostgresDatabase(
+            dsn="postgresql://app@127.0.0.1:6432/app",
+            draws=Draws(instances=1, in_process={}, outside={}, pool=6),
+            kinds=lambda _: {},
+            pooling="transaction",
+            listen_dsn="postgresql://app@127.0.0.1:5432/app",
+            check_each_return=True,
+        )

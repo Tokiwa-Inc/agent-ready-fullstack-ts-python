@@ -19,7 +19,7 @@ from opentelemetry.sdk.trace import ReadableSpan
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from opentelemetry.trace import SpanKind
 
-from app import telemetry, worker
+from app import telemetry, units, worker
 from app.deps import database_of
 from app.loop_watch import TICK_SECONDS
 from app.main import create_app
@@ -130,12 +130,10 @@ def test_the_pool_reports_its_connections_by_state_the_most_it_will_open_and_eac
         with client.portal.wrap_async_context_manager(database.lent()):
             collected = metrics.get_metrics_data()
 
-    [waited] = histogram(collected, telemetry.CONNECTION_WAIT, pool=provisioned.schema)
-    assert waited.count >= 1
-    assert tuple(waited.explicit_bounds) == telemetry.CONNECTION_WAIT_BUCKETS
-    [lent] = histogram(collected, telemetry.CONNECTION_USE, pool=provisioned.schema)
-    assert lent.count >= 1
-    assert tuple(lent.explicit_bounds) == telemetry.CONNECTION_WAIT_BUCKETS
+    waited = histogram(collected, telemetry.CONNECTION_WAIT, pool=provisioned.schema)
+    assert waited == {"GET /ready", units.UNNAMED}
+    lent = histogram(collected, telemetry.CONNECTION_USE, pool=provisioned.schema)
+    assert lent == {"GET /ready"}
     reported = by_state(collected, pool=provisioned.schema)
     assert reported.keys() == {
         ("db.client.connection.count", "used"),
@@ -151,9 +149,10 @@ def test_the_pool_reports_its_connections_by_state_the_most_it_will_open_and_eac
     assert most == database.budget().pool
 
 
-def histogram(collected: MetricsData | None, name: str, *, pool: str) -> list[HistogramDataPoint]:
-    """Each point of the histogram `name`. Fails on a point that is not a histogram, names
-    another pool or carries another attribute."""
+def histogram(collected: MetricsData | None, name: str, *, pool: str) -> set[str]:
+    """Who held the connections that the histogram `name` counts. Fails on a point that is not a
+    histogram, counts nothing, has other buckets, names another pool, names no holder or
+    carries another attribute, and on two points of one holder."""
     assert collected is not None
     points = [
         point
@@ -163,12 +162,18 @@ def histogram(collected: MetricsData | None, name: str, *, pool: str) -> list[Hi
         if metric.name == name
         for point in metric.data.data_points
     ]
-    waited: list[HistogramDataPoint] = []
+    holders: set[str] = set()
     for point in points:
         assert isinstance(point, HistogramDataPoint)
-        assert dict(point.attributes or {}) == {"db.client.connection.pool.name": pool}
-        waited.append(point)
-    return waited
+        assert point.count >= 1
+        assert tuple(point.explicit_bounds) == telemetry.CONNECTION_WAIT_BUCKETS
+        attributes = dict(point.attributes or {})
+        holder = attributes.pop(telemetry.HOLDER)
+        assert attributes == {"db.client.connection.pool.name": pool}
+        assert isinstance(holder, str)
+        assert holder not in holders
+        holders.add(holder)
+    return holders
 
 
 def by_state(collected: MetricsData | None, *, pool: str) -> dict[tuple[str, str | None], float]:

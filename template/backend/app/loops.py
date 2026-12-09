@@ -12,7 +12,7 @@ import time
 from collections.abc import Awaitable, Callable
 from typing import Final
 
-from app import log
+from app import log, units
 from app.pacing import backoff
 from app.store import DatabaseUnavailable
 
@@ -40,29 +40,30 @@ async def rounds(
     and that ends when the database served it and then stopped."""
     stopping = asyncio.Event() if stop is None else stop
     since: float | None = None
-    while not stopping.is_set():
-        try:
-            await each_round()
-        except DatabaseUnavailable as unavailable:
-            if stopping.is_set():
-                return
-            now = time.monotonic()
-            since = now if since is None else since
-            if now - since > within:
-                raise DatabaseGone(
-                    f"the loop {loop!r} found the database unavailable for {now - since:.0f} s, "
-                    f"past its bound of {within:.0f} s. The process stops, so that its platform "
-                    f"starts it again."
-                ) from unavailable
-            log.loop_waits(
-                loop=loop,
-                refusal=type(unavailable).__name__,
-                cause=unavailable.cause,
-                unavailable_seconds=now - since,
-            )
-            await wait_or_stop(unavailable.retry_after, stop)
-        else:
-            since = None
+    with units.in_a_loop(loop):
+        while not stopping.is_set():
+            try:
+                await each_round()
+            except DatabaseUnavailable as unavailable:
+                if stopping.is_set():
+                    return
+                now = time.monotonic()
+                since = now if since is None else since
+                if now - since > within:
+                    raise DatabaseGone(
+                        f"the loop {loop!r} found the database unavailable for {now - since:.0f} s, "
+                        f"past its bound of {within:.0f} s. The process stops, so that its platform "
+                        f"starts it again."
+                    ) from unavailable
+                log.loop_waits(
+                    loop=loop,
+                    refusal=type(unavailable).__name__,
+                    cause=unavailable.cause,
+                    unavailable_seconds=now - since,
+                )
+                await wait_or_stop(unavailable.retry_after, stop)
+            else:
+                since = None
 
 
 async def wait_or_stop(seconds: float, stop: asyncio.Event | None) -> None:

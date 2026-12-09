@@ -27,8 +27,13 @@ A database that does not enforce the unit lends a second connection to a block t
 import asyncio
 import inspect
 import time
-from collections.abc import AsyncGenerator, Awaitable, Callable, Coroutine, Hashable
-from contextlib import AbstractAsyncContextManager, AsyncExitStack, asynccontextmanager
+from collections.abc import AsyncGenerator, Awaitable, Callable, Coroutine, Generator, Hashable
+from contextlib import (
+    AbstractAsyncContextManager,
+    AsyncExitStack,
+    asynccontextmanager,
+    contextmanager,
+)
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from types import FrameType
@@ -43,6 +48,23 @@ from app.read_snapshots import Kept
 
 HOLDS: Final = 1
 """The most connections of one database that a unit of work holds at a time."""
+
+UNNAMED: Final = "unnamed"
+"""The name of a holder outside every unit of work and every loop."""
+
+_LOOP: ContextVar[str | None] = ContextVar("loop", default=None)
+
+
+@contextmanager
+def in_a_loop(loop: str) -> Generator[None]:
+    """Name each connection that the block takes outside a unit of work for the loop `loop`, as
+    `app.loops.rounds` names it."""
+    token = _LOOP.set(loop)
+    try:
+        yield
+    finally:
+        _LOOP.reset(token)
+
 
 PASSED_THROUGH: Final = ("app.store", "app.waits", "app.units", "app.read_snapshots")
 """The modules and packages that a block or a wait passes through on its way from the code that
@@ -83,6 +105,15 @@ class Holder:
     block_ended: float | None = None
     released: float | None = None
     releasing: bool = False
+    loop: str | None = field(default_factory=_LOOP.get)
+    """The loop that holds the connection, or `None` outside every loop."""
+
+    def name(self) -> str:
+        """The route or the job of the unit of work, else `loop <name>`, else `UNNAMED`."""
+        unit = self.unit()
+        if unit is not None:
+            return unit
+        return UNNAMED if self.loop is None else f"loop {self.loop}"
 
     def held_ms(self, now: float) -> float:
         """The milliseconds from when the connection was taken to `now`."""

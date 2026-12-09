@@ -260,6 +260,7 @@ async def one_connection(provisioned: Provisioned) -> AsyncIterator[Database]:
     from app.store.pg import PostgresDatabase
 
     database = PostgresDatabase(
+        check_each_return=True,
         dsn=provisioned.app_dsn,
         schema=provisioned.schema,
         draws=Draws(instances=1, in_process={}, outside={}, pool=1),

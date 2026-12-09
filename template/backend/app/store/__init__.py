@@ -173,14 +173,16 @@ class Pooled(Protocol):
 
     def connections(self) -> Connections: ...
 
-    def time_waits(self, record: Callable[[float], None]) -> None:
+    def time_waits(self, record: Callable[[float, str], None]) -> None:
         """From now on, hand `record` how long each wait for a connection took, in seconds: a
-        wait that ended in a connection, or in no connection within the bound."""
+        wait that ended in a connection, or in no connection within the bound. With it, the name
+        of the holder, as `app.units.Holder.name` gives it."""
         ...
 
-    def time_uses(self, record: Callable[[float], None]) -> None:
+    def time_uses(self, record: Callable[[float, str], None]) -> None:
         """From now on, hand `record` how long each connection was lent, in seconds: from the
-        end of the wait that took it to its return to the pool."""
+        end of the wait that took it to its return to the pool. With it, the name of the holder,
+        as `app.units.Holder.name` gives it."""
         ...
 
 

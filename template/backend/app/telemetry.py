@@ -80,6 +80,10 @@ SPAN_ATTRIBUTES: Final = frozenset(
 """The span attributes that may leave the process. Never a path, a query string, a header, an
 address, a user agent or query text."""
 
+HOLDER: Final = "app.connection.holder"
+"""The attribute of `CONNECTION_WAIT` and `CONNECTION_USE` that names the holder, as
+`app.units.Holder.name` gives it."""
+
 METRIC_ATTRIBUTES: Final = frozenset(
     {
         "http.request.method",
@@ -88,6 +92,7 @@ METRIC_ATTRIBUTES: Final = frozenset(
         "error.type",
         "db.client.connection.state",
         "db.client.connection.pool.name",
+        HOLDER,
     }
 )
 """The metric attributes that may leave the process. Never a tenant or a user."""
@@ -159,11 +164,13 @@ class Meters:
             CONNECTION_WAIT, unit="s", explicit_bucket_boundaries_advisory=CONNECTION_WAIT_BUCKETS
         )
         named = {"db.client.connection.pool.name": database.connections().pool}
-        database.time_waits(lambda seconds: waits.record(seconds, named))
+        database.time_waits(
+            lambda seconds, holder: waits.record(seconds, {**named, HOLDER: holder})
+        )
         uses = meter.create_histogram(
             CONNECTION_USE, unit="s", explicit_bucket_boundaries_advisory=CONNECTION_WAIT_BUCKETS
         )
-        database.time_uses(lambda seconds: uses.record(seconds, named))
+        database.time_uses(lambda seconds, holder: uses.record(seconds, {**named, HOLDER: holder}))
 
     def loop_delay(self) -> Callable[[float], None]:
         """What adds one delay, in seconds, to `LOOP_DELAY`."""

@@ -13,7 +13,7 @@ some other component's `tasks` and skip, which is silent corruption rather than 
 import hashlib
 import os
 import re
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from typing import Any, Protocol, runtime_checkable
 from urllib.parse import parse_qsl, urlsplit
 
@@ -86,11 +86,33 @@ def local_search_path_sql(schema: str | None = None) -> str:
     return f"SET LOCAL search_path TO {quote_ident(resolve_schema(schema))}"
 
 
-def local_setting_sql(name: str, value: str) -> str:
-    """`SET LOCAL` for one validated GUC, literal-quoted without parameters."""
+type Setting = tuple[str, str]
+"""A setting's name, and the value a transaction gives it."""
+
+
+def _setting_name(name: str) -> str:
     if len(name) > 63 or _SETTING.fullmatch(name) is None:
         raise InvalidSettingName(name)
-    return f"SET LOCAL {name} = {quote_literal(value)}"
+    return name
+
+
+def local_setting_sql(name: str, value: str) -> str:
+    """`SET LOCAL` for one validated GUC, literal-quoted without parameters."""
+    return f"SET LOCAL {_setting_name(name)} = {quote_literal(value)}"
+
+
+def local_settings_sql(settings: Sequence[Setting]) -> str:
+    """One `SELECT set_config(name, value, true), ...` statement that sets each of `settings` for
+    the current transaction, literal-quoted without parameters. For a direct connection only.
+    Raises `InvalidSettingName` for a name that is not a setting's, and `ValueError` for no
+    settings. `docs/adr/template/0040`."""
+    if not settings:
+        raise ValueError("a statement that sets settings needs at least one")
+    calls = (
+        f"set_config({quote_literal(_setting_name(name))}, {quote_literal(value)}, true)"
+        for name, value in settings
+    )
+    return "SELECT " + ", ".join(calls)
 
 
 def _target_key(dsn: str) -> tuple[str, int, str]:
