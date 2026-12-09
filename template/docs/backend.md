@@ -291,6 +291,10 @@ backend/
   with `of_tenant`, and add the table to `VERSIONED_TABLES`.
   [adr/template/0042](adr/template/0042-a-part-answers-304-to-a-caller-that-holds-its-version.md)
   says why.
+- **A part names the sources it reads.** Declare `openapi_extra=PART | sources("tasks")`, with
+  each stored record class or summary the route reads. A server event about a source then reads
+  the part again. `tests/reads/test_sources.py` fails on a part with no source.
+  [adr/template/0030](adr/template/0030-server-events-merge-and-share-a-read-budget.md) says why.
 - **A request reads one snapshot until it writes, and sends each statement once.** A Postgres store
   method that only reads takes `self._database.reading(self._tenant_id)`, and one that writes takes
   `scoped`. `reading` is READ ONLY, so a write through it fails. In a request of any method, every

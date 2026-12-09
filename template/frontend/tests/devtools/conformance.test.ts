@@ -357,6 +357,17 @@ describe("the conformance gate on what starts a read or a write", () => {
     expect(status).toBe(0);
   });
 
+  it("refuses a source event outside a stream", () => {
+    const { status, rules } = scan("src/components/listens.tsx", [
+      "import { invalidateSourcesForServerEvent } from '@/query-client';",
+      "export function heard(client: QueryClient): Promise<void> {",
+      "  return invalidateSourcesForServerEvent(client, ['tasks']);",
+      "}",
+    ]);
+    expect(rules).toContain("server-event-outside-a-stream");
+    expect(status).not.toBe(0);
+  });
+
   it("lets a stream under src/streams/ report a server event", () => {
     const { status, rules } = scan("src/streams/tasks.ts", [
       "import { invalidateForServerEvent } from '@/query-client';",

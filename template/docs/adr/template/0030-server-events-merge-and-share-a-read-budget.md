@@ -31,6 +31,19 @@ If pagination cancels a mount refresh with no pending drain, the query stays sta
 The next full read consumes its remaining permit.
 Removing a query discards its pending work.
 
+A server event may name the stored sources that changed instead of query keys.
+Each part names its sources with `sources(...)` in `app/reads.py`, and `openapi.json` carries them
+as `x-source`. `make openapi` writes `SOURCES` in `src/api/parts.ts`: the parts that read each
+source. `src/api/part-readers.ts` records which query read which part, from the signal of the read.
+`invalidateSourcesForServerEvent` in `src/query-client.ts` makes each such query stale, whatever its
+key: one whose read that answered last reached a part of the source, or whose read that runs now has
+sent one. A query that reaches no part of the source is left. A `queryFn` passes its own signal to
+`request`, or its reads reach no part. A
+read of a GET route that is no part names no source, so a stream names its key. A source that no
+part names fails at once. `make openapi` fails on an `x-source` on any operation but a part's GET,
+or one that is not a list of distinct names. `tests/reads/test_sources.py` fails on a part
+that names no source, unless `NOT_SOURCED_YET` names it. `tests/source-events.test.ts` holds this.
+
 `src/query-client.ts` spends one event permit when a read starts.
 It does not accumulate permits for repeated events.
 Completing a read grants no permit.

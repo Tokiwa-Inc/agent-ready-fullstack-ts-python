@@ -12,6 +12,8 @@ import {
 } from "@tanstack/react-query";
 import type { AnyRouter } from "@tanstack/react-router";
 import { secondsToWait, Unreached } from "@/api/client";
+import { readersOf, readFinished, readingFor } from "@/api/part-readers";
+import { SOURCES } from "@/api/parts";
 import {
   budgetEventRead,
   checkedEventReadPolicy,
@@ -250,6 +252,7 @@ function watchUnanswered(
 
 const readsOnlyWithACause: QueryPersister<unknown, QueryKey> = async (queryFn, context, query) => {
   await everyListenerOfTheEventRan();
+  readingFor(context.signal, query);
   const refresh = refreshesOf(context.client);
   const permit = permitFor(query, refresh);
   const eventRead = permit !== undefined;
@@ -270,6 +273,7 @@ const readsOnlyWithACause: QueryPersister<unknown, QueryKey> = async (queryFn, c
     }
     covering = refresh.covering(query, aPageNotYetRead(query));
     const data = await queryFn(context);
+    readFinished(context.signal, query);
     read.failure = NO_FAILURE;
     return data;
   } catch (failure: unknown) {
@@ -311,6 +315,20 @@ export async function invalidateForServerEvent(
       .findAll({ predicate: matching(queryKeys) })
       .map((query) => refresh.change(query)),
   );
+}
+
+export async function invalidateSourcesForServerEvent(
+  queryClient: QueryClient,
+  sources: readonly string[],
+): Promise<void> {
+  causesOf(queryClient);
+  const parts = sources.flatMap((source) => {
+    const read = Object.hasOwn(SOURCES, source) ? SOURCES[source] : undefined;
+    if (read === undefined) throw new Error(`no part names the source ${source} in its x-source`);
+    return read;
+  });
+  const refresh = refreshesOf(queryClient);
+  await Promise.all(readersOf(queryClient, parts).map((query) => refresh.change(query)));
 }
 
 async function invalidateAfterMutation(

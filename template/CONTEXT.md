@@ -235,6 +235,12 @@ then, to a value never used before. It names the tenant, and its `ETag` names th
 `read_versions` holds it for each tenant and source.
 _Avoid_: revision, sequence, generation.
 
+**Source**:
+A stored record class or a stored summary that a part reads. A part names its sources in
+`x-source`. A server event names a source, and each query whose read that answered last, or read
+that runs now, reached a part that names it goes stale.
+_Avoid_: table, topic, channel.
+
 **Group of reads**:
 One `GET /reads`: the reads of parts that `request` held until its timer of 0 ms fired, each
 answered as its route answers it alone. A part that cannot answer in its group leaves it, and

@@ -1,5 +1,6 @@
 import { API_BASE_URL } from "@/api/base";
 import { NotAnHttpDate, timeOf } from "@/api/http-date";
+import { partRead } from "@/api/part-readers";
 import { PARTS, PATHS_AT_MOST } from "@/api/parts";
 import {
   copyReadBudget,
@@ -211,9 +212,13 @@ export function patternOf(template: string): RegExp {
   return new RegExp(`^${segments.join("/")}$`);
 }
 
-export function isPartPath(path: string): boolean {
+function partOf(path: string): string | undefined {
   const bare = path.replace(/\?.*$/s, "");
-  return PART_PATTERNS.some((pattern) => pattern.test(bare));
+  return PARTS.find((_part, index) => PART_PATTERNS[index]?.test(bare));
+}
+
+export function isPartPath(path: string): boolean {
+  return partOf(path) !== undefined;
 }
 
 function isPart(path: string, init: RequestInit | undefined): boolean {
@@ -482,6 +487,8 @@ export async function request<T>(
     if (waiting !== undefined) await waiting;
   }
   if (sending.whileHeld === "waits") refuseWhileHeld(asked);
+  const part = (init?.method ?? "GET") === "GET" ? partOf(path) : undefined;
+  if (part !== undefined) partRead(init?.signal, part);
   if (isPart(path, init)) return grouped<T>(path, signal);
   const response = await direct(path, { ...init, signal: signal ?? null });
   return answered<T>(response, asked);

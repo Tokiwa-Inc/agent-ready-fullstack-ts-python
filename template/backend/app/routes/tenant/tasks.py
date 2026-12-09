@@ -4,7 +4,7 @@ from app.conditional import conditional, of_tenant
 from app.deps import JobsDep, PrincipalDep, StoreDep
 from app.errors import NoSuchTask, responses
 from app.models import CreateTaskBody, Job, Task, TaskPage, UpdateTaskBody
-from app.reads import PART
+from app.reads import PART, sources
 from app.refusal import UnstorableInput
 from app.store.jobs import UnstorableJson
 from app.task_jobs import CLOSE_A_TASK
@@ -20,7 +20,7 @@ async def tasks_version(store: StoreDep, principal: PrincipalDep) -> str:
 @router.get(
     "/tasks",
     responses=responses(NoSuchTask),
-    openapi_extra=PART,
+    openapi_extra=PART | sources("tasks"),
     dependencies=[conditional(tasks_version)],
 )
 async def list_tasks(store: StoreDep, after: str | None = None) -> TaskPage:

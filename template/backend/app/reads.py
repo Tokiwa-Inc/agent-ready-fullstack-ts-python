@@ -47,6 +47,18 @@ PART: Final = {_X_PART: True}
 """The `openapi_extra` of a GET route that may answer in a group. A route declares it alone, or
 merged into its own `openapi_extra`."""
 
+_X_SOURCE: Final = "x-source"
+
+
+def sources(*names: str) -> dict[str, list[str]]:
+    """The `openapi_extra` that names each stored source a part reads, merged with `PART`:
+    `openapi_extra=PART | sources("tasks")`. A server event about a source reads each part that
+    names it again. Raises `ValueError` on no name, or a name twice. `docs/adr/template/0030`."""
+    if not names or len(set(names)) != len(names):
+        raise ValueError(f"a part names each of its sources once, and at least one: {names}")
+    return {_X_SOURCE: sorted(names)}
+
+
 GROUP_REASON: Final = "a group of reads holds the answer of each of its parts"
 
 VALIDATOR_AT_MOST: Final = 200
