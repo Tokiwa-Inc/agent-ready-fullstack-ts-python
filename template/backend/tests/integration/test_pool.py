@@ -265,6 +265,7 @@ async def test_the_pool_takes_what_remains_of_the_process_s_share_of_the_server(
 ) -> None:
     most, reserved = await server_allows(provisioned)
     database = PostgresDatabase(
+        check_each_return=True,
         dsn=provisioned.app_dsn,
         schema=provisioned.schema,
         draws=Draws(instances=2, in_process={"a feed": 3}, outside={"the release step": 1}),
@@ -284,6 +285,7 @@ async def test_the_pool_takes_what_remains_of_the_process_s_share_of_the_server(
 async def test_draws_the_server_cannot_hold_refuse_to_open(provisioned: Provisioned) -> None:
     most, _ = await server_allows(provisioned)
     database = PostgresDatabase(
+        check_each_return=True,
         dsn=provisioned.app_dsn,
         schema=provisioned.schema,
         draws=Draws(instances=most, in_process={}, outside={}),
@@ -316,6 +318,7 @@ async def test_a_connection_the_server_refuses_is_a_refusal_of_one_request(
     provisioned: Provisioned,
 ) -> None:
     database = PostgresDatabase(
+        check_each_return=True,
         dsn=provisioned.app_dsn,
         schema=provisioned.schema,
         draws=Draws(instances=1, in_process={}, outside={}, pool=2),
@@ -540,6 +543,7 @@ async def test_a_terminated_database_closes_connections_and_refuses_new_work(
 ) -> None:
     log.configure(None)
     database = PostgresDatabase(
+        check_each_return=True,
         dsn=provisioned.app_dsn,
         schema=provisioned.schema,
         draws=Draws(instances=1, in_process={}, outside={}, pool=2),
@@ -643,6 +647,7 @@ async def test_the_pool_names_who_held_each_connection(one_connection: PostgresD
 
 async def test_each_connection_names_its_process_to_postgres(provisioned: Provisioned) -> None:
     database = PostgresDatabase(
+        check_each_return=True,
         dsn=provisioned.app_dsn,
         schema=provisioned.schema,
         draws=Draws(instances=1, in_process={}, outside={}, pool=1),

@@ -34,11 +34,11 @@ These patterns in direct-connection code break transaction pooling:
 
 - **`SET LOCAL` with literal quoting behind a transaction pooler.** `local_search_path_sql`,
   `local_setting_sql`, and `quote_literal` in `app/store/conn.py` validate GUC names with
-  `InvalidSettingName`, reject NUL bytes, and double single quotes. `local_tenant_and_acting_sql` in `app/store/acting.py`
-  builds one `; `-joined `SET LOCAL` script with optional `prefix` statements, `TENANT_GUC`
-  (`app.tenant_id`), and `ACTING_GUCS`. `PostgresDatabase` executes that script with no `$n`
-  parameters, so asyncpg sends one Simple Query round trip per transaction and PgBouncer,
-  Cloud SQL Managed Pooling, and AWS RDS Proxy stay unpinned.
+  `InvalidSettingName`, reject NUL bytes, and double single quotes. `local_tenant_and_acting_sql` in
+  `app/store/acting.py` builds one `; `-joined `SET LOCAL` script with optional `prefix` statements,
+  `TENANT_GUC` (`app.tenant_id`), and `ACTING_GUCS`. `PostgresDatabase` executes that script with no
+  `$n` parameters, so asyncpg sends one Simple Query round trip per transaction and PgBouncer, Cloud
+  SQL Managed Pooling, and AWS RDS Proxy stay unpinned.
 - **No session mutators in `PostgresDatabase`.** This decision removes
   `PostgresDatabase.connection()` and `SET_ACTING`. `PostgresDatabase.unscoped(readonly=...)`
   opens an explicit transaction without a tenant scope for `check()`, `schema_version()`, and

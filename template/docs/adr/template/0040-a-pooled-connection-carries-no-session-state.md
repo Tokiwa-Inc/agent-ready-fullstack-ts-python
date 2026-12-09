@@ -34,10 +34,11 @@ cannot tell which loop or route runs the blocks.
   reports it to the event loop's exception handler.
 - **The tests of the store check each return.** `PostgresDatabase(check_each_return=True)` asks
   Postgres, as each connection goes back, for the state the first rule forbids, and raises
-  `SessionStateKept`, which names it. Postgres shows a custom setting in `pg_settings` only once
-  the server knows it, and never shows the role, so the check also reads the tenant, each acting
-  setting and `current_user`. Each `PostgresDatabase` that a test in `tests/integration/` builds
-  sets it. `test_a_unit_that_leaves_session_state_on_its_connection_fails` and
+  `SessionStateKept`, which names it. Postgres shows a custom setting in `pg_settings` only once the
+  server knows it, and never shows the role, so the check also reads the tenant, each acting setting
+  and `current_user`. Each `PostgresDatabase` that a test in `tests/integration/` builds sets it,
+  except the one that counts what a return sends.
+  `test_a_unit_that_leaves_session_state_on_its_connection_fails` and
   `test_a_unit_that_leaves_another_role_on_its_connection_fails` hold the check to each state. A
   deployment never sets it.
 - **On a direct connection, one statement sets the tenant and who acts.** `local_settings_sql`

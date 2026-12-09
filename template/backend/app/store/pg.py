@@ -893,7 +893,7 @@ class PostgresDatabase:
         `check_each_return` asks Postgres, as each connection goes back, whether it keeps
         session state, and raises `SessionStateKept` when it does: one statement for each
         return, for a test of the store and no deployment. Raises `ValueError` for
-        `check_each_return` in transaction pooling, where the pooler owns the session."""
+        `check_each_return` in transaction pooling."""
         if check_each_return and pooling == TRANSACTION_POOLING:
             raise ValueError("check_each_return needs direct pooling: the pooler owns the session")
         self.schema: str = resolve_schema(schema)
