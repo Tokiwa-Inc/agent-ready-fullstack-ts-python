@@ -220,6 +220,41 @@ CREATE TABLE IF NOT EXISTS jobs (
 );
 INSERT INTO applied_once(key, changes) VALUES('0050_jobs', '{}') ON CONFLICT (key) DO UPDATE SET changes = '{}';
 
+-- 0060_read_versions
+CREATE TABLE IF NOT EXISTS read_versions (
+  tenant_id  text NOT NULL,
+  source     text NOT NULL,
+  version    uuid NOT NULL,
+  CONSTRAINT read_versions_tenant_id_not_empty CHECK (tenant_id <> ''),
+  PRIMARY KEY (tenant_id, source)
+);
+INSERT INTO applied_once(key, changes) VALUES('0060_read_versions', '{}') ON CONFLICT (key) DO UPDATE SET changes = '{}';
+
+-- 0061_bump_read_version
+CREATE OR REPLACE FUNCTION bump_read_version() RETURNS trigger
+LANGUAGE plpgsql SET search_path FROM CURRENT AS $bump$
+BEGIN
+  IF TG_OP = 'INSERT' THEN
+    INSERT INTO read_versions (tenant_id, source, version)
+    SELECT changed.tenant_id, TG_TABLE_NAME, gen_random_uuid()
+      FROM (SELECT DISTINCT tenant_id FROM new_rows) AS changed
+    ON CONFLICT (tenant_id, source) DO UPDATE SET version = gen_random_uuid();
+  ELSIF TG_OP = 'DELETE' THEN
+    INSERT INTO read_versions (tenant_id, source, version)
+    SELECT changed.tenant_id, TG_TABLE_NAME, gen_random_uuid()
+      FROM (SELECT DISTINCT tenant_id FROM old_rows) AS changed
+    ON CONFLICT (tenant_id, source) DO UPDATE SET version = gen_random_uuid();
+  ELSE
+    INSERT INTO read_versions (tenant_id, source, version)
+    SELECT changed.tenant_id, TG_TABLE_NAME, gen_random_uuid()
+      FROM (SELECT tenant_id FROM old_rows UNION SELECT tenant_id FROM new_rows) AS changed
+    ON CONFLICT (tenant_id, source) DO UPDATE SET version = gen_random_uuid();
+  END IF;
+  RETURN NULL;
+END
+$bump$;
+INSERT INTO applied_once(key, changes) VALUES('0061_bump_read_version', '{}') ON CONFLICT (key) DO UPDATE SET changes = '{}';
+
 -- 0100_tasks_policy
 DO $app$
 BEGIN
@@ -265,6 +300,21 @@ END
 $app$;
 INSERT INTO applied_once(key, changes) VALUES('0102_jobs_policy', '{}') ON CONFLICT (key) DO UPDATE SET changes = '{}';
 
+-- 0103_read_versions_policy
+DO $app$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_policies
+                 WHERE schemaname = current_schema()
+                   AND tablename = 'read_versions'
+                   AND policyname = 'read_versions_tenant_isolation') THEN
+    CREATE POLICY read_versions_tenant_isolation ON read_versions FOR ALL
+      USING (tenant_id = current_setting('app.tenant_id', true))
+      WITH CHECK (tenant_id = current_setting('app.tenant_id', true));
+  END IF;
+END
+$app$;
+INSERT INTO applied_once(key, changes) VALUES('0103_read_versions_policy', '{}') ON CONFLICT (key) DO UPDATE SET changes = '{}';
+
 -- 0120_tasks_force
 ALTER TABLE tasks ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
 INSERT INTO applied_once(key, changes) VALUES('0120_tasks_force', '{}') ON CONFLICT (key) DO UPDATE SET changes = '{}';
@@ -276,6 +326,10 @@ INSERT INTO applied_once(key, changes) VALUES('0121_audit_events_force', '{}') O
 -- 0122_jobs_force
 ALTER TABLE jobs ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
 INSERT INTO applied_once(key, changes) VALUES('0122_jobs_force', '{}') ON CONFLICT (key) DO UPDATE SET changes = '{}';
+
+-- 0123_read_versions_force
+ALTER TABLE read_versions ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
+INSERT INTO applied_once(key, changes) VALUES('0123_read_versions_force', '{}') ON CONFLICT (key) DO UPDATE SET changes = '{}';
 
 -- 0140_tasks_audit
 DO $app$
@@ -326,6 +380,31 @@ BEGIN
 END
 $app$;
 INSERT INTO applied_once(key, changes) VALUES('0142_jobs_audit', '{}') ON CONFLICT (key) DO UPDATE SET changes = '{}';
+
+-- 0160_tasks_version
+DO $app$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_trigger
+                 WHERE tgrelid = 'tasks'::regclass
+                   AND tgname = 'tasks_version_insert') THEN
+    CREATE TRIGGER tasks_version_insert AFTER INSERT ON tasks
+      REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION bump_read_version();
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_trigger
+                 WHERE tgrelid = 'tasks'::regclass
+                   AND tgname = 'tasks_version_update') THEN
+    CREATE TRIGGER tasks_version_update AFTER UPDATE ON tasks
+      REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION bump_read_version();
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_trigger
+                 WHERE tgrelid = 'tasks'::regclass
+                   AND tgname = 'tasks_version_delete') THEN
+    CREATE TRIGGER tasks_version_delete AFTER DELETE ON tasks
+      REFERENCING OLD TABLE AS old_rows FOR EACH STATEMENT EXECUTE FUNCTION bump_read_version();
+  END IF;
+END
+$app$;
+INSERT INTO applied_once(key, changes) VALUES('0160_tasks_version', '{}') ON CONFLICT (key) DO UPDATE SET changes = '{}';
 
 -- 0200_audit_events_outcome
 ALTER TABLE audit_events ADD COLUMN IF NOT EXISTS outcome text NOT NULL DEFAULT 'done' CONSTRAINT audit_events_outcome_known CHECK (outcome IN ('done', 'absent'));

@@ -155,6 +155,53 @@ type Group = {
 
 const queued = new Map<ReadBudget | undefined, Group>();
 
+type VersionedAnswer = { etag: string; body: string; headers: Record<string, string> };
+
+const VERSIONED_AT_MOST = 100;
+
+const VERSIONED_CHARACTERS_AT_MOST = 8_000_000;
+
+const versionedAnswers = new Map<string, VersionedAnswer>();
+
+function keepAnswer(path: string, answer: VersionedAnswer): void {
+  versionedAnswers.delete(path);
+  versionedAnswers.set(path, answer);
+  let characters = [...versionedAnswers.values()].reduce((sum, one) => sum + one.body.length, 0);
+  for (const [oldest, dropped] of versionedAnswers) {
+    if (versionedAnswers.size <= VERSIONED_AT_MOST && characters <= VERSIONED_CHARACTERS_AT_MOST)
+      break;
+    versionedAnswers.delete(oldest);
+    characters -= dropped.body.length;
+  }
+}
+
+function validatorOf(versioned: VersionedAnswer | undefined): Record<string, string> {
+  return versioned === undefined ? {} : { "if-none-match": versioned.etag };
+}
+
+async function revalidated(
+  path: string,
+  versioned: VersionedAnswer | undefined,
+  response: Response,
+): Promise<Response> {
+  if (response.status === 304) {
+    if (versioned === undefined) {
+      throw new Error(`GET ${path} answered 304 to a request that named no version`);
+    }
+    keepAnswer(path, versioned);
+    return new Response(versioned.body, { status: 200, headers: versioned.headers });
+  }
+  if (!response.ok) return response;
+  const etag = response.headers.get("etag");
+  if (etag === null) {
+    versionedAnswers.delete(path);
+    return response;
+  }
+  const body = await response.clone().text();
+  keepAnswer(path, { etag, body, headers: Object.fromEntries(response.headers) });
+  return response;
+}
+
 export function patternOf(template: string): RegExp {
   const segments = template
     .split("/")
@@ -286,12 +333,23 @@ function onlyOf(paths: string[]): string {
 
 async function answer(group: Group): Promise<void> {
   const paths = [...group.paths.keys()];
+  const versioned = paths.map((path) => versionedAnswers.get(path));
   let responses: Promise<Response>[];
   try {
-    responses =
+    const sent =
       paths.length === 1
-        ? [direct(onlyOf(paths), { signal: group.controller.signal })]
-        : await answersOf(paths, group);
+        ? [
+            direct(onlyOf(paths), {
+              signal: group.controller.signal,
+              headers: validatorOf(versioned[0]),
+            }),
+          ]
+        : await answersOf(paths, group, versioned);
+    responses = paths.map(async (path, index) => {
+      const response = sent[index];
+      if (response === undefined) throw new Error(`the group answered nothing for ${path}`);
+      return revalidated(path, versioned[index], await response);
+    });
   } catch (failure: unknown) {
     responses = paths.map((path) => Promise.reject(failureFor(path, failure)));
   }
@@ -328,17 +386,34 @@ function responseOf(part: AnsweredPart): Response {
   });
 }
 
-async function alone(path: string, group: Group): Promise<Response> {
+async function alone(
+  path: string,
+  group: Group,
+  versioned: VersionedAnswer | undefined,
+): Promise<Response> {
   const consumers = group.paths.get(path);
   if (consumers === undefined) throw new Error(`No consumers for ${path}`);
   const signal = consumers.controller.signal;
   await waitForRead(signal);
   refuseWhileHeld(`GET ${path}`);
-  return direct(path, { signal });
+  return direct(path, { signal, headers: validatorOf(versioned) });
 }
 
-async function answersOf(paths: string[], group: Group): Promise<Promise<Response>[]> {
-  const query = paths.map((path) => `part=${encodeURIComponent(path)}`).join("&");
+function queryOf(paths: string[], versioned: (VersionedAnswer | undefined)[]): string {
+  const parts = paths.map((path) => `part=${encodeURIComponent(path)}`);
+  if (versioned.every((one) => one === undefined)) return parts.join("&");
+  const validators = versioned.map(
+    (one) => `version=${one === undefined ? "" : encodeURIComponent(one.etag)}`,
+  );
+  return [...parts, ...validators].join("&");
+}
+
+async function answersOf(
+  paths: string[],
+  group: Group,
+  versioned: (VersionedAnswer | undefined)[],
+): Promise<Promise<Response>[]> {
+  const query = queryOf(paths, versioned);
   const response = await direct(`/reads?${query}`, { signal: group.controller.signal });
   if (response.status !== 200) {
     const text = await response.text();
@@ -367,7 +442,7 @@ async function answersOf(paths: string[], group: Group): Promise<Promise<Respons
     if (kind !== "left") {
       throw new Error(`GET /reads answered ${path} with a part of no known kind`);
     }
-    return holding === undefined ? alone(path, group) : responseOf(holding);
+    return holding === undefined ? alone(path, group, versioned[index]) : responseOf(holding);
   });
 }
 

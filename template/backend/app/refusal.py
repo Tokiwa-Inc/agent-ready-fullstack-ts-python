@@ -120,6 +120,15 @@ class GroupTooLarge(ApiError):
     description = "The screen asked for too much at once"
 
 
+@final
+class VersionsUnmatched(ApiError):
+    """A `GET /reads` whose `version` names a read version for some of its paths and not each.
+    `docs/adr/template/0042`."""
+
+    status = 422
+    description = "The screen named a version for some of its reads and not for each"
+
+
 Bound = Literal["in_flight", "rate", "streams"]
 """Which bound of `app/admission.py` refused a request."""
 

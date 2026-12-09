@@ -53,6 +53,13 @@ AUDIT_BAND = 140
 AUDIT_FUNCTION_ENTRY_KEY = "0033_audit_row_change"
 """The entry that creates `audit_row_change`, which every audit trigger runs."""
 
+VERSIONS_TABLE = "read_versions"
+"""The table that holds the version of each source of each tenant: one row each, which a trigger
+on the source sets to a new random value in the transaction that writes it. `docs/adr/template/0042`."""
+
+VERSIONED_ENTRY_KEY = "0061_bump_read_version"
+"""The entry that creates `bump_read_version`, which every version trigger runs."""
+
 REPAIR_BAND = 200
 """Where an `ALTER TABLE … ADD COLUMN` goes. Above the table it repairs, so the table exists
 by the time it runs, and grouped so a reader sees every repair in one place."""
@@ -272,6 +279,41 @@ $audit$""",
   )
 )""",
     ),
+    (
+        "0060_read_versions",
+        """CREATE TABLE IF NOT EXISTS read_versions (
+  tenant_id  text NOT NULL,
+  source     text NOT NULL,
+  version    uuid NOT NULL,
+  CONSTRAINT read_versions_tenant_id_not_empty CHECK (tenant_id <> ''),
+  PRIMARY KEY (tenant_id, source)
+)""",
+    ),
+    (
+        VERSIONED_ENTRY_KEY,
+        """CREATE OR REPLACE FUNCTION bump_read_version() RETURNS trigger
+LANGUAGE plpgsql SET search_path FROM CURRENT AS $bump$
+BEGIN
+  IF TG_OP = 'INSERT' THEN
+    INSERT INTO read_versions (tenant_id, source, version)
+    SELECT changed.tenant_id, TG_TABLE_NAME, gen_random_uuid()
+      FROM (SELECT DISTINCT tenant_id FROM new_rows) AS changed
+    ON CONFLICT (tenant_id, source) DO UPDATE SET version = gen_random_uuid();
+  ELSIF TG_OP = 'DELETE' THEN
+    INSERT INTO read_versions (tenant_id, source, version)
+    SELECT changed.tenant_id, TG_TABLE_NAME, gen_random_uuid()
+      FROM (SELECT DISTINCT tenant_id FROM old_rows) AS changed
+    ON CONFLICT (tenant_id, source) DO UPDATE SET version = gen_random_uuid();
+  ELSE
+    INSERT INTO read_versions (tenant_id, source, version)
+    SELECT changed.tenant_id, TG_TABLE_NAME, gen_random_uuid()
+      FROM (SELECT tenant_id FROM old_rows UNION SELECT tenant_id FROM new_rows) AS changed
+    ON CONFLICT (tenant_id, source) DO UPDATE SET version = gen_random_uuid();
+  END IF;
+  RETURN NULL;
+END
+$bump$""",
+    ),
 ]
 """Idempotent, additive, one statement each.
 
@@ -316,7 +358,7 @@ ACTING_GUCS: tuple[str, ...] = (
 """The connection settings `audit_row_change` reads: who acts, and in which request and trace.
 Empty reads as unset. A write with no actor issuer or subject is refused."""
 
-TENANT_TABLES: tuple[str, ...] = ("tasks", "audit_events", "jobs")
+TENANT_TABLES: tuple[str, ...] = ("tasks", "audit_events", "jobs", VERSIONS_TABLE)
 """Every table holding tenant data. Two tables are deliberately absent. `applied_once` is the
 ledger: the schema version is not anybody's data, and a policy on it would hide the ledger from
 the role whose only job is to read it. `job_claims` holds what a worker reads to claim the next
@@ -372,6 +414,36 @@ AUDITED_WRITES: tuple[tuple[str, str], ...] = (
 a trigger of its own."""
 
 
+UNAUDITED_TABLES: tuple[str, ...] = (APPEND_ONLY_TABLE, VERSIONS_TABLE)
+"""The tenant tables with no audit trigger: the audit events themselves, and the versions a trigger
+writes beside each audited write."""
+
+VERSIONED_TABLES: tuple[str, ...] = ("tasks",)
+"""Each table whose writes change its version in `read_versions`, under its own name as the
+source. A table joins when a conditional part reads it."""
+
+VERSION_BAND = 160
+"""The key of the version triggers on the table at index `i` of `VERSIONED_TABLES` is
+`VERSION_BAND + i`."""
+
+
+def version_sql(table: str) -> str:
+    """The version triggers on `table`: one statement-level trigger for each of `AUDITED_WRITES`,
+    each created once. Each statement gives `table` a new random version for each tenant whose
+    rows it wrote, in the transaction that wrote them. A value is never used twice, so a database
+    restored or reset cannot answer an old version again."""
+    creates = "".join(
+        "  IF NOT EXISTS (SELECT 1 FROM pg_trigger\n"
+        f"                 WHERE tgrelid = '{table}'::regclass\n"
+        f"                   AND tgname = '{table}_version_{write}') THEN\n"
+        f"    CREATE TRIGGER {table}_version_{write} AFTER {write.upper()} ON {table}\n"
+        f"      REFERENCING {rows} FOR EACH STATEMENT EXECUTE FUNCTION bump_read_version();\n"
+        "  END IF;\n"
+        for write, rows in AUDITED_WRITES
+    )
+    return f"DO $app$\nBEGIN\n{creates}END\n$app$"
+
+
 def audit_sql(table: str) -> str:
     """The audit triggers on `table`: one statement-level trigger for each of `AUDITED_WRITES`,
     each created once. Each statement records one audit event for each tenant whose rows it
@@ -397,10 +469,14 @@ SCHEMA.extend(
 SCHEMA.extend(
     (f"{AUDIT_BAND + i:04d}_{t}_audit", audit_sql(t))
     for i, t in enumerate(TENANT_TABLES)
-    if t != APPEND_ONLY_TABLE
+    if t not in UNAUDITED_TABLES
 )
 """Each table is created, then given its policy, then forced, then audited, in key order.
-`audit_events` is not audited."""
+`UNAUDITED_TABLES` are not audited."""
+
+SCHEMA.extend(
+    (f"{VERSION_BAND + i:04d}_{t}_version", version_sql(t)) for i, t in enumerate(VERSIONED_TABLES)
+)
 
 SCHEMA.extend(
     [

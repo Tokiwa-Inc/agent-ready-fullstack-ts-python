@@ -98,6 +98,13 @@ class TaskStore(Protocol):
         this tenant."""
         ...
 
+    async def version(self) -> str:
+        """A value that changes whenever this tenant's tasks change, in the transaction that
+        changes them, and only then. Each change gives a value never used before. Before the first
+        write, a value of the substrate: `unwritten` on Postgres. Read in the same snapshot as
+        `list`, so an unchanged version means unchanged tasks. `docs/adr/template/0042`."""
+        ...
+
     async def create(self, body: CreateTaskBody) -> Task: ...
 
     async def update(self, id: str, body: UpdateTaskBody) -> Task | None: ...

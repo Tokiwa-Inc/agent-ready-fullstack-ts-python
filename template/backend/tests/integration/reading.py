@@ -22,7 +22,7 @@ from app import waits
 from app.deps import admitted, resolved_principal
 from app.identity.shared import Principal
 from app.models import PAGE_MAX
-from app.store.ddl import TENANT_GUC, TENANT_TABLES
+from app.store.ddl import TENANT_GUC, TENANT_TABLES, VERSIONS_TABLE
 from app.store.pg import Pool, PostgresDatabase
 from app.units import Holder
 from tests.integration.conftest import ONE_PROCESS, Provisioned
@@ -193,7 +193,7 @@ async def fill(
     async with opened(where) as database:
         paths = await filled(database, tenant_id, rows)
         held: dict[str, int] = {}
-        for table in TENANT_TABLES:
+        for table in (table for table in TENANT_TABLES if table != VERSIONS_TABLE):
             async with database.reading(tenant_id) as conn:
                 held[table] = await conn.fetchval(f'SELECT count(*) FROM "{table}"')
         return paths, held

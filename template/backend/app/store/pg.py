@@ -108,6 +108,10 @@ from app.units import HOLDS, Holder, Need, Opened, Switched
 _TASKS = "SELECT id, title, done, seq FROM tasks"
 _TASKS_BEFORE = "SELECT id, title, done, seq FROM tasks WHERE seq < $1"
 _SEQ_OF_TASK = "SELECT seq FROM tasks WHERE id = $1"
+
+_VERSION_OF_TASKS = (
+    "SELECT coalesce((SELECT version::text FROM read_versions WHERE source = 'tasks'), 'unwritten')"
+)
 _CREATE = "INSERT INTO tasks (id, tenant_id, title) VALUES ($1, $2, $3) RETURNING id, title, done"
 _UPDATE = "UPDATE tasks SET done = $2 WHERE id = $1 RETURNING id, title, done"
 _REMOVE = "DELETE FROM tasks WHERE id = $1 RETURNING id"
@@ -391,6 +395,10 @@ class PostgresTaskStore:
                 page = await fetch_page(conn, _TASKS_BEFORE, "seq DESC", seq)
         tasks = [_task(row) for row in page.rows]
         return TaskPage(tasks=tasks, next=tasks[-1].id if page.more else None)
+
+    async def version(self) -> str:
+        async with self._database.reading(self._tenant_id) as conn:
+            return await conn.fetchval(_VERSION_OF_TASKS)
 
     async def create(self, body: CreateTaskBody) -> Task:
         async with self._database.scoped(self._tenant_id) as conn:

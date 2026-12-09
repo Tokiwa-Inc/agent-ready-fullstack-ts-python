@@ -224,6 +224,17 @@ bounded parts.
 `BOUNDED_PARTS` in `src/api/parts.ts` names them.
 _Avoid_: safe part, small part.
 
+**Conditional part**:
+A part that answers its read version as an `ETag`, and `304` with no body to a caller whose
+`If-None-Match` names it. `conditional` in `app/conditional.py`. `docs/adr/template/0042`.
+_Avoid_: cached part, etag route.
+
+**Read version**:
+A value that changes in the transaction that changes what a conditional part answers, and only
+then, to a value never used before. It names the tenant, and its `ETag` names the build.
+`read_versions` holds it for each tenant and source.
+_Avoid_: revision, sequence, generation.
+
 **Group of reads**:
 One `GET /reads`: the reads of parts that `request` held until its timer of 0 ms fired, each
 answered as its route answers it alone. A part that cannot answer in its group leaves it, and

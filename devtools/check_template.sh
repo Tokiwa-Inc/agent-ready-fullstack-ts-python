@@ -1153,7 +1153,8 @@ need_only f docs/adr/template \
     0038-each-query-keeps-its-own-copy-and-a-render-plans-for-two-reads-that-disagree.md \
     0039-transaction-pooling-keeps-sessions-unpinned.md \
     0040-a-pooled-connection-carries-no-session-state.md \
-    0041-a-test-holds-the-mock-clock-and-changes-a-mock-answer-through-msw.md
+    0041-a-test-holds-the-mock-clock-and-changes-a-mock-answer-through-msw.md \
+    0042-a-part-answers-304-to-a-caller-that-holds-its-version.md
 
 echo "==> assert tenant isolation is wired, not just described"
 need_grep 'FORCE ROW LEVEL SECURITY' deploy/schema.sql "Under ENABLE alone, a table's owner bypasses its own policies and reads every row."

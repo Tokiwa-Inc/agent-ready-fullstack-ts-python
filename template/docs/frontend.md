@@ -111,6 +111,11 @@ The rules are in [AGENTS.md](../AGENTS.md). This is how the project meets them t
   and
   [adr/template/0019](adr/template/0019-the-gate-counts-the-reads-of-each-screen-s-first-draw.md)
   say why.
+- **A read again of an unchanged part costs no rows.** `request` holds the answer of each part
+  that names a version, and sends that version with its next read. A `304` answers a new copy of
+  the kept body.
+  [adr/template/0042](adr/template/0042-a-part-answers-304-to-a-caller-that-holds-its-version.md)
+  says why.
 - **A list is read a page at a time.** `TaskList` reads the first page, newest first, in its
   first draw. It reads the page that `next` names when the person clicks "Load more". After a
   read of a page fails, "Load more" reads every page again from the first. A focus, and a
