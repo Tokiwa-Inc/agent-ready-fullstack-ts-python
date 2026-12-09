@@ -87,11 +87,19 @@ it("fails a read the server keeps asking to wait after three more tries", async 
   expect(reads).toBe(4);
 });
 
-it("waits the seconds the server named before a read asks again", () => {
-  const retryDelay = client.getDefaultOptions().queries?.retryDelay;
-  if (typeof retryDelay !== "function") throw new Error("createQueryClient set no retryDelay");
-  expect(retryDelay(0, new ApiError("The service is busy", BUSY))).toBe(1000);
-  expect(
-    retryDelay(2, new ApiError("The service is busy", { ...BUSY, retryAfterSeconds: 7 })),
-  ).toBe(7000);
+it("waits the seconds the server named before a read asks again", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  try {
+    const asked = aRead("asked", () => {
+      if (reads === 1) throw new ApiError("The service is busy", { ...BUSY, retryAfterSeconds: 7 });
+      return AS_READ;
+    });
+    await vi.advanceTimersByTimeAsync(6999);
+    expect(reads).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(reads).toBe(2);
+    expect(asked.getCurrentResult().data).toBe(AS_READ);
+  } finally {
+    vi.useRealTimers();
+  }
 });

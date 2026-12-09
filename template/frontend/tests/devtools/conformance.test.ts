@@ -19,7 +19,7 @@ const OFFENDING_MARKUP = [
   "    <div className='bg-blue-500 border-[#1a1a1a] text-[13px] p-[7px] bg-primary/80'>",
   "      <span className='bg-[rebeccapurple] stroke-2' strokeWidth={1.5} />",
   "      <p style={{ fontSize: 13, color: 'rgb(1,2,3)' }}>{items.length}</p>",
-  "      <p>{save.error?.message}{e.message}</p>",
+  "      <p>{save.error?.message}{e.message}{failedWrite!.message}</p>",
   "      <button className='rounded-lg text-sm gap-7'>add</button>",
   "    </div>",
   "  );",

@@ -136,7 +136,7 @@ class TooManyRequests(ApiError):
     `Retry-After`, and every tenant route declares it. `docs/adr/template/0023`."""
 
     status = 429
-    description = "Too much was asked in a short time"
+    description = SAID_OF_EACH_BOUND["rate"]
 
     def __init__(self, *, retry_after: int, bound: Bound) -> None:
         super().__init__(SAID_OF_EACH_BOUND[bound])

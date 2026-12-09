@@ -54,12 +54,17 @@ free. Ask again after the seconds in Retry-After" and nothing else. That was the
 - **A sentence says what happened in plain words.** It names no part of the system, no count and no
   instruction. The screen offers the action.
 - **A refusal's sentence is written for a person too.** The `description` of each `ApiError`,
-  and the `detail` that a raise passes, follow the rule above. A count that a person acts on, such
-  as the longest title, may stay. `test_every_sentence_a_person_reads_is_written_in_words` in
+  and the `detail` that a raise passes, follow the rule above, with one exception: a refusal may
+  name a count that a person acts on, such as the longest title.
+  `test_every_sentence_a_person_reads_is_written_in_words` in
   `tests/errors/test_errors.py` reads each refusal of `app/`, each sentence of a bound of
   admission, the sentence of an unhandled failure and each cause. It fails on a word spelled as
   code: a name, a path, a call, an attribute or a header. It cannot read a `detail` that a raise
-  builds, or an instruction, so review each for both.
+  builds, the message of `Unauthenticated`, or an instruction, so review each of them.
+- **A request that the contract refuses before a route runs gets no sentence.** FastAPI answers
+  such a `422` with a list of findings, so `Failed` draws its own words. The client sent a request
+  that the contract does not allow, so the fix is in the client, and not in a sentence. A refusal
+  that a person acts on is declared in `app/errors.py` and raised by the route.
 - **A screen draws a request's error with `Failed`.** `src/components/primitives/failed.tsx` draws the
   sentence that the server declared. `request` keeps it as `said` on the `ApiError`, and a `Held`
   carries the `said` of the refusal that started the hold. An error with no sentence from the
