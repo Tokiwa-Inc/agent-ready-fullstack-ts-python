@@ -22,7 +22,7 @@ from opentelemetry.sdk.trace import ReadableSpan
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from opentelemetry.trace import SpanKind, Status, StatusCode
 
-from app import serve, telemetry
+from app import first_draw_meters, serve, telemetry
 from app.deployment import RESOURCE_ATTRIBUTES_ENV
 from app.jobs import kinds
 from app.main import ROUTERS
@@ -387,30 +387,30 @@ def test_a_first_draw_is_recorded_in_each_of_its_histograms_named_by_its_screen(
         for name, point in untrusting.points()
         if name.startswith("app.first_draw.")
     }
-    screen = {telemetry.SCREEN: "/widgets/$id"}
+    screen = {first_draw_meters.SCREEN: "/widgets/$id"}
     assert recorded == {
-        telemetry.FIRST_DRAW_DURATION: (0.64, screen),
-        telemetry.FIRST_DRAW_REQUESTS: (2, screen),
-        telemetry.FIRST_DRAW_ROUNDS: (1, screen),
-        telemetry.FIRST_DRAW_SIZE: (4200, screen),
+        first_draw_meters.FIRST_DRAW_DURATION: (0.64, screen),
+        first_draw_meters.FIRST_DRAW_REQUESTS: (2, screen),
+        first_draw_meters.FIRST_DRAW_ROUNDS: (1, screen),
+        first_draw_meters.FIRST_DRAW_SIZE: (4200, screen),
     }
 
 
 def test_a_screen_past_the_cap_counts_as_other_and_is_reported_once(
     untrusting: Instrumented, logged: Logged
 ) -> None:
-    routes = [f"/screen{index}" for index in range(telemetry.SCREENS_AT_MOST + 2)]
+    routes = [f"/screen{index}" for index in range(first_draw_meters.SCREENS_AT_MOST + 2)]
     for route in routes:
         untrusting.client.post("/client-events", json={"events": [a_first_draw(route)]})
 
     screens = {
-        attrs[telemetry.SCREEN]
+        attrs[first_draw_meters.SCREEN]
         for name, attrs in untrusting.data_points()
-        if name == telemetry.FIRST_DRAW_DURATION
+        if name == first_draw_meters.FIRST_DRAW_DURATION
     }
-    assert screens == {*routes[: telemetry.SCREENS_AT_MOST], telemetry.OTHER_SCREEN}
+    assert screens == {*routes[: first_draw_meters.SCREENS_AT_MOST], first_draw_meters.OTHER_SCREEN}
     over = [line for line in logged() if line["message"] == "screens over the cap"]
-    assert [line["at_most"] for line in over] == [telemetry.SCREENS_AT_MOST]
+    assert [line["at_most"] for line in over] == [first_draw_meters.SCREENS_AT_MOST]
 
 
 def test_a_process_that_serves_no_request_measures_its_loop_and_instruments_nothing_else() -> None:

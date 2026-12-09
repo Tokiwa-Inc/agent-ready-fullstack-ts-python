@@ -208,9 +208,10 @@ reason.
 _Avoid_: request limit, quota.
 
 **Round**:
-The reads of a first draw that start before the answers of the round before: `readsOf` holds
-each answer until the draw is quiet, then answers the round at once. A first draw that reads is one
-round.
+One step of cause in a first draw. A read that needs no other read's answer is in round 1. A read
+that needs an answer of round n is in round n + 1. The gate measures it by holding each answer
+until the draw is quiet; the browser estimates it from when each answer arrived. A first draw that
+reads is one round.
 _Avoid_: waterfall, wave, hop.
 
 **Part**:

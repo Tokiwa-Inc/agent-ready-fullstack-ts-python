@@ -1948,7 +1948,6 @@ cp "$WORK/read-budgets.ts" "$BUDGETS"
 [ "$drawn" -ne 0 ] || fail "tests/slow/first-draw.test.tsx passed a first draw whose second read waits for the first answer, against a budget of two reads in one round"
 grep -q 'the first draw read in rounds:' "$WORK/step.log" \
     || { cat "$WORK/step.log" >&2; fail "tests/slow/first-draw.test.tsx failed a first draw whose second read waits for the first answer, but not on its rounds"; }
-cp "$BUDGETS" "$WORK/read-budgets.ts"
 python3 - "$TASK_LIST" "$ONE_READ" "$BUDGETS" "$ONE_BUDGET" <<'PY'
 import pathlib
 import sys

@@ -41,9 +41,10 @@ can send it forged ids, and can make it sample everything.
 - The browser reports how each screen's first draw went, as a `first_draw` event to
   `POST /client-events`: its requests, its rounds, the bytes of its answers and the time to its
   last answer. `measureFirstDraws` in `src/first-draws.ts` measures each navigation from the
-  browser's resource timings. `Meters.first_draws` adds each report to four histograms, named
-  by `app.screen`. Anybody can post a report, so a process names at most `SCREENS_AT_MOST`
-  screens and counts each later one as `other`. `log.screens_over_the_cap` says so once.
+  browser's resource timings. `Meters.first_draws` builds four histograms, and `recorder` in
+  `app/first_draw_meters.py` adds each report to them, named by `app.screen`. Anybody can post a
+  report, so a process names at most `SCREENS_AT_MOST` screens and counts each later one as
+  `other`. `log.screens_over_the_cap` says so once.
   `test_a_screen_past_the_cap_counts_as_other_and_is_reported_once` holds this.
 - Only a server span starts a trace. A query in a probe, or in work outside any request, exports
   no span. Work that polls Postgres then adds no trace. `_RequestsOnly` in `app/telemetry.py` does

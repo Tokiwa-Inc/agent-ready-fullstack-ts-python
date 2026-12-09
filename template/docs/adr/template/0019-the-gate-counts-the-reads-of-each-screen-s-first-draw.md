@@ -63,8 +63,9 @@ before anything renders. Only a draw shows all of them.
 - **A first draw is one round.** `readsOf` holds the answer of each read until the draw has
   started no request for 150 ms, then answers them all at once. A read that starts after that is
   in the next round. So a round is one step of cause: a read that needs no answer stays in its
-  round however late its component mounts, and a read that needs one is in the next round however
-  fast the mock answers. A first draw that reads has one round,
+  round when its component mounts within that quiet, and a read that needs one is in the next
+  round however fast the mock answers. A read that the client cancels while its answer is held
+  leaves the draw. A read that no handler in `src/mocks/` answers fails the draw. A first draw that reads has one round,
   and one that reads nothing has none. A budget names more in `rounds`, and says why in `because`.
   A count of requests alone passes a chain of reads that each wait for the last.
 - **Production measures each first draw.** The browser reports each navigation's requests,
@@ -129,8 +130,8 @@ before anything renders. Only a draw shows all of them.
 - A read that is not a GET does not count. A screen that reads with a POST is outside the budget.
 - A screen is a route with no children. A parent route that draws at its own path, with no index
   route, has no budget.
-- A child that waits more than 150 ms before it reads, for example behind `React.lazy`, does not
-  count.
+- A child that waits more than 150 ms of quiet before it reads, for example behind a slow
+  `React.lazy`, counts in a later round, or not at all once the last round is answered.
 - A read that starts after the answers of a round, but does not use them, counts in the next
   round. Each round adds 150 ms to the draw in the gate.
 - The count does not see a section the person opens later. Such a section reads its own data, and

@@ -6,7 +6,7 @@ import {
   rootRouteId,
 } from "@tanstack/react-router";
 import { act, getConfig, render } from "@testing-library/react";
-import { http } from "msw";
+import { getResponse, HttpResponse, http, RequestHandler } from "msw";
 import { API_BASE_URL } from "@/api/base";
 import { patternOf } from "@/api/client";
 import { BOUNDED_PARTS } from "@/api/parts";
@@ -171,29 +171,42 @@ type Holder = {
   count: () => number;
   releases: () => number;
   release: () => void;
-  restart: () => void;
+  drop: (requestId: string) => void;
+  newDraw: () => void;
 };
 
-function holdAnswers(api: string, open: Map<string, string>): Holder {
-  let held: (() => void)[] = [];
+function holdAnswers(api: string, open: Map<string, string>, failures: unknown[]): Holder {
+  let held = new Map<string, () => void>();
   let releases = 0;
-  server.use(
-    http.get(/.*/, async ({ request, requestId }) => {
-      if (request.url.startsWith(api) && open.has(requestId)) {
-        await new Promise<void>((resolve) => held.push(resolve));
-      }
-    }),
-  );
+  const holding = http.get(/.*/, async ({ request, requestId }) => {
+    if (!(request.url.startsWith(api) && open.has(requestId))) return undefined;
+    await new Promise<void>((resolve) => held.set(requestId, resolve));
+    const others = server
+      .listHandlers()
+      .filter((handler): handler is RequestHandler => handler instanceof RequestHandler)
+      .filter((handler) => handler !== holding);
+    const answer = await getResponse(others, request);
+    if (answer !== undefined) return answer;
+    failures.push(
+      new Error(`no handler in src/mocks answers GET ${new URL(request.url).pathname}`),
+    );
+    return HttpResponse.error();
+  });
+  server.use(holding);
   return {
-    count: () => held.length,
+    count: () => held.size,
     releases: () => releases,
     release: () => {
-      const answering = held;
-      held = [];
+      const answering = [...held.values()];
+      held = new Map();
       releases += 1;
       for (const answer of answering) answer();
     },
-    restart: () => {
+    drop: (requestId) => {
+      held.get(requestId)?.();
+      held.delete(requestId);
+    },
+    newDraw: () => {
       releases = 0;
     },
   };
@@ -203,7 +216,7 @@ function recordRequests(streams: readonly RegExp[], failures: unknown[]): Record
   const api = new URL(API_BASE_URL, window.location.href).href;
   const open = new Map<string, string>();
   const reads: DrawnRead[] = [];
-  const holder = holdAnswers(api, open);
+  const holder = holdAnswers(api, open, failures);
   let begun = 0;
   const pathOf = (request: Request) => `${request.method} ${new URL(request.url).pathname}`;
 
@@ -212,6 +225,12 @@ function recordRequests(streams: readonly RegExp[], failures: unknown[]): Record
       return;
     }
     open.set(requestId, pathOf(request));
+    const abandoned = () => {
+      open.delete(requestId);
+      holder.drop(requestId);
+    };
+    if (request.signal.aborted) abandoned();
+    else request.signal.addEventListener("abort", abandoned, { once: true });
     begun += 1;
     if (request.method === "GET" && request.url.startsWith(api)) {
       reads.push(readOf(new URL(request.url), api, holder.releases() + 1));
@@ -242,7 +261,7 @@ function recordRequests(streams: readonly RegExp[], failures: unknown[]): Record
     held: holder.count,
     release: holder.release,
     takeReads: () => {
-      holder.restart();
+      holder.newDraw();
       return reads.splice(0);
     },
     stop: () => {
