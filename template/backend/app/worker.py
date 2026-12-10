@@ -15,11 +15,15 @@ returned on clean cancel keep their `ready_at`, wake waiting workers, and do not
 Handlers that outlive `Shutdown.cancel`, and hard kills (`SIGKILL`, OOM), leave leases to expire. The
 next claim then counts the attempt.
 
-Each slot and the `LISTEN` connection are loops of `app.loops.rounds`. In a database outage each
-waits and runs again, and the `LISTEN` connection opens again and wakes the slots to look. A step
-of an attempt that the database does not serve runs again until the lease would end. When the
-database stays unavailable past `UNAVAILABLE_WITHIN_SECONDS`, the worker stops with
-`DatabaseGone`.
+Each `Retention.period`, the worker deletes the jobs that ended more than `Retention.keep` ago,
+as `RETENTION_ACTOR`, and the line `ended jobs deleted` counts them. `app/job_retention.py` holds
+the project's numbers.
+
+Each slot, the `LISTEN` connection and the deletes are loops of `app.loops.rounds`. In a
+database outage each waits and runs again, and the `LISTEN` connection opens again and wakes the
+slots to look. A step of an attempt that the database does not serve runs again until the lease
+would end. When the database stays unavailable past `UNAVAILABLE_WITHIN_SECONDS`, the worker
+stops with `DatabaseGone`.
 
 The memory substrate runs its own jobs, in the web process, so this process refuses it.
 """
@@ -40,6 +44,7 @@ from app.audit_events import acting_as
 from app.environment import refuse_development_settings
 from app.failing import AttemptsSpent, KindRetired
 from app.identity.shared import Actor
+from app.job_retention import RETENTION
 from app.loop_watch import LoopWatch
 from app.loops import DatabaseGone, rounds, wait_or_stop
 from app.models import Failure, JsonObject
@@ -48,6 +53,7 @@ from app.store import DatabaseUnavailable
 from app.store.job_lifecycle import JobMoveRefused
 from app.store.jobs import (
     MAX_ATTEMPTS,
+    RETENTION_ACTOR,
     Asked,
     Claim,
     DeathRolledBack,
@@ -55,6 +61,7 @@ from app.store.jobs import (
     Failed,
     Handler,
     LeaseLost,
+    Retention,
     Retired,
     attempted,
     fenced,
@@ -128,10 +135,11 @@ async def work(
     sweep: float = SWEEP_SECONDS,
     stop: asyncio.Event | None = None,
     shutdown: Shutdown = SHUTDOWN,
+    retention: Retention = RETENTION,
 ) -> None:
-    """Claim and run the jobs of each kind of `claims.database`, `at_once` at a time, until `stop`
-    is set or this task is cancelled. Raises `DatabaseGone` when the database stays unavailable
-    past `UNAVAILABLE_WITHIN_SECONDS`."""
+    """Claim and run the jobs of each kind of `claims.database`, `at_once` at a time, and delete
+    the jobs past `retention`, until `stop` is set or this task is cancelled. Raises
+    `DatabaseGone` when the database stays unavailable past `UNAVAILABLE_WITHIN_SECONDS`."""
     wake = asyncio.Event()
     stopping = asyncio.Event() if stop is None else stop
     cancel_attempts = asyncio.Event()
@@ -152,6 +160,13 @@ async def work(
                 )
                 for slot in range(at_once)
             ]
+            _ = group.create_task(
+                rounds(
+                    "retention",
+                    lambda: _delete_ended(claims, retention, stopping),
+                    stop=stopping,
+                )
+            )
             if stop is not None:
                 _ = group.create_task(
                     _coordinate_stop(stopping, wake, cancel_attempts, listening, slots, shutdown)
@@ -159,6 +174,19 @@ async def work(
     except* DatabaseGone as gone:
         first = gone.exceptions[0]
         raise first from first.__cause__
+
+
+async def _delete_ended(claims: JobClaims, retention: Retention, stopping: asyncio.Event) -> None:
+    deleted = 0
+    with acting_as(RETENTION_ACTOR):
+        for _ in range(retention.pages):
+            page = await claims.delete_ended(retention.keep, retention.page)
+            deleted += page
+            if page < retention.page or stopping.is_set():
+                break
+    if deleted:
+        log.ended_jobs_deleted(count=deleted, keep_seconds=retention.keep)
+    await wait_or_stop(retention.period, stopping)
 
 
 async def _coordinate_stop(

@@ -11,6 +11,7 @@ A job runs at least once, so a handler is idempotent. A handler that raises is t
 
 import hashlib
 import json
+import math
 import re
 from collections.abc import Awaitable, Callable, Generator, Mapping
 from contextlib import contextmanager
@@ -179,6 +180,34 @@ class Leases:
 
 
 LEASES: Final = Leases()
+
+
+@dataclass(frozen=True, kw_only=True)
+class Retention:
+    """How long a job that ended stays, and how fast a worker deletes the jobs past it, in
+    seconds and in jobs.
+
+    A worker deletes a job that is `done` or `dead`, with its claim, once it ended `keep` seconds
+    ago. After that, `Jobs.read` answers `None` for it. Each `period`, a worker deletes at most
+    `pages` pages of `page` jobs, oldest first. Each page is one short transaction for each tenant
+    in it. The memory substrate keeps each job until its process ends.
+    """
+
+    keep: float
+    period: float
+    page: int
+    pages: int
+
+    def __post_init__(self) -> None:
+        if min(self.keep, self.period) <= 0 or not math.isfinite(self.keep + self.period):
+            raise ValueError(f"{self} holds a time that is not a positive number of seconds")
+        if min(self.page, self.pages) < 1:
+            raise ValueError(f"{self} deletes no job in a round")
+
+
+RETENTION_ACTOR: Final = Actor(issuer="worker", subject="retention", name="The worker's retention")
+"""Who a worker acts as when it deletes the jobs past `Retention.keep`. The audit event of each
+delete names it."""
 
 
 @dataclass(frozen=True)

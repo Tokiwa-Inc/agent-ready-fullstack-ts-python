@@ -69,8 +69,8 @@ _DEAD = (
     f"WHERE id = $1 AND state IN ({_among(JOB_DIED.leaves)})"
 )
 _ENDED = (
-    f"UPDATE job_claims SET state = '{CLAIM_ENDED.arrives}', token = NULL, lease_ends = NULL "
-    f"WHERE id = $1 AND state IN ({_among(CLAIM_ENDED.leaves)})"
+    f"UPDATE job_claims SET state = '{CLAIM_ENDED.arrives}', token = NULL, lease_ends = NULL, "
+    f"ready_at = now() WHERE id = $1 AND state IN ({_among(CLAIM_ENDED.leaves)})"
 )
 _AGAIN = (
     f"UPDATE job_claims SET state = '{READY_AGAIN.arrives}', token = NULL, lease_ends = NULL, "
@@ -90,6 +90,20 @@ _NEXT = (
     "AND kind = ANY($1::text[]) UNION ALL "
     f"SELECT lease_ends FROM job_claims WHERE state = '{CLAIM_RUNNING}' AND lease_ends > now() "
     "AND kind = ANY($1::text[])) AS later"
+)
+
+
+_ENDED_PAGE = (
+    f"SELECT id, tenant_id FROM job_claims WHERE state = '{CLAIM_ENDED.arrives}' "
+    "AND ready_at < now() - make_interval(secs => $1) ORDER BY ready_at LIMIT $2"
+)
+_DELETE_JOBS = (
+    "DELETE FROM jobs WHERE id IN (SELECT id FROM jobs WHERE id = ANY($1::uuid[]) "
+    "FOR UPDATE SKIP LOCKED)"
+)
+_DELETE_CLAIMS = (
+    f"DELETE FROM job_claims WHERE id = ANY($1::uuid[]) AND state = '{CLAIM_ENDED.arrives}' "
+    "AND NOT EXISTS (SELECT 1 FROM jobs WHERE jobs.id = job_claims.id)"
 )
 
 
@@ -175,6 +189,25 @@ class JobClaims:
                 raise LeaseLost(f"attempt {claim.attempts} of job {claim.id} lost its lease")
             await conn.execute(WAKE, wakes(self.database.schema))
 
+    async def delete_ended(self, keep: float, page: int) -> int:
+        """Delete at most `page` jobs that ended more than `keep` seconds ago, each with its claim,
+        oldest first, and return how many claims it deleted. The end of a job sets the `ready_at`
+        of its claim to the time it ended. One transaction for each tenant in the page deletes its
+        jobs, then each ended claim of the page that no job references. A job that another
+        transaction holds stays, and its claim with it. Runs inside `acting_as`, so the audit event
+        of each delete names who deleted it."""
+        async with self.database.unscoped(readonly=True) as conn:
+            rows = await conn.fetch(_ENDED_PAGE, keep, page)
+        by_tenant: dict[str, list[UUID]] = {}
+        for row in rows:
+            by_tenant.setdefault(row["tenant_id"], []).append(row["id"])
+        deleted = 0
+        for tenant_id, ids in by_tenant.items():
+            async with self.database.scoped(tenant_id) as conn:
+                _ = await conn.execute(_DELETE_JOBS, ids)
+                deleted += _count(await conn.execute(_DELETE_CLAIMS, ids))
+        return deleted
+
     async def next_claim_within(self, kinds: Iterable[str]) -> float | None:
         """The seconds until a job of one of `kinds` is ready, or a lease of one ends: the next
         claim that time alone makes possible. Zero or less when a job is ready now. `None` when
@@ -227,3 +260,8 @@ async def _moved(conn: Any, statement: str, claim: Claim, *values: object) -> No
     its claim is in no state the move leaves, so the statement wrote no row."""
     if await conn.execute(statement, UUID(claim.id), *values) != "UPDATE 1":
         raise JobMoveRefused(f"job {claim.id} or its claim is in no state the move leaves")
+
+
+def _count(status: str) -> int:
+    """The number of rows that the command status `status` of a `DELETE` names."""
+    return int(status.removeprefix("DELETE "))

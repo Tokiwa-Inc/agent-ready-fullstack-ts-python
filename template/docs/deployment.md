@@ -538,6 +538,9 @@ says why.
 - **Keep one worker running at least.** When no worker runs, each job stays `pending`. Alert on
   the age of the oldest job that is ready: `SELECT min(ready_at) FROM job_claims WHERE state =
   'ready'`.
+- **A worker deletes each job that ended more than `keep` ago.** Set `keep` in
+  `app/job_retention.py` longer than the longest time a reader needs an ended job. After `keep`,
+  `GET /jobs/{id}` answers `404`. The line `ended jobs deleted` counts each round's deletes.
 - **A worker that stops gracefully returns its claims without spending attempts.** On `SIGTERM`
   and `SIGINT`, the worker stops claiming and stops `LISTEN`. Active handlers drain for
   `Shutdown.drain`, then receive cancel for `Shutdown.cancel` while lease renewal continues. Clean

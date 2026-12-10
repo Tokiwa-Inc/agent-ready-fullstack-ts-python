@@ -439,6 +439,12 @@ def working(*, substrate: str, schema: str, kinds: tuple[str, ...], at_once: int
     )
 
 
+def ended_jobs_deleted(*, count: int, keep_seconds: float) -> None:
+    """A round of the worker deleted `count` jobs, each with its claim, that ended more than
+    `keep_seconds` ago."""
+    _LOG.info("ended jobs deleted", count=count, keep_seconds=keep_seconds)
+
+
 def job_done(*, kind: str, job: str, attempt: int) -> None:
     """Attempt `attempt` of the job `job` of `kind` ended the job with an outcome."""
     _LOG.info("job done", kind=kind, job=job, attempt=attempt)
