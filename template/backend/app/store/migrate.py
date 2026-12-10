@@ -288,9 +288,9 @@ async def _withhold_writes(locks: _Locks) -> None:
     insert on the audit events into the columns the database does not fill.
 
     The role that runs `check` cannot forge its own answer, and the application cannot change,
-    remove, backdate or reorder an event. Every `apply` runs it after the last entry, so it sees
-    every column a repair adds, and a database whose roles were provisioned after its first
-    migration is caught up by the next one.
+    remove, backdate or reorder an event. Each `apply` whose ledger holds no newer key runs it
+    after the last entry, so it sees every column a repair adds, and a database whose roles were
+    provisioned after its first migration is caught up by the next one.
     """
     for statement in writes_withheld_sql(locks.schema):
         await locks.run("the writes withheld from the application role", statement)

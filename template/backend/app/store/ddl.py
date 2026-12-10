@@ -39,9 +39,8 @@ APPEND_ONLY_ENTRY_KEY = "0032_audit_events_append_only"
 """The entry that revokes `UPDATE` and `DELETE` on `audit_events` from the application role, once
 on each database and in `deploy/schema.sql`. It runs after `0030_audit_events` creates the
 table, on which the default privileges grant both. `writes_withheld_sql` in `app/store/roles.py`
-withholds the same and more on every release step; this entry stays because a shipped key is
-never removed.
-`docs/adr/template/0017`."""
+withholds the same and more on each release step whose ledger holds no newer key. This entry
+stays because a shipped key is never removed. `docs/adr/template/0017`."""
 
 POLICY_BAND = 100
 """The key of the policy on the table at index `i` of `TENANT_TABLES` is `POLICY_BAND + i`."""
