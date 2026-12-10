@@ -1620,6 +1620,21 @@ What to expect, because it is not all free:
     writes a row without the value.
   [adr/template/0043](adr/template/0043-the-release-step-runs-each-entry-once.md) says why.
 
+- **From 0.149.0 a worker deletes each job that ended more than 7 days ago, with its claim.**
+  The update writes `backend/app/job_retention.py`, which is yours.
+  - Before you deploy, set `RETENTION.keep`, in seconds, longer than the longest time a reader
+    needs an ended job. A reader that takes "no job" to mean "never asked" asks again after
+    `keep`. After `keep`, `GET /jobs/{id}` answers `404`.
+  - The release step builds the index `job_claims_ended_idx`. It holds a write lock on
+    `job_claims` while it builds.
+  - The first rounds delete the backlog at `page × pages` jobs each `period`, oldest first.
+    A job that ended before the update is aged from the time its last attempt became ready, so
+    it can go up to that attempt's run time early.
+  - A test double of `JobClaims` that `work` runs needs `delete_ended`.
+  - A foreign key of yours to `jobs` makes each delete of a job it references fail, and the
+    worker stops. Drop it, or give it `ON DELETE CASCADE` or `ON DELETE SET NULL`.
+  [adr/template/0027](adr/template/0027-work-that-outlives-its-request-is-a-job-that-a-worker-process-claims.md) says why.
+
 **If you deleted an entry from `ddl.py`, read this before updating.** Deleting one used to be
 silent. It is not any more: every database that applied that entry reports a key your build no
 longer carries. The `serving` log line names the key, and `make schema` refuses to forget it.

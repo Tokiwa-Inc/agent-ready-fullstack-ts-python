@@ -190,6 +190,10 @@ INSERT INTO applied_once(key, changes) VALUES('0041_job_claims_ready_idx', '{}')
 CREATE INDEX IF NOT EXISTS job_claims_lease_idx ON job_claims (lease_ends) WHERE state = 'running';
 INSERT INTO applied_once(key, changes) VALUES('0042_job_claims_lease_idx', '{}') ON CONFLICT (key) DO UPDATE SET changes = '{}';
 
+-- 0043_job_claims_ended_idx
+CREATE INDEX IF NOT EXISTS job_claims_ended_idx ON job_claims (ready_at) WHERE state = 'ended';
+INSERT INTO applied_once(key, changes) VALUES('0043_job_claims_ended_idx', '{}') ON CONFLICT (key) DO UPDATE SET changes = '{}';
+
 -- 0050_jobs
 CREATE TABLE IF NOT EXISTS jobs (
   id                    uuid PRIMARY KEY,

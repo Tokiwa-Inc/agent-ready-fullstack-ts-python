@@ -2,6 +2,8 @@
 and how an attempt ends. `docs/adr/template/0027`."""
 
 import math
+from collections.abc import Callable
+from dataclasses import replace
 from typing import get_args
 
 import pytest
@@ -19,6 +21,7 @@ from app.store.jobs import (
     Failed,
     Handler,
     Leases,
+    Retention,
     UnstorableJson,
     attempted,
     encoded,
@@ -43,6 +46,27 @@ def test_leases_that_end_before_their_renewal_or_hold_no_time_are_refused(
 ) -> None:
     with pytest.raises(ValueError, match="Leases"):
         _ = Leases(lease=lease, renewal=renewal, retry=retry)
+
+
+RETAINED = Retention(keep=60.0, period=1.0, page=1, pages=1)
+
+
+@pytest.mark.parametrize(
+    "made",
+    [
+        lambda: replace(RETAINED, keep=0.0),
+        lambda: replace(RETAINED, keep=math.inf),
+        lambda: replace(RETAINED, period=-1.0),
+        lambda: replace(RETAINED, period=math.nan),
+        lambda: replace(RETAINED, page=0),
+        lambda: replace(RETAINED, pages=0),
+    ],
+)
+def test_a_retention_that_keeps_no_time_or_deletes_no_job_is_refused(
+    made: Callable[[], Retention],
+) -> None:
+    with pytest.raises(ValueError, match="Retention"):
+        _ = made()
 
 
 @pytest.mark.parametrize(

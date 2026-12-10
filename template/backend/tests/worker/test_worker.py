@@ -20,7 +20,7 @@ from app.loops import DatabaseGone
 from app.models import JsonObject
 from app.store import Checked, Database, DatabaseUnavailable
 from app.store.budget import Draws
-from app.store.jobs import Asked, Claim, Handler, Kinds, LeaseLost, Leases
+from app.store.jobs import Asked, Claim, Handler, Kinds, LeaseLost, Leases, Retention
 from app.store.pg import ConnectionRefused, PostgresDatabase
 from app.store.pg_jobs import JobClaims
 from app.telemetry import Meters
@@ -45,6 +45,10 @@ class GoneClaims(JobClaims):
     async def claim(self, kinds: Iterable[str]) -> Claim | None:
         raise DatabaseGone("the database is gone")
 
+    @override
+    async def delete_ended(self, keep: float, page: int) -> int:
+        raise DatabaseGone("the database is gone")
+
 
 class FakeClaims(JobClaims):
     """In-memory `JobClaims` double for `app.worker`."""
@@ -59,8 +63,11 @@ class FakeClaims(JobClaims):
         on_renew: Callable[[Claim], Awaitable[float | None]] | None = None,
         on_done: Callable[[Claim, JsonObject], Awaitable[None]] | None = None,
         on_return: Callable[[Claim], Awaitable[None]] | None = None,
+        ended_pages: tuple[int, ...] = (),
     ) -> None:
         super().__init__(database, leases)
+        self._ended_pages: list[int] = list(ended_pages)
+        self.deletes_asked: list[tuple[float, int]] = []
         self._on_claim: Callable[[], Awaitable[Claim | None]] | None = on_claim
         self._on_asked: Callable[[Claim], Awaitable[Asked | None]] | None = on_asked
         self._on_renew: Callable[[Claim], Awaitable[float | None]] | None = on_renew
@@ -88,6 +95,11 @@ class FakeClaims(JobClaims):
     @override
     async def next_claim_within(self, kinds: Iterable[str]) -> float | None:
         return None
+
+    @override
+    async def delete_ended(self, keep: float, page: int) -> int:
+        self.deletes_asked.append((keep, page))
+        return self._ended_pages.pop(0) if self._ended_pages else 0
 
     @override
     async def asked(self, claim: Claim) -> Asked:
@@ -281,6 +293,47 @@ async def test_a_worker_whose_stop_is_already_set_claims_nothing() -> None:
     await work(claims, at_once=2, stop=stop, shutdown=FAST_SHUTDOWN)
 
     assert (claims.listened, claims.claims_asked) == (0, 0)
+
+
+async def _one_retention_round(
+    ended_pages: tuple[int, ...], retention: Retention, logged: Logged
+) -> tuple[FakeClaims, list[dict[str, Any]]]:
+    async def noop(_tenant_id: str, _input: JsonObject) -> JsonObject:
+        return {}
+
+    log.configure(None)
+    claims = FakeClaims(_fake_database(noop), ended_pages=ended_pages)
+    stop = asyncio.Event()
+    lines: list[dict[str, Any]] = []
+    working = asyncio.get_running_loop().create_task(
+        work(claims, at_once=1, stop=stop, shutdown=FAST_SHUTDOWN, retention=retention)
+    )
+    try:
+        async with asyncio.timeout(5.0):
+            while not any(line["message"] == "ended jobs deleted" for line in lines):
+                await elapse(0.01)
+                lines.extend(logged())
+    finally:
+        stop.set()
+        await working
+    return claims, [line for line in lines if line["message"] == "ended jobs deleted"]
+
+
+ROUND: Final = Retention(keep=60.0, period=3600.0, page=2, pages=3)
+
+
+async def test_a_retention_round_deletes_no_more_than_its_pages(logged: Logged) -> None:
+    claims, deleted = await _one_retention_round((2, 2, 2, 2), ROUND, logged)
+
+    assert claims.deletes_asked == [(60.0, 2)] * 3
+    assert [line["count"] for line in deleted] == [6]
+
+
+async def test_a_retention_round_ends_at_its_first_short_page(logged: Logged) -> None:
+    claims, deleted = await _one_retention_round((2, 1, 2), ROUND, logged)
+
+    assert claims.deletes_asked == [(60.0, 2)] * 2
+    assert [line["count"] for line in deleted] == [3]
 
 
 async def test_a_claim_acquired_while_stopping_is_returned_without_running(

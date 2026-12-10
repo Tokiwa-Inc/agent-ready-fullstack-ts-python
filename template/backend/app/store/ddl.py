@@ -252,6 +252,11 @@ $audit$""",
         " WHERE state = 'running'",
     ),
     (
+        "0043_job_claims_ended_idx",
+        "CREATE INDEX IF NOT EXISTS job_claims_ended_idx ON job_claims (ready_at)"
+        " WHERE state = 'ended'",
+    ),
+    (
         "0050_jobs",
         """CREATE TABLE IF NOT EXISTS jobs (
   id                    uuid PRIMARY KEY,

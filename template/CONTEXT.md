@@ -367,6 +367,7 @@ One unit of durable work: a kind, an input, the actor that asked, and an outcome
 Its state is `pending`, `done` or `dead`. `app/jobs.py` maps each kind to its handler: the type
 of its input, and the work, which runs at least once. A job waits for its first claim until a worker claims it. On the memory substrate,
 it waits until it starts. While it waits, an ask of its kind `once_per` its key returns it.
+On Postgres, a worker deletes a job that ended, with its claim, once `Retention.keep` has passed.
 _Avoid_: task (the example resource is a task), queue item, message.
 
 **Lease**:

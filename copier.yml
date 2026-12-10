@@ -172,6 +172,7 @@ _skip_if_exists:
   - backend/app/connection_budget.py
   - backend/app/admission_limits.py
   - backend/app/read_limits.py
+  - backend/app/job_retention.py
   - backend/app/jobs.py
   - backend/app/locations.py
   - devtools/contract-test.env

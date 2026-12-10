@@ -125,6 +125,16 @@ More CPU for the same process does not help. One event loop uses one core.
   with each attempt. A claim past `MAX_ATTEMPTS` ends the job dead with the cause
   `attempts_spent`: its last attempt ended with no outcome, as when its lease ended or a killed
   worker stopped. [0031](0031-a-stored-failure-reaches-a-person-as-a-declared-cause.md).
+- **A worker deletes a job that ended once `Retention.keep` has passed, with its claim.** Ended
+  rows otherwise grow without bound, and each query over open claims that misses an index reads
+  them all. One window holds for `done` and `dead`: the claim does not say which, and a page of
+  kept rows would stop the deletes behind it. The end of a job sets its claim's `ready_at` to the
+  time it ended, so a job that waited long in the queue still stays `keep` after its end. Each page is one
+  transaction for each tenant in it, because `jobs` is a tenant table, and the deletes run as
+  `RETENTION_ACTOR`, so the audit trigger names them. After `keep`, `Jobs.read` answers `None`.
+  A reader that needs a job longer reads a record of its own, or the project raises `keep` in
+  `app/job_retention.py`. An ask `once_per` a key reads only claims that are `ready`, so a delete
+  changes no ask. The memory substrate deletes nothing.
 - **A graceful stop returns active claims without counting an attempt.** On `SIGTERM` or `SIGINT`,
   `app/worker.py` stops claiming and stops `LISTEN`. Active handlers drain for `Shutdown.drain`,
   then receive cancel for `Shutdown.cancel` while lease renewal continues. Claims acquired during

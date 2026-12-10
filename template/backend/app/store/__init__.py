@@ -145,7 +145,8 @@ class Jobs(Protocol):
         ...
 
     async def read(self, id: str) -> Job | None:
-        """The job `id` of this tenant, or `None` when this tenant has no such job."""
+        """The job `id` of this tenant, or `None` when this tenant has no such job. On Postgres, a
+        worker deletes a job that ended once `app.store.jobs.Retention.keep` has passed."""
         ...
 
 
