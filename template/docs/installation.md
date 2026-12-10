@@ -1612,6 +1612,14 @@ What to expect, because it is not all free:
   poll tick, lower it. A query with `refetchIntervalInBackground` still polls, and its draw does
   not settle.
 
+- **From 0.148.0 the release step runs each entry once.** `make migrate` skips each key that
+  `applied_once` holds. After the update:
+  - An entry that repairs what a later state changed, by running again, now runs once. Move that
+    work out of `ddl.py`, or key a new entry for it.
+  - A backfill entry fills only the rows that exist when it runs. Check that no older build still
+    writes a row without the value.
+  [adr/template/0043](adr/template/0043-the-release-step-runs-each-entry-once.md) says why.
+
 **If you deleted an entry from `ddl.py`, read this before updating.** Deleting one used to be
 silent. It is not any more: every database that applied that entry reports a key your build no
 longer carries. The `serving` log line names the key, and `make schema` refuses to forget it.

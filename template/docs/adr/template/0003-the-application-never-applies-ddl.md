@@ -62,16 +62,16 @@ build writes with what the other reads. Two mechanisms answered one question, an
   carry. `Checked.newer` names each one, and the `serving` log line reports them. `make
   shapes-check` decides before the merge whether the older build reads and writes what the newer
   one leaves, and `devtools/upgrade-check.sh` tests it after the merge.
-- The ledger keeps the column `changes`, and `apply` writes the empty array into it for each key.
+- The ledger keeps the column `changes`, and every `apply` sets it to the empty array for each key.
   A build from 0.115.0 to 0.122.0 reads the column for each newer key, and refuses `NULL` or a
   table that it creates. A later release drops the column, once no such build serves.
 - `apply` runs over a newer entry, so a rollback runs the older release step. `apply` reads the
   ledger under the migration lock. Where the ledger holds a newer entry, `apply` leaves the writes
   withheld from the application role as the newer release step left them. An older build
   withholds fewer writes than a newer one.
-- The comparison is the set of applied keys. `_apply_all` runs every entry on every call, under
-  an advisory lock, and relies on each entry being idempotent. A key decides the order in which an
-  entry runs, never whether it runs.
+- The comparison is the set of applied keys. `apply` runs each entry that the ledger lacks, under
+  an advisory lock: [0043](0043-the-release-step-runs-each-entry-once.md). A key decides the order
+  in which an entry runs, never whether it runs.
 - `known_version` and `schema_version` report the highest key, for `make migrate` to print. No
   decision reads them.
 - Migrations are additive. `tests/store/test_schema.py::test_every_entry_is_additive` refuses
