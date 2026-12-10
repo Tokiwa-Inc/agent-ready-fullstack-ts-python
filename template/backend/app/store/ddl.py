@@ -4,13 +4,15 @@ One statement per entry, so the schema is assertable without a Postgres to apply
 `make schema` is a `join`. Keys are four-digit and banded by table — `0010_tasks` and its
 indexes, policies from `POLICY_BAND`, each `FORCE` from `FORCE_BAND`, the audit triggers from
 `AUDIT_BAND`, repairs from `REPAIR_BAND` — so a new entry sorts where it belongs. `apply` runs
-every entry in key order on every release step, so the key decides *when* an entry runs and
-never *whether*.
+each entry once on each database, in key order, wherever its key sorts, so the key decides *when*
+an entry runs and never *whether*. `docs/adr/template/0043`.
 
 Each rule below exists because breaking it fails somewhere far from the edit:
 
 - **Additive and idempotent.** Every entry carries `IF NOT EXISTS`, or is a catalog-guarded
-  `DO` block, which is how a statement with no such spelling is made re-runnable at all.
+  `DO` block, which is how a statement with no such spelling is made re-runnable at all. An
+  entry runs again when the release step stops between the entry and its record, and
+  `deploy/schema.sql` runs every entry each time it is applied.
 
 - **Never edit a shipped entry.** `CREATE TABLE IF NOT EXISTS` skips *entirely* once the
   table exists, so a column added to a `CREATE` after that table was ever applied reaches no
@@ -34,10 +36,11 @@ SCHEMA_ENTRY_KEY = "0001_schema"
 """The one entry that names the schema, and the one that has to run first."""
 
 APPEND_ONLY_ENTRY_KEY = "0032_audit_events_append_only"
-"""The entry that revokes `UPDATE` and `DELETE` on `audit_events` from the application role, on
-every release step and in `deploy/schema.sql`. It runs after `0030_audit_events` creates the
+"""The entry that revokes `UPDATE` and `DELETE` on `audit_events` from the application role, once
+on each database and in `deploy/schema.sql`. It runs after `0030_audit_events` creates the
 table, on which the default privileges grant both. `writes_withheld_sql` in `app/store/roles.py`
-now withholds the same and more; this entry stays because a shipped key is never removed.
+withholds the same and more on every release step; this entry stays because a shipped key is
+never removed.
 `docs/adr/template/0017`."""
 
 POLICY_BAND = 100
@@ -315,11 +318,8 @@ END
 $bump$""",
     ),
 ]
-"""Idempotent, additive, one statement each.
-
-All of them run in key order on every release step. `apply` does not filter against the ledger,
-it leans on every entry being idempotent, so a database that is already current is unchanged by
-the run."""
+"""Idempotent, additive, one statement each, run in key order. `apply` runs each one whose key the
+ledger lacks."""
 
 
 def statements(schema: str | None = None) -> list[tuple[str, str]]:

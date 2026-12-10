@@ -8,9 +8,12 @@ is, what it deliberately will not do, and how to leave when you outgrow it.
 `backend/app/store/ddl.py` holds the schema as **data**: a list of entries, each one a key and
 a single SQL statement, every one idempotent and additive.
 
-- **`make migrate`** applies every entry, in key order, on every run, under one advisory lock.
-  There is no "already current" shortcut, so an entry keyed anywhere runs. Each wait for a lock
-  has a bound: [deployment.md](deployment.md#the-release-step).
+- **`make migrate`** runs each entry once on each database, in key order, under one advisory
+  lock. It skips each key that `applied_once` holds and runs the others, so an entry keyed
+  anywhere runs: [adr/template/0043](adr/template/0043-the-release-step-runs-each-entry-once.md).
+  Each wait for a lock has a bound: [deployment.md](deployment.md#the-release-step).
+- **Every entry stays idempotent.** The step can stop between an entry and its record, and
+  `deploy/schema.sql` runs every entry each time.
 - **`applied_once`** records the key of each entry that ran. Once the
   release step has run against a database that has its roles, the application role holds
   `SELECT` on that table and nothing else, so the process that verifies the schema cannot forge
@@ -33,7 +36,9 @@ a single SQL statement, every one idempotent and additive.
 - **No down migrations.** Roll forward, or plan a rollback as a schema rollback.
 - **No branches or merges.** One ordered list, and two developers adding a key in the same band
   resolve it the way they resolve any other conflict in a list.
-- **No data migrations.** A backfill is a script you write and run once. Nothing tracks it.
+- **No backfill that keeps pace with an older build.** A backfill entry fills the rows that
+  exist when it runs, and nothing fills a row that the older build writes after it:
+  [adr/template/0043](adr/template/0043-the-release-step-runs-each-entry-once.md).
 - **No autogenerate.** There is no ORM here, so nothing can diff models against a database. You
   write the SQL.
 - **No hash in the database.** Flyway and Liquibase store one per applied migration and validate
@@ -58,7 +63,7 @@ claim. They are cheap because a list is cheap to read.
 
 Move to Alembic when any of these is true:
 
-- you need down migrations, or branching, or backfills tracked as first-class;
+- you need down migrations, or branching;
 - you adopt SQLAlchemy, at which point `--autogenerate` and `alembic check` start earning their
   keep;
 - the schema is large enough that one ordered list is harder to read than a directory of files.

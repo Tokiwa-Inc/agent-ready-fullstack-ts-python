@@ -294,7 +294,7 @@ calls a release command: Fly's `[deploy] release_command`, a release or pre-depl
 Heroku, Railway and Render, a `Job` with `helm.sh/hook: pre-upgrade` on Kubernetes, a one-off
 task on ECS, or the `migrate` service in `deploy/compose.yaml`.
 
-It is idempotent, serialises on an advisory lock, and re-runs every entry on every call. The
+It is idempotent, serialises on an advisory lock, and runs each entry that the ledger lacks. The
 application refuses to start if it can see `DATABASE_OWNER_URL`, so a single container that
 migrates and then serves must drop the credential in between:
 `env -u DATABASE_OWNER_URL uvicorn ...`.

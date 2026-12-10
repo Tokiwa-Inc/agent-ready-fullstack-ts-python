@@ -2,7 +2,7 @@
 
 `tests/store/test_schema.py` covers everything about the schema that a fake connection can drive,
 so what is left here is the part that needs Postgres to actually parse and apply the DDL:
-that it applies, that re-applying is a no-op, that `check` reads a real ledger, that a
+that it applies, that it runs no recorded entry again, that `check` reads a real ledger, that a
 database missing a later column gets repaired, and that the pool keeps the schema it was
 built for.
 
@@ -53,6 +53,20 @@ guards against -- a column added to a shipped `CREATE TABLE IF NOT EXISTS`, whic
 database that already had the table -- bites on the first schema change rather than later."""
 
 
+TASKS_FORCED = next(key for key in known_keys() if key.endswith("_tasks_force"))
+"""An entry that waits for every lock on `tasks`."""
+
+
+async def forget(dsn: str, schema: str, key: str) -> None:
+    """Remove `key` from the ledger, as a release step that stopped before it recorded the key
+    leaves it. The next step runs that entry again."""
+    conn: Any = await connect(dsn)
+    try:
+        await conn.execute(f'DELETE FROM "{schema}".applied_once WHERE key = $1', key)
+    finally:
+        await conn.close()
+
+
 SHORT_BOUNDS = MigrationBounds(attempt=0.05, longest_pause=0.1, lock_wait=1.0)
 """Bounds a test outlasts in about a second."""
 
@@ -72,11 +86,18 @@ async def test_the_schema_applies_and_reports_its_version(database: Database) ->
     assert await database.schema_version() == known_version()
 
 
-async def test_applying_twice_changes_nothing() -> None:
-    """`make migrate` wired into a release hook may fire more than once. The second run
-    re-applies every entry, which changes nothing because each one is idempotent, and exits
-    cleanly rather than raising an error the pipeline has to be taught to ignore."""
+ONCE_ONLY = (
+    f"{ddl.REPAIR_BAND + 97:04d}_once_only",
+    "CREATE TABLE once_only (id integer PRIMARY KEY)",
+)
+"""An entry that raises when it runs a second time on one database."""
+
+
+async def test_a_recorded_entry_never_runs_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`make migrate` wired into a release hook may fire more than once. The second run exits
+    cleanly and runs no entry that the first one recorded."""
     schema = a_fresh_schema_name()
+    monkeypatch.setattr(ddl, "SCHEMA", [*ddl.SCHEMA, ONCE_ONLY])
     try:
         assert await apply_schema(postgres_dsn(), schema) == known_version()
         assert await apply_schema(postgres_dsn(), schema) == known_version()
@@ -225,6 +246,7 @@ def test_the_app_reports_postgres_as_its_substrate(
 async def test_a_migration_stops_and_names_a_reader_of_another_role_that_keeps_its_table(
     provisioned: Provisioned,
 ) -> None:
+    await forget(provisioned.admin_dsn, provisioned.schema, TASKS_FORCED)
     reader = await connect(provisioned.app_dsn)
     try:
         await reader.execute("BEGIN")
@@ -247,6 +269,7 @@ async def test_a_migration_stops_and_names_a_reader_of_another_role_that_keeps_i
 async def test_a_migration_waits_out_a_reader_that_ends_inside_the_bound() -> None:
     schema = a_fresh_schema_name()
     await apply_schema(postgres_dsn(), schema)
+    await forget(postgres_dsn(), schema, TASKS_FORCED)
     reader = await connect(postgres_dsn())
     try:
         await reader.execute("BEGIN")

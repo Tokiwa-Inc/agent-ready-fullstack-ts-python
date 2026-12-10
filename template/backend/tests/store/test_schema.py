@@ -420,32 +420,29 @@ async def test_apply_becomes_the_owner_where_it_may_and_carries_on_where_it_may_
     assert bootstrap.recorded == known_keys()
 
 
-async def test_apply_runs_every_entry_again_on_a_database_that_is_already_current() -> None:
-    """No early return, and that is the point.
-
-    Every entry is idempotent, so the second run changes nothing. Skipping on a version
-    comparison is what would make an entry keyed below an existing one invisible for ever.
-    """
+async def test_apply_runs_only_the_schema_entry_on_a_database_that_is_already_current() -> None:
     conn = FakeConn()
 
     assert await apply(conn, "app") == known_version()
 
-    assert conn.recorded == known_keys()
-    assert any("pg_try_advisory_lock" in query for query in conn.asked)
+    assert conn.recorded == [ddl.SCHEMA_ENTRY_KEY]
+    assert not any(sql in conn.executed for _, sql in statements("app")[1:])
+    locked = next(i for i, query in enumerate(conn.asked) if "pg_try_advisory_lock" in query)
+    read = next(i for i, query in enumerate(conn.asked) if "string_agg" in query)
+    assert locked < read
 
 
-async def test_apply_lands_an_entry_keyed_below_the_ones_already_applied() -> None:
-    """The failure a `max(key)` comparison could not see, and now cannot happen.
-
-    A repair banded under an existing entry leaves the highest applied key exactly where it
-    was. Nothing here reads the highest key, so the entry runs like any other.
-    """
-    keys = known_keys("app")
+async def test_apply_runs_only_an_entry_keyed_below_the_ones_already_applied() -> None:
+    """The failure a `max(key)` comparison could not see. A repair banded under an existing
+    entry leaves the highest applied key where it was, and runs because the ledger lacks it."""
+    entries = statements("app")
+    keys = [key for key, _ in entries]
     conn = FakeConn([*keys[:1], *keys[2:]])
 
     await apply(conn, "app")
 
-    assert keys[1] in conn.recorded
+    assert conn.recorded == keys[:2]
+    assert [sql for _, sql in entries[1:] if sql in conn.executed] == [entries[1][1]]
 
 
 async def test_apply_runs_an_entry_again_after_its_lock_wait_ends() -> None:
@@ -562,7 +559,7 @@ async def test_apply_runs_over_a_newer_entry_and_leaves_the_withheld_writes_alon
 
     assert await apply(conn, "app") == known_version()
 
-    assert conn.recorded == known_keys()
+    assert conn.recorded == [ddl.SCHEMA_ENTRY_KEY]
     assert not any("REVOKE" in query for query in conn.executed if "applied_once" in query)
 
 
@@ -598,8 +595,9 @@ def test_no_shipped_entry_body_has_changed() -> None:
     edited = sorted(key for key, was in shipped.items() if current[key] != was)
     assert not edited, (
         f"{edited} shipped, and the body has changed since. A database that already ran it "
-        f"never gets the change: `CREATE TABLE IF NOT EXISTS` skips, every key still matches, "
-        f"and every query naming what you added fails. Restore the entry, or keep a new column in "
+        f"never gets the change: `make migrate` skips each key its ledger holds, every "
+        f"key still matches, and every query naming what you added fails. Restore the entry, "
+        f"or keep a new column in "
         f"the CREATE, add it as a repair keyed from {ddl.REPAIR_BAND:04d}, and re-record that "
         f"one hash in .schema-baseline.json by hand."
     )

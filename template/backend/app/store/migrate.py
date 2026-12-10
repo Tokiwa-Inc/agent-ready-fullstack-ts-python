@@ -12,9 +12,9 @@ for schema` for a role holding no `CREATE`. A least-privilege application could 
 all without a path that only reads.
 
 **The comparison is the set of keys, not the highest one.** `check` asks whether the ledger
-holds every entry this build carries. `apply` runs every entry, every time, under one lock, and
-leans on each one being idempotent. Nothing compares a single scalar and returns early, so an
-entry added below an existing key runs on the next release step like any other.
+holds every entry this build carries. `apply` runs each entry whose key the ledger lacks, under
+one lock, and skips each key it holds. Nothing compares a single scalar, so an entry added below
+an existing key runs on the next release step like any other. `docs/adr/template/0043`.
 
 **An older build serves a newer schema.** `check` and `apply` accept a key that this build does
 not carry, and `check` names it. `make shapes-check` decides before the merge whether an older
@@ -45,12 +45,16 @@ from app.store.ddl import APPLIED_ONCE_DDL, LEDGER_CHANGES_DDL, SCHEMA_ENTRY_KEY
 from app.store.roles import owner_role, writes_withheld_sql
 from app.store.timeouts import SMALLEST_BOUND, milliseconds
 
+_CLEAR_CHANGES = "UPDATE applied_once SET changes = '{}' WHERE changes IS DISTINCT FROM '{}'"
+"""Every `apply` runs it, so a key that a release step from 0.115.0 to 0.122.0 recorded with
+its tables, or with `NULL`, has no table again, and no build refuses it."""
+
 _RECORD = (
     "INSERT INTO applied_once(key, changes) VALUES($1, '{}') "
     "ON CONFLICT (key) DO UPDATE SET changes = '{}'"
 )
-"""A key recorded again loses the tables that a release step from 0.115.0 to 0.122.0 read for it,
-so no build refuses it."""
+"""Records a key with no table. `0001_schema` and each statement of `deploy/schema.sql` record
+their key again on each run."""
 
 _MAY_SET_ROLE = (
     "SELECT CASE WHEN EXISTS (SELECT 1 FROM pg_roles WHERE rolname = $1) "
@@ -195,10 +199,9 @@ async def apply(
 ) -> str:
     """Bring the database up to this code's schema. What `make migrate` runs.
 
-    Every entry runs on every call. Each one is idempotent, so a database that is already
-    current is unchanged by the run, and a release hook that fires more than once costs one
-    pass over the entries. Nothing here compares a version and decides to skip: that is what
-    makes an entry sorting below an existing key run at all.
+    Each entry runs once on each database: `apply` skips each key that the ledger holds, and
+    runs the others in key order, wherever they sort. When the step stops after an entry and
+    before its record, the next call runs that entry again.
 
     Every statement it runs, the first included, has the bounds in `bounds`. Raises
     `LockNotGrantedError` when a lock it needs stays held past `bounds.lock_wait`. Where the
@@ -293,14 +296,21 @@ async def _withhold_writes(locks: _Locks) -> None:
         await locks.run("the writes withheld from the application role", statement)
 
 
-async def _apply_all(conn: Conn, schema: str | None, bounds: MigrationBounds) -> str:
-    """Every entry in order under an advisory lock, recording each in the ledger, acting as
-    `MIGRATION_ACTOR`.
+async def _ready_the_ledger(locks: _Locks, first_key: str) -> None:
+    """Create the ledger or repair it, clear `changes` for each key, and record `first_key`."""
+    await locks.run("the ledger", APPLIED_ONCE_DDL)
+    await locks.run("the ledger", LEDGER_CHANGES_DDL)
+    await locks.run("the ledger", _CLEAR_CHANGES)
+    await locks.run("the ledger", _RECORD, first_key)
 
-    Every entry is re-executed rather than filtered against the ledger, because every entry is
-    idempotent — that is the rule `ddl.py` enforces, and leaning on it here is what keeps this
-    short enough to read. The ledger records what ran, for `check` to read. It never decides
-    what runs.
+
+async def _apply_all(conn: Conn, schema: str | None, bounds: MigrationBounds) -> str:
+    """Each entry the ledger lacks, in key order under an advisory lock, recording each in the
+    ledger, acting as `MIGRATION_ACTOR`.
+
+    The ledger is read once, after the lock is taken, so a release step that waited for another
+    one skips what that one ran. `SCHEMA_ENTRY_KEY`, the ledger DDL and the cleared `changes` run
+    on every call. The withheld writes run on every call where the ledger holds no newer key.
     """
     name = resolve_schema(schema)
     entries = statements(name)
@@ -308,7 +318,8 @@ async def _apply_all(conn: Conn, schema: str | None, bounds: MigrationBounds) ->
     lock = migration_lock(name)
     await locks.take(lock)
     try:
-        newer = await applied_keys(conn, name) - {key for key, _ in entries}
+        applied = await applied_keys(conn, name)
+        newer = applied - {key for key, _ in entries}
         first_key, first_sql = entries[0]
         if first_key != SCHEMA_ENTRY_KEY:
             raise MigrationError(f"{SCHEMA_ENTRY_KEY} must sort first, not {first_key!r}")
@@ -316,12 +327,11 @@ async def _apply_all(conn: Conn, schema: str | None, bounds: MigrationBounds) ->
         await _become_owner(conn, name)
         await conn.execute(search_path_sql(name))
         await conn.execute(MIGRATION_ACTING_SQL)
-        await locks.run("the ledger", APPLIED_ONCE_DDL)
-        await locks.run("the ledger", LEDGER_CHANGES_DDL)
-        await locks.run("the ledger", _RECORD, first_key)
+        await _ready_the_ledger(locks, first_key)
         for key, sql in entries[1:]:
-            await locks.run(key, sql)
-            await locks.run("the ledger", _RECORD, key)
+            if key not in applied:
+                await locks.run(key, sql)
+                await locks.run("the ledger", _RECORD, key)
         if not newer:
             await _withhold_writes(locks)
         return known_version(name)

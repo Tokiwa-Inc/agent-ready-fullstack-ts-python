@@ -334,6 +334,7 @@ async def test_a_database_from_before_request_events_is_repaired(
 ) -> None:
     """`audit_events` as 0.41.0 left it, with an event in it, takes a request event after the
     next `make migrate`, and keeps the event it held."""
+    await admin.execute("DELETE FROM applied_once WHERE key >= '0201' AND key < '0209'")
     await admin.execute(
         "ALTER TABLE audit_events DROP CONSTRAINT audit_events_kind_whole, "
         "DROP COLUMN method, DROP COLUMN route, DROP COLUMN status, "
