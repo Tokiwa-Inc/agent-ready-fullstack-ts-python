@@ -63,6 +63,15 @@ export function drawOf(
   };
 }
 
+function screenOf(router: AnyRouter): string {
+  const screen = router.state.matches.at(-1);
+  if (screen === undefined) throw new Error("a first draw resolved no route");
+  if (!ROUTE_ID.test(screen.routeId)) {
+    throw new Error(`the route id ${screen.routeId} is no route a first draw can name`);
+  }
+  return screen.routeId;
+}
+
 export function measureFirstDraws({
   router,
   queryClient,
@@ -80,14 +89,9 @@ export function measureFirstDraws({
     clearTimeout(quiet);
     clearTimeout(longest);
     if (resolved === undefined) throw new Error("a first draw finished before its route resolved");
-    const screen = router.state.matches.at(-1);
-    if (screen === undefined) throw new Error("a first draw resolved no route");
-    if (!ROUTE_ID.test(screen.routeId)) {
-      throw new Error(`the route id ${screen.routeId} is no route a first draw can name`);
-    }
     const ended = now();
     const read = timings.since(started).filter((timing) => timing.responseEnd <= ended);
-    send(drawOf(screen.routeId, started, resolved, read));
+    send(drawOf(screenOf(router), started, resolved, read));
     timings.forget(ended);
     drawing = false;
     resolved = undefined;
