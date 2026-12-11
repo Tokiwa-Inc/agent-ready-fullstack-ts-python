@@ -18,20 +18,28 @@ def _is_call_of(node: ast.AST, module: str, name: str) -> bool:
     )
 
 
-def _waits_for_every_task(call: ast.Call) -> bool:
-    keywords = {keyword.arg: keyword.value for keyword in call.keywords}
-    when = keywords.get("return_when")
-    return when is None or (isinstance(when, ast.Attribute) and when.attr == "ALL_COMPLETED")
+def _races(call: ast.Call) -> bool:
+    when = next((keyword.value for keyword in call.keywords if keyword.arg == "return_when"), None)
+    return isinstance(when, ast.Attribute) and when.attr == "FIRST_COMPLETED"
+
+
+def _bounded(call: ast.Call) -> bool:
+    return any(
+        keyword.arg == "timeout"
+        and not (isinstance(keyword.value, ast.Constant) and keyword.value.value is None)
+        for keyword in call.keywords
+    )
 
 
 def waits_with_no_bound(tree: ast.AST) -> Iterator[int]:
-    """The line of each `asyncio.wait` in `tree` that waits for every task, with no `timeout`."""
+    """The line of each `asyncio.wait` in `tree` that may wait for every task, with no
+    `timeout`. Only `FIRST_COMPLETED` races the tasks, and ends when one ends."""
     for node in ast.walk(tree):
         if (
             isinstance(node, ast.Call)
             and _is_call_of(node, "asyncio", "wait")
-            and _waits_for_every_task(node)
-            and not any(keyword.arg == "timeout" for keyword in node.keywords)
+            and not _races(node)
+            and not _bounded(node)
         ):
             yield node.lineno
 
@@ -83,11 +91,13 @@ def test_a_wait_for_every_task_with_no_timeout_is_found() -> None:
         "async def stop(tasks):\n"
         "    await asyncio.wait(tasks)\n"
         "    await asyncio.wait(tasks, return_when=asyncio.ALL_COMPLETED)\n"
+        "    await asyncio.wait(tasks, timeout=None)\n"
+        "    await asyncio.wait(tasks, return_when=asyncio.FIRST_EXCEPTION)\n"
         "    await asyncio.wait(tasks, timeout=1.0)\n"
         "    await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)\n"
     )
 
-    assert list(waits_with_no_bound(ast.parse(source))) == [2, 3]
+    assert list(waits_with_no_bound(ast.parse(source))) == [2, 3, 4, 5]
 
 
 def test_an_await_of_a_task_after_its_cancel_is_found() -> None:

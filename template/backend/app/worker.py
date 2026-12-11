@@ -141,7 +141,8 @@ async def work(
     """Claim and run the jobs of each kind of `claims.database`, `at_once` at a time, and delete
     the jobs past `retention`, until `stop` is set or this task is cancelled. A cancel of this
     task cancels each attempt and waits at most `shutdown.cancel` for it to end:
-    `log.attempt_outlived_cancel` names each attempt that runs on, as a graceful stop does. Raises
+    `log.attempt_outlived_cancel` names each attempt that runs on, as a graceful stop does, and
+    `log.renewal_outlived_cancel` each lease renewal. Raises
     `DatabaseGone` when the database stays unavailable past `UNAVAILABLE_WITHIN_SECONDS`."""
     wake = asyncio.Event()
     stopping = asyncio.Event() if stop is None else stop
@@ -495,11 +496,11 @@ def _report_late_failure(claim: Claim, task: asyncio.Task[Any]) -> None:
         log.job_failed(kind=claim.kind, job=claim.id, attempt=claim.attempts, error=error)
 
 
-def _left_running(claim: Claim, running: asyncio.Task[Any], seconds: float) -> None:
-    log.attempt_outlived_cancel(
-        kind=claim.kind, job=claim.id, attempt=claim.attempts, seconds=seconds
-    )
-    running.add_done_callback(functools.partial(_report_late_failure, claim))
+def _left_running(
+    claim: Claim, task: asyncio.Task[Any], seconds: float, outlived: Callable[..., None]
+) -> None:
+    outlived(kind=claim.kind, job=claim.id, attempt=claim.attempts, seconds=seconds)
+    task.add_done_callback(functools.partial(_report_late_failure, claim))
 
 
 async def _stop(task: asyncio.Task[Any], within: float) -> None:
@@ -508,19 +509,31 @@ async def _stop(task: asyncio.Task[Any], within: float) -> None:
         _ = task.result()
 
 
+async def _stop_renewer(claim: Claim, renewer: asyncio.Task[None], within: float) -> None:
+    try:
+        await _stop(renewer, within)
+    except OutlivedItsCancel:
+        _left_running(claim, renewer, within, log.renewal_outlived_cancel)
+
+
 async def _abort(
     claim: Claim,
     running: asyncio.Task[Any],
-    beside: tuple[asyncio.Task[Any], ...],
+    renewer: asyncio.Task[None],
+    stopper: asyncio.Task[Any],
     within: float,
 ) -> None:
+    tasks = (running, renewer, stopper)
     try:
-        await cancelled_within((running, *beside), within)
+        await cancelled_within(tasks, within)
     except OutlivedItsCancel as outlived:
-        if outlived.still - {running}:
+        if stopper in outlived.still:
             raise
-        _left_running(claim, running, within)
-    for task in (running, *beside):
+        if running in outlived.still:
+            _left_running(claim, running, within, log.attempt_outlived_cancel)
+        if renewer in outlived.still:
+            _left_running(claim, renewer, within, log.renewal_outlived_cancel)
+    for task in tasks:
         if task.done():
             _report_late_failure(claim, task)
 
@@ -539,12 +552,12 @@ async def _settle[T](
         try:
             await cancelled_within((running,), within)
         except OutlivedItsCancel:
-            await _stop(renewer, within)
-            _left_running(claim, running, within)
+            _left_running(claim, running, within, log.attempt_outlived_cancel)
+            await _stop_renewer(claim, renewer, within)
             return _Stuck()
     if not running.cancelled():
         _ = running.exception()
-    await _stop(renewer, within)
+    await _stop_renewer(claim, renewer, within)
     if cancelled_for_stop and running.cancelled():
         raise _StopNow
     return running.result()
@@ -561,7 +574,9 @@ async def _renewing[T](
     loop = asyncio.get_running_loop()
     running = loop.create_task(attempt, name=f"attempt {claim.attempts} of job {claim.id}")
     renewer = loop.create_task(_renew(claims, claim, held), name=f"renewal of job {claim.id}")
-    stopper = loop.create_task((asyncio.Event() if cancel is None else cancel).wait())
+    stopper = loop.create_task(
+        (asyncio.Event() if cancel is None else cancel).wait(), name=f"stop of job {claim.id}"
+    )
     try:
         done, _ = await asyncio.wait(
             (running, renewer, stopper), return_when=asyncio.FIRST_COMPLETED
@@ -569,7 +584,7 @@ async def _renewing[T](
         await _stop(stopper, shutdown.cancel)
         return await _settle(claim, running, renewer, shutdown.cancel, stopped=stopper in done)
     except asyncio.CancelledError:
-        await _abort(claim, running, (renewer, stopper), shutdown.cancel)
+        await _abort(claim, running, renewer, stopper, shutdown.cancel)
         raise
 
 

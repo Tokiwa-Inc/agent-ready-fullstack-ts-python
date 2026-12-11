@@ -1643,6 +1643,21 @@ What to expect, because it is not all free:
   - A test that expects a part that raises to fail its group now gets that part's `500`.
   [adr/template/0029](adr/template/0029-the-reads-that-start-in-one-task-are-one-request.md) says why.
 
+- **From 0.151.0 each wait for a task that a cancel ends has a bound.** `cancelled_within` in
+  `app/waits.py` cancels tasks, waits at most a bound, and raises `OutlivedItsCancel` naming
+  each task still running. A cancel of the worker from outside now ends within
+  `Shutdown.cancel`, and `attempt outlived cancel` or `renewal outlived cancel` names what runs
+  on. Before, a handler that caught its cancel held the stop until the process was killed.
+  After the update:
+  - `tests/waits/test_each_wait_for_every_task_has_a_bound.py` refuses, under `app/`, an
+    `asyncio.wait` for every task with no `timeout`, and an `await` of a task after its cancel.
+    Wait on a task you cancelled through `cancelled_within`.
+  - `MemoryDatabase.drained` raises `JobsStillRunning` when jobs do not end within 30 s, and
+    `MemoryDatabase.close` raises `OutlivedItsCancel` for a job that does not end within 5 s of
+    its cancel. A test that hung there now fails.
+  - A test must not order two concurrent steps with `elapse`. Wait on an event the other step
+    sets.
+
 **If you deleted an entry from `ddl.py`, read this before updating.** Deleting one used to be
 silent. It is not any more: every database that applied that entry reports a key your build no
 longer carries. The `serving` log line names the key, and `make schema` refuses to forget it.

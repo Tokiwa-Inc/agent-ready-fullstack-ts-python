@@ -551,7 +551,8 @@ says why.
   `Shutdown.drain`, then receive cancel for `Shutdown.cancel` while lease renewal continues. Clean
   returns keep `ready_at`, wake waiting workers through `pg_notify`, decrement `attempts`, and write
   `claim returned`. Handlers that outlive `Shutdown.cancel` write `attempt outlived cancel` and
-  leave their leases to expire, as `SIGKILL` and OOM kills do. Default `Shutdown` sums to 7.5 s.
+  leave their leases to expire, as `SIGKILL` and OOM kills do. A cancel from outside the worker
+  waits on each attempt within the same bound. Default `Shutdown` sums to 7.5 s.
   When meter or database shutdown passes `Shutdown.close`, `stop timed out` names it. When
   database close passes its bound, the pool terminates. A claim past `MAX_ATTEMPTS` ends the job
   `dead` with `attempts_spent`. Returning claims prevents premature `attempts_spent` across fast

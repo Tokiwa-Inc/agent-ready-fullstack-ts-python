@@ -65,7 +65,8 @@ next job."""
 
 
 DRAINED_WITHIN_SECONDS: Final = 30.0
-"""The longest `MemoryDatabase.drained` waits for the jobs of one link of a chain to end."""
+"""The longest `MemoryDatabase.drained` waits for the jobs of one link of a chain to
+end."""
 
 
 class JobsStillRunning(RuntimeError):
@@ -363,8 +364,8 @@ class MemoryDatabase:
         """Wait until every job this substrate started or held has ended, the jobs those asked
         included. Raises `JobsStillAsking` when jobs still remain after a chain of `LONGEST_CHAIN`
         jobs, as a job that asks itself again does, and `JobsStillRunning` when the jobs of one
-        link do not end within `DRAINED_WITHIN_SECONDS`. Raises `UsedFromAnotherEventLoop` on a second
-        event loop."""
+        link do not end within `DRAINED_WITHIN_SECONDS`. Raises `UsedFromAnotherEventLoop` on a
+        second event loop."""
         loop = self.on_its_loop()
         for _ in range(LONGEST_CHAIN):
             self._start_held(loop)

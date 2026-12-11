@@ -16,17 +16,20 @@ from fastapi.testclient import TestClient
 from app import log, waits
 from app.audit_events import acting_as, current_actor
 from app.identity.shared import Actor
+from app.pacing import yield_now
 from app.store import Database
 from app.waits import (
     REQUEST_BUDGET_SECONDS,
     BesideOutlastsTheBudget,
     BesideOutlivedItsCancel,
+    OutlivedItsCancel,
     PartWaitsOutside,
     SharedWork,
     WaitOutlastsTheRequest,
     WaitTimedOut,
     beside,
     cancel_beside,
+    cancelled_within,
     waiting,
 )
 from tests.conftest import Logged
@@ -192,6 +195,45 @@ async def test_shutdown_names_a_task_that_outlives_its_cancel(
 
     released.set()
     _ = await asyncio.wait([task])
+
+
+@pytest.mark.parametrize("seconds", [0.0, -1.0, math.inf, math.nan])
+async def test_a_wait_for_a_cancel_with_no_bound_is_refused_before_any_cancel(
+    seconds: float,
+) -> None:
+    task = asyncio.get_running_loop().create_task(waits_for_ever())
+    try:
+        with pytest.raises(ValueError, match="not a bound"):
+            await cancelled_within([task], seconds)
+        assert not task.done()
+    finally:
+        _ = task.cancel()
+        _ = await asyncio.wait([task], timeout=1)
+
+
+async def test_a_task_that_outlives_its_cancel_is_named_and_runs_on() -> None:
+    released = asyncio.Event()
+
+    async def ends_only_when_released() -> None:
+        try:
+            await waits_for_ever()
+        except asyncio.CancelledError:
+            _ = await released.wait()
+
+    loop = asyncio.get_running_loop()
+    stuck = loop.create_task(ends_only_when_released(), name="the stuck task")
+    ends = loop.create_task(waits_for_ever(), name="the task that ends")
+    await yield_now()
+
+    try:
+        with pytest.raises(OutlivedItsCancel, match="^the stuck task did not end") as outlived:
+            await cancelled_within([stuck, ends], 0.01)
+        assert outlived.value.still == {stuck}
+        assert ends.cancelled()
+        assert not stuck.done()
+    finally:
+        released.set()
+        _ = await asyncio.wait([stuck], timeout=1)
 
 
 async def test_a_task_beside_the_requests_ends_with_the_result_of_its_work() -> None:

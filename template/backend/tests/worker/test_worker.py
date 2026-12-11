@@ -731,6 +731,103 @@ async def test_an_outside_cancel_in_a_stalled_drain_ends_work_within_the_cancel_
     ]
 
 
+def _renew_until_released(
+    renew_started: asyncio.Event, release: asyncio.Event
+) -> Callable[[Claim], Awaitable[float | None]]:
+    async def renew(_claim: Claim) -> float:
+        renew_started.set()
+        try:
+            _ = await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            _ = await release.wait()
+            raise
+        return 0.0
+
+    return renew
+
+
+def _outlived(lines: list[dict[str, Any]]) -> dict[str, list[str]]:
+    return {
+        message: [line["job"] for line in lines if line["message"] == message]
+        for message in ("attempt outlived cancel", "renewal outlived cancel")
+    }
+
+
+async def test_an_outside_cancel_names_an_attempt_and_a_renewal_that_outlive_it(
+    logged: Logged,
+) -> None:
+    log.configure(None)
+    started, renew_started, release, finished = (
+        asyncio.Event(),
+        asyncio.Event(),
+        asyncio.Event(),
+        asyncio.Event(),
+    )
+    issued = _claim()
+    claims = FakeClaims(
+        _fake_database(_hold_handler(started, release, finished)),
+        leases=Leases(lease=1.0, renewal=0.005, retry=0.01),
+        on_claim=_claim_once(issued),
+        on_renew=_renew_until_released(renew_started, release),
+    )
+    worker_task = asyncio.get_running_loop().create_task(
+        work(claims, at_once=1, shutdown=Shutdown(cancel=0.05))
+    )
+    _ = await started.wait()
+    _ = await renew_started.wait()
+    _ = worker_task.cancel()
+    try:
+        done, _ = await asyncio.wait((worker_task,), timeout=2.0)
+    finally:
+        release.set()
+        _ = await finished.wait()
+
+    assert worker_task in done
+    assert worker_task.cancelled()
+    assert _outlived(logged()) == {
+        "attempt outlived cancel": [issued.id],
+        "renewal outlived cancel": [issued.id],
+    }
+
+
+async def test_a_graceful_stop_names_an_attempt_and_a_renewal_that_outlive_it(
+    logged: Logged,
+) -> None:
+    log.configure(None)
+    started, renew_started, release, finished, stop = (
+        asyncio.Event(),
+        asyncio.Event(),
+        asyncio.Event(),
+        asyncio.Event(),
+        asyncio.Event(),
+    )
+    issued = _claim()
+    claims = FakeClaims(
+        _fake_database(_hold_handler(started, release, finished)),
+        leases=Leases(lease=1.0, renewal=0.005, retry=0.01),
+        on_claim=_claim_once(issued),
+        on_renew=_renew_until_released(renew_started, release),
+    )
+    working = asyncio.get_running_loop().create_task(
+        work(claims, at_once=1, stop=stop, shutdown=FAST_SHUTDOWN)
+    )
+    _ = await started.wait()
+    _ = await renew_started.wait()
+    stop.set()
+    try:
+        async with asyncio.timeout(2.0):
+            await working
+    finally:
+        release.set()
+        _ = await finished.wait()
+
+    assert claims.returned_claims == []
+    assert _outlived(logged()) == {
+        "attempt outlived cancel": [issued.id],
+        "renewal outlived cancel": [issued.id],
+    }
+
+
 def _blocking_meters(release: threading.Event) -> _FakeMeters:
     def block() -> None:
         _ = release.wait(timeout=2.0)
