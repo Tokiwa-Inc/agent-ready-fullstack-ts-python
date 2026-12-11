@@ -497,10 +497,15 @@ def _report_late_failure(claim: Claim, task: asyncio.Task[Any]) -> None:
 
 
 def _left_running(
-    claim: Claim, task: asyncio.Task[Any], seconds: float, outlived: Callable[..., None]
+    claim: Claim,
+    task: asyncio.Task[Any],
+    seconds: float,
+    outlived: Callable[..., None],
+    left: set[asyncio.Task[Any]],
 ) -> None:
     outlived(kind=claim.kind, job=claim.id, attempt=claim.attempts, seconds=seconds)
     task.add_done_callback(functools.partial(_report_late_failure, claim))
+    left.add(task)
 
 
 async def _stop(task: asyncio.Task[Any], within: float) -> None:
@@ -509,11 +514,13 @@ async def _stop(task: asyncio.Task[Any], within: float) -> None:
         _ = task.result()
 
 
-async def _stop_renewer(claim: Claim, renewer: asyncio.Task[None], within: float) -> None:
+async def _stop_renewer(
+    claim: Claim, renewer: asyncio.Task[None], within: float, left: set[asyncio.Task[Any]]
+) -> None:
     try:
         await _stop(renewer, within)
     except OutlivedItsCancel:
-        _left_running(claim, renewer, within, log.renewal_outlived_cancel)
+        _left_running(claim, renewer, within, log.renewal_outlived_cancel, left)
 
 
 async def _abort(
@@ -522,17 +529,18 @@ async def _abort(
     renewer: asyncio.Task[None],
     stopper: asyncio.Task[Any],
     within: float,
+    left: set[asyncio.Task[Any]],
 ) -> None:
-    tasks = (running, renewer, stopper)
+    tasks = tuple(task for task in (running, renewer, stopper) if task not in left)
     try:
         await cancelled_within(tasks, within)
     except OutlivedItsCancel as outlived:
         if stopper in outlived.still:
             raise
         if running in outlived.still:
-            _left_running(claim, running, within, log.attempt_outlived_cancel)
+            _left_running(claim, running, within, log.attempt_outlived_cancel, left)
         if renewer in outlived.still:
-            _left_running(claim, renewer, within, log.renewal_outlived_cancel)
+            _left_running(claim, renewer, within, log.renewal_outlived_cancel, left)
     for task in tasks:
         if task.done():
             _report_late_failure(claim, task)
@@ -543,6 +551,7 @@ async def _settle[T](
     running: asyncio.Task[T],
     renewer: asyncio.Task[None],
     within: float,
+    left: set[asyncio.Task[Any]],
     *,
     stopped: bool,
 ) -> T | _Stuck:
@@ -552,12 +561,12 @@ async def _settle[T](
         try:
             await cancelled_within((running,), within)
         except OutlivedItsCancel:
-            _left_running(claim, running, within, log.attempt_outlived_cancel)
-            await _stop_renewer(claim, renewer, within)
+            _left_running(claim, running, within, log.attempt_outlived_cancel, left)
+            await _stop_renewer(claim, renewer, within, left)
             return _Stuck()
     if not running.cancelled():
         _ = running.exception()
-    await _stop_renewer(claim, renewer, within)
+    await _stop_renewer(claim, renewer, within, left)
     if cancelled_for_stop and running.cancelled():
         raise _StopNow
     return running.result()
@@ -577,14 +586,17 @@ async def _renewing[T](
     stopper = loop.create_task(
         (asyncio.Event() if cancel is None else cancel).wait(), name=f"stop of job {claim.id}"
     )
+    left: set[asyncio.Task[Any]] = set()
     try:
         done, _ = await asyncio.wait(
             (running, renewer, stopper), return_when=asyncio.FIRST_COMPLETED
         )
         await _stop(stopper, shutdown.cancel)
-        return await _settle(claim, running, renewer, shutdown.cancel, stopped=stopper in done)
+        return await _settle(
+            claim, running, renewer, shutdown.cancel, left, stopped=stopper in done
+        )
     except asyncio.CancelledError:
-        await _abort(claim, running, renewer, stopper, shutdown.cancel)
+        await _abort(claim, running, renewer, stopper, shutdown.cancel, left)
         raise
 
 

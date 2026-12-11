@@ -2,6 +2,7 @@
 `docs/adr/template/0027`."""
 
 import asyncio
+import contextlib
 import math
 import signal
 import threading
@@ -826,6 +827,59 @@ async def test_a_graceful_stop_names_an_attempt_and_a_renewal_that_outlive_it(
         "attempt outlived cancel": [issued.id],
         "renewal outlived cancel": [issued.id],
     }
+
+
+def _ignores_each_cancel(
+    started: asyncio.Event, release: asyncio.Event, finished: asyncio.Event
+) -> Callable[[str, JsonObject], Awaitable[JsonObject]]:
+    async def run(_tenant_id: str, _input: JsonObject) -> JsonObject:
+        started.set()
+        try:
+            while not release.is_set():
+                with contextlib.suppress(asyncio.CancelledError):
+                    _ = await release.wait()
+            return {}
+        finally:
+            finished.set()
+
+    return run
+
+
+async def test_an_outside_cancel_after_a_stop_left_an_attempt_reports_it_once(
+    logged: Logged,
+) -> None:
+    log.configure(None)
+    started, renew_started, release, finished, stop = (
+        asyncio.Event(),
+        asyncio.Event(),
+        asyncio.Event(),
+        asyncio.Event(),
+        asyncio.Event(),
+    )
+    issued = _claim()
+    claims = FakeClaims(
+        _fake_database(_ignores_each_cancel(started, release, finished)),
+        leases=Leases(lease=1.0, renewal=0.005, retry=0.01),
+        on_claim=_claim_once(issued),
+        on_renew=_renew_until_released(renew_started, release),
+    )
+    worker_task = asyncio.get_running_loop().create_task(
+        work(claims, at_once=1, stop=stop, shutdown=Shutdown(drain=0.0, cancel=0.05))
+    )
+    _ = await started.wait()
+    _ = await renew_started.wait()
+    stop.set()
+    try:
+        lines = await _until_logged(logged, "attempt outlived cancel")
+        _ = worker_task.cancel()
+        done, _ = await asyncio.wait((worker_task,), timeout=2.0)
+    finally:
+        release.set()
+        _ = await finished.wait()
+    lines.extend(logged())
+
+    assert worker_task in done
+    assert _outlived(lines)["attempt outlived cancel"] == [issued.id]
 
 
 def _blocking_meters(release: threading.Event) -> _FakeMeters:

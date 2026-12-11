@@ -205,7 +205,7 @@ async def test_a_wait_for_a_cancel_with_no_bound_is_refused_before_any_cancel(
     try:
         with pytest.raises(ValueError, match="not a bound"):
             await cancelled_within([task], seconds)
-        assert not task.done()
+        assert task.cancelling() == 0
     finally:
         _ = task.cancel()
         _ = await asyncio.wait([task], timeout=1)
@@ -227,7 +227,8 @@ async def test_a_task_that_outlives_its_cancel_is_named_and_runs_on() -> None:
 
     try:
         with pytest.raises(OutlivedItsCancel, match="^the stuck task did not end") as outlived:
-            await cancelled_within([stuck, ends], 0.01)
+            async with asyncio.timeout(2):
+                await cancelled_within([stuck, ends], 0.01)
         assert outlived.value.still == {stuck}
         assert ends.cancelled()
         assert not stuck.done()

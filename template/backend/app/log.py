@@ -508,7 +508,7 @@ def attempt_outlived_cancel(*, kind: str, job: str, attempt: int, seconds: float
 
 def renewal_outlived_cancel(*, kind: str, job: str, attempt: int, seconds: float) -> None:
     """The lease renewal of attempt `attempt` of the job `job` of `kind` did not stop within
-    `seconds` of cancel. The attempt ends without it."""
+    `seconds` of its cancel. The worker does not wait for it."""
     _LOG.warning(
         "renewal outlived cancel",
         kind=kind,
