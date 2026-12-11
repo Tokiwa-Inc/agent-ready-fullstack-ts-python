@@ -23,6 +23,7 @@ from app.deployment import (
 from app.deps import resolved_principal
 from app.identity.shared import SENTINEL_TENANT, Principal, Unauthenticated
 from app.main import ROUTERS
+from app.pacing import yield_now
 from app.reads import PART, PATHS_AT_MOST
 from app.refusal import ApiError, GroupTooLarge
 from app.store import Database
@@ -231,6 +232,7 @@ async def test_a_group_runs_its_concurrency_of_parts_at_once(
     monkeypatch.setenv(READS_PART_CONCURRENCY_ENV, "2")
     running = 0
     most = 0
+    two_at_once = asyncio.Event()
     router = APIRouter()
 
     @router.get("/counted", openapi_extra=PART)
@@ -238,7 +240,11 @@ async def test_a_group_runs_its_concurrency_of_parts_at_once(
         nonlocal running, most
         running += 1
         most = max(most, running)
-        await elapse(0.02)
+        if running == 2:
+            two_at_once.set()
+        async with asyncio.timeout(5.0):
+            _ = await two_at_once.wait()
+        await yield_now()
         running -= 1
         return {"most": most}
 

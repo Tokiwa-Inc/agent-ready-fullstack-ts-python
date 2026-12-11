@@ -2,6 +2,7 @@
 `docs/adr/template/0027`."""
 
 import asyncio
+import contextlib
 import math
 import signal
 import threading
@@ -25,7 +26,7 @@ from app.store.pg import ConnectionRefused, PostgresDatabase
 from app.store.pg_jobs import JobClaims
 from app.telemetry import Meters
 from app.worker import Shutdown, serve, work
-from tests.clock import elapse
+from tests.clock import elapse, hold_the_thread
 from tests.conftest import Logged
 
 ONE_PROCESS: Final = Draws(instances=1, in_process={}, outside={})
@@ -196,6 +197,24 @@ class _FakeDatabase(PostgresDatabase):
         self.terminated = True
 
 
+class DrainSignals(FakeClaims):
+    """`FakeClaims` whose `LISTEN` sets `drain_began` when the stop cancels it, as the drain
+    begins."""
+
+    def __init__(
+        self, database: PostgresDatabase, *, on_claim: Callable[[], Awaitable[Claim | None]]
+    ) -> None:
+        super().__init__(database, on_claim=on_claim)
+        self.drain_began: asyncio.Event = asyncio.Event()
+
+    @override
+    async def listen(self, woken: Callable[[], None]) -> None:
+        try:
+            await super().listen(woken)
+        finally:
+            self.drain_began.set()
+
+
 def _claim() -> Claim:
     return Claim(
         id=str(uuid4()),
@@ -295,6 +314,16 @@ async def test_a_worker_whose_stop_is_already_set_claims_nothing() -> None:
     assert (claims.listened, claims.claims_asked) == (0, 0)
 
 
+async def _until_logged(logged: Logged, message: str) -> list[dict[str, Any]]:
+    """Each line logged until a line with `message`, within 5 s."""
+    lines: list[dict[str, Any]] = []
+    async with asyncio.timeout(5.0):
+        while not any(line["message"] == message for line in lines):
+            await elapse(0.01)
+            lines.extend(logged())
+    return lines
+
+
 async def _one_retention_round(
     ended_pages: tuple[int, ...], retention: Retention, logged: Logged
 ) -> tuple[FakeClaims, list[dict[str, Any]]]:
@@ -304,15 +333,11 @@ async def _one_retention_round(
     log.configure(None)
     claims = FakeClaims(_fake_database(noop), ended_pages=ended_pages)
     stop = asyncio.Event()
-    lines: list[dict[str, Any]] = []
     working = asyncio.get_running_loop().create_task(
         work(claims, at_once=1, stop=stop, shutdown=FAST_SHUTDOWN, retention=retention)
     )
     try:
-        async with asyncio.timeout(5.0):
-            while not any(line["message"] == "ended jobs deleted" for line in lines):
-                await elapse(0.01)
-                lines.extend(logged())
+        lines = await _until_logged(logged, "ended jobs deleted")
     finally:
         stop.set()
         await working
@@ -423,10 +448,10 @@ async def test_an_attempt_that_finishes_during_drain_commits_done() -> None:
         _ = await finish.wait()
         return {"ended": True}
 
-    claims = FakeClaims(_fake_database(handler), on_claim=_claim_once(issued))
+    claims = DrainSignals(_fake_database(handler), on_claim=_claim_once(issued))
 
     async def release_finish() -> None:
-        await elapse(0.02)
+        _ = await claims.drain_began.wait()
         finish.set()
 
     await _stop_after_start(
@@ -450,10 +475,10 @@ async def test_an_attempt_that_fails_during_drain_marks_again() -> None:
         _ = await finish.wait()
         raise RuntimeError("handler failed")
 
-    claims = FakeClaims(_fake_database(handler), on_claim=_claim_once(issued))
+    claims = DrainSignals(_fake_database(handler), on_claim=_claim_once(issued))
 
     async def release_finish() -> None:
-        await elapse(0.02)
+        _ = await claims.drain_began.wait()
         finish.set()
 
     await _stop_after_start(
@@ -581,6 +606,7 @@ def _hold_handler(
     finished: asyncio.Event,
     *,
     error: BaseException | None = None,
+    first_cancel: asyncio.Event | None = None,
 ) -> Callable[[str, JsonObject], Awaitable[JsonObject]]:
     async def run(_tenant_id: str, _input: JsonObject) -> JsonObject:
         started.set()
@@ -588,6 +614,8 @@ def _hold_handler(
             try:
                 _ = await asyncio.Event().wait()
             except asyncio.CancelledError as cancelled:
+                if first_cancel is not None:
+                    first_cancel.set()
                 _ = await release.wait()
                 if error is not None:
                     raise error from cancelled
@@ -599,7 +627,10 @@ def _hold_handler(
 
 
 async def _cancel_during_settle(
-    claims: FakeClaims, started: asyncio.Event, renew_started: asyncio.Event
+    claims: FakeClaims,
+    started: asyncio.Event,
+    renew_started: asyncio.Event,
+    first_cancel: asyncio.Event,
 ) -> None:
     loop = asyncio.get_running_loop()
     stop = asyncio.Event()
@@ -614,7 +645,7 @@ async def _cancel_during_settle(
     _ = await started.wait()
     _ = await renew_started.wait()
     stop.set()
-    await elapse(0.03)
+    _ = await first_cancel.wait()
     _ = worker_task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await worker_task
@@ -627,7 +658,7 @@ async def test_external_cancel_during_settle_aborts_renewer_cleanly() -> None:
         asyncio.Event(),
         asyncio.Event(),
     )
-    renew_cancelled = asyncio.Event()
+    renew_cancelled, first_cancel = asyncio.Event(), asyncio.Event()
     issued = _claim()
     loop = asyncio.get_running_loop()
     previous_handler = loop.get_exception_handler()
@@ -644,13 +675,13 @@ async def test_external_cancel_during_settle_aborts_renewer_cleanly() -> None:
             raise
 
     claims = FakeClaims(
-        _fake_database(_hold_handler(started, release, finished)),
+        _fake_database(_hold_handler(started, release, finished, first_cancel=first_cancel)),
         leases=Leases(lease=1.0, renewal=0.005, retry=0.01),
         on_claim=_claim_once(issued),
         on_renew=trap_renew,
     )
     try:
-        await _cancel_during_settle(claims, started, renew_started)
+        await _cancel_during_settle(claims, started, renew_started, first_cancel)
     finally:
         release.set()
         _ = await finished.wait()
@@ -659,6 +690,196 @@ async def test_external_cancel_during_settle_aborts_renewer_cleanly() -> None:
     assert renew_cancelled.is_set()
     assert claims.returned_claims == []
     assert loop_errors == []
+
+
+async def test_an_outside_cancel_in_a_stalled_drain_ends_work_within_the_cancel_bound(
+    logged: Logged,
+) -> None:
+    log.configure(None)
+    started, release, finished, stop = (
+        asyncio.Event(),
+        asyncio.Event(),
+        asyncio.Event(),
+        asyncio.Event(),
+    )
+    issued = _claim()
+    claims = DrainSignals(
+        _fake_database(_hold_handler(started, release, finished)), on_claim=_claim_once(issued)
+    )
+    worker_task = asyncio.get_running_loop().create_task(
+        work(
+            claims,
+            at_once=1,
+            stop=stop,
+            shutdown=Shutdown(drain=0.01, cancel=0.05, return_within=0.2, close=0.2),
+        )
+    )
+    _ = await started.wait()
+    stop.set()
+    _ = await claims.drain_began.wait()
+    hold_the_thread(0.06)
+    _ = worker_task.cancel()
+    try:
+        done, _ = await asyncio.wait((worker_task,), timeout=2.0)
+    finally:
+        release.set()
+        _ = await finished.wait()
+
+    assert worker_task in done
+    assert worker_task.cancelled()
+    assert [line["job"] for line in logged() if line["message"] == "attempt outlived cancel"] == [
+        issued.id
+    ]
+
+
+def _renew_until_released(
+    renew_started: asyncio.Event, release: asyncio.Event
+) -> Callable[[Claim], Awaitable[float | None]]:
+    async def renew(_claim: Claim) -> float:
+        renew_started.set()
+        try:
+            _ = await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            _ = await release.wait()
+            raise
+        return 0.0
+
+    return renew
+
+
+def _outlived(lines: list[dict[str, Any]]) -> dict[str, list[str]]:
+    return {
+        message: [line["job"] for line in lines if line["message"] == message]
+        for message in ("attempt outlived cancel", "renewal outlived cancel")
+    }
+
+
+async def test_an_outside_cancel_names_an_attempt_and_a_renewal_that_outlive_it(
+    logged: Logged,
+) -> None:
+    log.configure(None)
+    started, renew_started, release, finished = (
+        asyncio.Event(),
+        asyncio.Event(),
+        asyncio.Event(),
+        asyncio.Event(),
+    )
+    issued = _claim()
+    claims = FakeClaims(
+        _fake_database(_hold_handler(started, release, finished)),
+        leases=Leases(lease=1.0, renewal=0.005, retry=0.01),
+        on_claim=_claim_once(issued),
+        on_renew=_renew_until_released(renew_started, release),
+    )
+    worker_task = asyncio.get_running_loop().create_task(
+        work(claims, at_once=1, shutdown=Shutdown(cancel=0.05))
+    )
+    _ = await started.wait()
+    _ = await renew_started.wait()
+    _ = worker_task.cancel()
+    try:
+        done, _ = await asyncio.wait((worker_task,), timeout=2.0)
+    finally:
+        release.set()
+        _ = await finished.wait()
+
+    assert worker_task in done
+    assert worker_task.cancelled()
+    assert _outlived(logged()) == {
+        "attempt outlived cancel": [issued.id],
+        "renewal outlived cancel": [issued.id],
+    }
+
+
+async def test_a_graceful_stop_names_an_attempt_and_a_renewal_that_outlive_it(
+    logged: Logged,
+) -> None:
+    log.configure(None)
+    started, renew_started, release, finished, stop = (
+        asyncio.Event(),
+        asyncio.Event(),
+        asyncio.Event(),
+        asyncio.Event(),
+        asyncio.Event(),
+    )
+    issued = _claim()
+    claims = FakeClaims(
+        _fake_database(_hold_handler(started, release, finished)),
+        leases=Leases(lease=1.0, renewal=0.005, retry=0.01),
+        on_claim=_claim_once(issued),
+        on_renew=_renew_until_released(renew_started, release),
+    )
+    working = asyncio.get_running_loop().create_task(
+        work(claims, at_once=1, stop=stop, shutdown=FAST_SHUTDOWN)
+    )
+    _ = await started.wait()
+    _ = await renew_started.wait()
+    stop.set()
+    try:
+        async with asyncio.timeout(2.0):
+            await working
+    finally:
+        release.set()
+        _ = await finished.wait()
+
+    assert claims.returned_claims == []
+    assert _outlived(logged()) == {
+        "attempt outlived cancel": [issued.id],
+        "renewal outlived cancel": [issued.id],
+    }
+
+
+def _ignores_each_cancel(
+    started: asyncio.Event, release: asyncio.Event, finished: asyncio.Event
+) -> Callable[[str, JsonObject], Awaitable[JsonObject]]:
+    async def run(_tenant_id: str, _input: JsonObject) -> JsonObject:
+        started.set()
+        try:
+            while not release.is_set():
+                with contextlib.suppress(asyncio.CancelledError):
+                    _ = await release.wait()
+            return {}
+        finally:
+            finished.set()
+
+    return run
+
+
+async def test_an_outside_cancel_after_a_stop_left_an_attempt_reports_it_once(
+    logged: Logged,
+) -> None:
+    log.configure(None)
+    started, renew_started, release, finished, stop = (
+        asyncio.Event(),
+        asyncio.Event(),
+        asyncio.Event(),
+        asyncio.Event(),
+        asyncio.Event(),
+    )
+    issued = _claim()
+    claims = FakeClaims(
+        _fake_database(_ignores_each_cancel(started, release, finished)),
+        leases=Leases(lease=1.0, renewal=0.005, retry=0.01),
+        on_claim=_claim_once(issued),
+        on_renew=_renew_until_released(renew_started, release),
+    )
+    worker_task = asyncio.get_running_loop().create_task(
+        work(claims, at_once=1, stop=stop, shutdown=Shutdown(drain=0.0, cancel=0.05))
+    )
+    _ = await started.wait()
+    _ = await renew_started.wait()
+    stop.set()
+    try:
+        lines = await _until_logged(logged, "attempt outlived cancel")
+        _ = worker_task.cancel()
+        done, _ = await asyncio.wait((worker_task,), timeout=2.0)
+    finally:
+        release.set()
+        _ = await finished.wait()
+    lines.extend(logged())
+
+    assert worker_task in done
+    assert _outlived(lines)["attempt outlived cancel"] == [issued.id]
 
 
 def _blocking_meters(release: threading.Event) -> _FakeMeters:
@@ -895,9 +1116,9 @@ async def test_stuck_attempt_raising_lease_lost_later_logs_lease_lost(logged: Lo
     finally:
         release.set()
         _ = await finished.wait()
-        await elapse(0.01)
+    lines = await _until_logged(logged, "lease lost")
 
-    assert [line["job"] for line in logged() if line["message"] == "lease lost"] == [issued.id]
+    assert [line["job"] for line in lines if line["message"] == "lease lost"] == [issued.id]
 
 
 async def test_external_cancel_when_renewer_fails_logs_job_failed(logged: Logged) -> None:
@@ -909,6 +1130,7 @@ async def test_external_cancel_when_renewer_fails_logs_job_failed(logged: Logged
         asyncio.Event(),
     )
     issued = _claim()
+    first_cancel = asyncio.Event()
 
     async def fail_renew_on_cancel(_claim: Claim) -> float:
         renew_started.set()
@@ -919,13 +1141,13 @@ async def test_external_cancel_when_renewer_fails_logs_job_failed(logged: Logged
             raise RuntimeError("late renewer failure") from cancelled
 
     claims = FakeClaims(
-        _fake_database(_hold_handler(started, release, finished)),
+        _fake_database(_hold_handler(started, release, finished, first_cancel=first_cancel)),
         leases=Leases(lease=1.0, renewal=0.005, retry=0.01),
         on_claim=_claim_once(issued),
         on_renew=fail_renew_on_cancel,
     )
     try:
-        await _cancel_during_settle(claims, started, renew_started)
+        await _cancel_during_settle(claims, started, renew_started, first_cancel)
     finally:
         release.set()
         _ = await finished.wait()

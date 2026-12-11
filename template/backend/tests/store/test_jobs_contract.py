@@ -12,14 +12,16 @@ from app.audit_events import acting_as
 from app.identity.shared import SENTINEL_TENANT
 from app.models import JsonObject
 from app.pacing import yield_now
-from app.store import Jobs
+from app.store import Jobs, memory as memory_substrate
 from app.store.jobs import AskedAgainWithAnotherInput, Handler, Kinds
 from app.store.memory import (
     LONGEST_CHAIN,
     JobsStillAsking,
+    JobsStillRunning,
     MemoryDatabase,
     UsedFromAnotherEventLoop,
 )
+from app.waits import OutlivedItsCancel
 from tests.jobs_contract import ASKER, Finish, JobsContract, contract_kinds
 
 
@@ -183,6 +185,58 @@ def _waiting_kinds(
         return {**contract_kinds(database), "waits": Handler(JsonObject, waits)}
 
     return kinds
+
+
+def _holding_kinds(release: asyncio.Event) -> Callable[[MemoryDatabase], Kinds]:
+    def kinds(database: MemoryDatabase) -> Kinds:
+        async def holds(_tenant_id: str, _input: JsonObject) -> JsonObject:
+            try:
+                _ = await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                _ = await release.wait()
+            return {}
+
+        return {**contract_kinds(database), "holds": Handler(JsonObject, holds)}
+
+    return kinds
+
+
+async def _holding(release: asyncio.Event) -> MemoryDatabase:
+    memory = MemoryDatabase(seed_tenant=SENTINEL_TENANT, kinds=_holding_kinds(release))
+    with acting_as(ASKER):
+        _ = await memory.jobs(SENTINEL_TENANT).ask("holds", {})
+    await yield_now()
+    return memory
+
+
+async def test_drained_names_a_job_that_does_not_end_within_its_bound(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(memory_substrate, "DRAINED_WITHIN_SECONDS", 0.01)
+    release = asyncio.Event()
+    memory = await _holding(release)
+    try:
+        with pytest.raises(JobsStillRunning, match="^job holds did not end"):
+            async with asyncio.timeout(2):
+                await memory.drained()
+    finally:
+        release.set()
+        await memory.close()
+
+
+async def test_close_names_a_job_that_outlives_its_cancel(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(memory_substrate, "CANCELLED_WITHIN_SECONDS", 0.01)
+    release = asyncio.Event()
+    memory = await _holding(release)
+    try:
+        with pytest.raises(OutlivedItsCancel, match="^job holds did not end"):
+            async with asyncio.timeout(2):
+                await memory.close()
+    finally:
+        release.set()
+        await memory.close()
 
 
 async def test_a_held_job_stays_pending_until_drained_and_takes_asks_once_per_its_key() -> None:
