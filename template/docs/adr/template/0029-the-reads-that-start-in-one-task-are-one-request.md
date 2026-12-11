@@ -65,8 +65,15 @@ nearly every screen read in one group, its largest screen 19 reads in one.
   left once more, alone, in the same call, and never while a `Retry-After` holds. It is the same
   read under 0024. This is the one retry of a read that reached the server. `readsOf` counts the
   second request, so a part that always leaves fails its budget.
-- **A part that raises fails its group.** The error passes out of `/reads`, which answers `500`,
-  and each part's call throws that `500`.
+- **A part that raises answers its own `500` in its group.** The app's server-error handling
+  sends the part the `500` that it sends alone, with the same body, and then raises the error
+  again. `/reads` catches that error at the part, answers the part with the `500`, and writes the
+  ERROR line `part failed`, which names the route and holds the traceback. The other parts answer,
+  and the group answers `200`. Only that part's call throws the `500`, and the client sends it no
+  second time. An error after any other response of a part still fails the group, and a
+  cancellation passes through. The edge counts no `5xx` for that part, as it counts none for a
+  part's `503` or `401`. A deployment that alerts on `5xx` at its edge also alerts on
+  `part failed`.
 - **The project sets the numbers, and a deployment may replace each one.** `LIMITS` in
   `app/read_limits.py` is the project's list, as
   [0015](0015-the-template-owns-the-mechanism-and-the-project-owns-its-list.md) says. The
@@ -122,6 +129,13 @@ nearly every screen read in one group, its largest screen 19 reads in one.
   separate requests, and holds a quarter of their connections.
 - **A part over its bound fails.** A read that is slow under load then draws an error where it
   drew a slow screen before.
+- **A part that raises fails its group.** Each part's call then throws the `500` of `/reads`.
+  The template shipped this until 0.150.0. In a project generated from this template, a route
+  whose read raised on Postgres was a part of every first draw. Each screen drew its failure for
+  3 h 11 min, where only the one section that read that route needed to.
+- **A part that raises leaves its group, and the client sends it again alone.** The edge then
+  counts the `500` of the second request. But the client retries no other `500`, a failure under
+  load runs its query twice, and each draw with that part sends one more request.
 - **A refusal for a path that is not a part, or for a group over the cap.** The client would need
   the cap and the list of parts of the server it talks to. A tab that runs an old bundle
   ([0025](0025-a-tab-learns-of-a-new-build-and-reloads-at-the-next-navigation.md)) has an old

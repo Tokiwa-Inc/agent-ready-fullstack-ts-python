@@ -186,6 +186,13 @@ def part_left(*, route: str | None, reason: str, parts: int) -> None:
     _LOG.info("part left its group", route=route, reason=reason, parts=parts)
 
 
+def part_failed(*, route: str, error: BaseException) -> None:
+    """A part of one `GET /reads` at the route template `route` raised `error`, and answered `500`
+    in its group. The group answers `200`, so a count of `5xx` at the edge does not count it. The
+    traceback goes whole into `exception`."""
+    _LOG.error("part failed", route=route, exc_info=error)
+
+
 def unknown_read(location: str, kind: str, path: str) -> None:
     """A read from storage at `location` kept a value of an open type that this build does not
     know: a later build wrote it, or the row is wrong. `kind` is `value` or `variant`, and `path`

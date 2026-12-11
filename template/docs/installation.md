@@ -1635,6 +1635,14 @@ What to expect, because it is not all free:
     worker stops. Drop it, or give it `ON DELETE CASCADE` or `ON DELETE SET NULL`.
   [adr/template/0027](adr/template/0027-work-that-outlives-its-request-is-a-job-that-a-worker-process-claims.md) says why.
 
+- **From 0.150.0 a part of `GET /reads` that raises answers its own `500` in its group.** The
+  other parts answer, and the group answers `200`. The ERROR line `part failed` names the route
+  and holds the traceback.
+  - If you alert on `5xx` at the edge, also alert on `part failed`. The edge does not count the
+    `500` of a part.
+  - A test that expects a part that raises to fail its group now gets that part's `500`.
+  [adr/template/0029](adr/template/0029-the-reads-that-start-in-one-task-are-one-request.md) says why.
+
 **If you deleted an entry from `ddl.py`, read this before updating.** Deleting one used to be
 silent. It is not any more: every database that applied that entry reports a key your build no
 longer carries. The `serving` log line names the key, and `make schema` refuses to forget it.
