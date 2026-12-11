@@ -213,6 +213,11 @@ again alone. The line `part left its group` names the route, the reason and the 
 part that left on its bound writes `request cancelled`. Many such lines for one route mean that
 the route is slow. A line with no route names paths that are not parts, or parts past the most
 parts.
+
+A part that raises answers `500` in its group, and the group answers `200`. The ERROR line
+`part failed` names the route and holds the traceback. The edge counts no `5xx` for that part, as
+it counts none for a part's `503` or `401`. If you alert on `5xx` at the edge, make a log-based
+metric that counts `part failed`, and alert on it too.
 [adr/template/0029](adr/template/0029-the-reads-that-start-in-one-task-are-one-request.md) says
 why.
 

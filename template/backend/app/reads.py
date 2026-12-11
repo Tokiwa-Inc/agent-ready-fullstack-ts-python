@@ -22,6 +22,9 @@ path, or an empty string for a path whose caller holds none. A part gets its val
 **A part that cannot answer in its group leaves it**, and the client sends it again, alone: a part
 past `part_bound_seconds`, a path that is not a part, a part past `max_parts`, and a part whose
 answer does not fit under the ceiling of the response. `part left its group` names each one.
+
+**A part that raises answers the `500` it answers alone**, in its group, and the group answers
+`200`. `part failed` names its route and holds the traceback.
 """
 
 import asyncio
@@ -121,8 +124,8 @@ async def answer(request: Request, paths: Sequence[str], versions: Sequence[str]
     """The answer of each part `paths` names, in their order, under the ceiling of the response.
     Each part gets the validator at its index in `versions` as its `If-None-Match`. Raises
     `VersionsUnmatched` when `versions` is neither empty nor as long as `paths`.
-    A part that raises fails the group. Sends each `set-cookie` of each part that answered as a
-    header of the group, in order. Writes one `part left its group` line for each route and
+    A part that raises answers the `500` that the app sends for it alone, and writes `part failed`.
+    Sends each `set-cookie` of each part that answered as a header of the group, in order. Writes one `part left its group` line for each route and
     reason of the parts that left. Raises `GroupTooLarge` when the ceiling cannot name each path
     as a part that left."""
     if versions and len(versions) != len(paths):
@@ -174,10 +177,12 @@ async def _part(
             async with bound:
                 with waits.in_a_part():
                     await request.app(scope, _no_body, held.send)
-        except TimeoutError:
-            if not bound.expired():
+        except Exception as failed:
+            if isinstance(failed, TimeoutError) and bound.expired():
+                return _Outcome(_left("timed out"), route)
+            if not held.failed_whole():
                 raise
-            return _Outcome(_left("timed out"), route)
+            log.part_failed(route=route, error=failed)
     return _Outcome(held.answered(), route, tuple(held.cookies))
 
 
@@ -247,6 +252,11 @@ class _Held:
         elif message["type"] == "http.response.body":
             self._body.extend(message.get("body", b""))
             self._complete = not message.get("more_body", False)
+
+    def failed_whole(self) -> bool:
+        """Whether the part sent a whole `500`: what the app's server-error handling sends before
+        it raises the error again."""
+        return self._status == 500 and self._complete
 
     def answered(self) -> AnsweredPart:
         if self._status is None or not self._complete:

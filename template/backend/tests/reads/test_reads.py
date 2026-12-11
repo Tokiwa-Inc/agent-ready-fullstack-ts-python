@@ -3,11 +3,13 @@ answer in its group leaves it. `docs/adr/template/0029`."""
 
 import asyncio
 from pathlib import Path
-from typing import Any, final
+from typing import Any, final, override
 
 import pytest
 from fastapi import APIRouter, Depends, Response
+from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
+from starlette.types import Receive, Scope, Send
 
 from app import serve
 from app.deployment import (
@@ -26,6 +28,7 @@ from app.refusal import ApiError, GroupTooLarge
 from app.store import Database
 from app.waits import PartWaitsOutside, waiting
 from tests.clock import elapse
+from tests.conftest import Logged
 from tests.pages import every_event
 from tests.routed import assembled, routed
 
@@ -112,6 +115,34 @@ def slow_router(seconds: float, *, wait_outside: bool = False) -> APIRouter:
         return {"slow": "answered"}
 
     return router
+
+
+def failing_router() -> APIRouter:
+    router = APIRouter()
+
+    @router.get("/broken", openapi_extra=PART)
+    async def broken() -> dict[str, str]:
+        raise LookupError("a field this build does not know")
+
+    @router.get("/broken-wait", openapi_extra=PART)
+    async def broken_wait() -> dict[str, str]:
+        raise TimeoutError("a wait of the route's own")
+
+    @router.get("/broken-after", openapi_extra=PART)
+    async def broken_after() -> Response:
+        return RaisesOnceSent({"answered": "before it raised"})
+
+    return router
+
+
+class RaisesOnceSent(JSONResponse):
+    @override
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        await super().__call__(scope, receive, send)
+        raise LookupError("raised after the answer was sent")
+
+
+FAILING = failing_router()
 
 
 async def test_each_part_answers_in_order_as_its_route_answers_alone(database: Database) -> None:
@@ -247,17 +278,64 @@ async def test_each_part_presents_the_credential_of_its_group(database: Database
     assert parts[0]["headers"]["www-authenticate"] == "Bearer"
 
 
-async def test_a_part_that_waits_outside_the_database_fails_its_group(
-    database: Database,
+async def test_a_part_that_raises_answers_its_500_alone_and_each_other_part_answers(
+    database: Database, logged: Logged
+) -> None:
+    app = await asyncio.to_thread(assembled, *ROUTERS, WIDGETS, FAILING, database=database)
+
+    parts = await asyncio.to_thread(
+        parts_of, TestClient(app), "/widgets", "/broken", "/widgets/one"
+    )
+    [line] = [one for one in logged() if one["message"] == "part failed"]
+    alone = await asyncio.to_thread(TestClient(app, raise_server_exceptions=False).get, "/broken")
+
+    assert [part["status"] for part in parts] == [200, 500, 200]
+    assert (parts[1]["body"], parts[1]["headers"]["content-type"]) == (
+        alone.text,
+        alone.headers["content-type"],
+    )
+    assert alone.status_code == 500
+    assert (line["severity"], line["route"]) == ("ERROR", "/broken")
+    assert "LookupError: a field this build does not know" in line["exception"]
+
+
+async def test_a_part_whose_route_raises_its_own_timeout_answers_500_and_stays(
+    database: Database, logged: Logged
+) -> None:
+    app = await asyncio.to_thread(assembled, *ROUTERS, WIDGETS, FAILING, database=database)
+
+    parts = await asyncio.to_thread(parts_of, TestClient(app), "/broken-wait", "/widgets")
+
+    assert [(part["kind"], part["status"]) for part in parts] == [
+        ("answered", 500),
+        ("answered", 200),
+    ]
+    [line] = [one for one in logged() if one["message"] == "part failed"]
+    assert line["route"] == "/broken-wait"
+
+
+async def test_a_part_that_raises_after_its_answer_fails_its_group(database: Database) -> None:
+    app = await asyncio.to_thread(assembled, *ROUTERS, WIDGETS, FAILING, database=database)
+
+    with pytest.raises(ExceptionGroup) as failed:
+        await asyncio.to_thread(parts_of, TestClient(app), "/widgets", "/broken-after")
+
+    assert failed.value.subgroup(LookupError) is not None
+
+
+async def test_a_part_that_waits_outside_the_database_answers_500_and_names_the_wait(
+    database: Database, logged: Logged
 ) -> None:
     app = await asyncio.to_thread(
         assembled, *ROUTERS, WIDGETS, slow_router(0.01, wait_outside=True), database=database
     )
 
-    with pytest.raises(ExceptionGroup) as failed:
-        await asyncio.to_thread(parts_of, TestClient(app), "/widgets", "/slow")
+    parts = await asyncio.to_thread(parts_of, TestClient(app), "/widgets", "/slow")
 
-    assert failed.value.subgroup(PartWaitsOutside) is not None
+    assert [part["status"] for part in parts] == [200, 500]
+    [line] = [one for one in logged() if one["message"] == "part failed"]
+    assert line["route"] == "/slow"
+    assert PartWaitsOutside.__name__ in line["exception"]
 
 
 async def test_a_part_whose_answer_does_not_fit_the_ceiling_leaves_its_group(

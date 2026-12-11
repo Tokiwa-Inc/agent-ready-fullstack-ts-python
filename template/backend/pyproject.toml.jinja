@@ -217,6 +217,12 @@ ignore = [
 # outcome names it, so nothing is swallowed. Narrowing the except would mean naming every error
 # every handler might raise.
 "app/store/jobs.py" = ["BLE001"]
+# A part of `GET /reads` is a request of its own, and any error its route raises is a `500`
+# that the app has already sent for it. The part answers that `500` in its group and
+# `part failed` holds the traceback, so nothing is swallowed. An error after any other
+# response still fails the group. Narrowing the except would mean naming every error every
+# part route might raise.
+"app/reads.py" = ["BLE001"]
 # A test asserts, and holds fixture credentials for a database it starts and drops.
 "tests/**" = ["S101", "S105"]
 # The one module that writes the log, and the tests that read it.
