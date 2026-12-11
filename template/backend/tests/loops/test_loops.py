@@ -10,7 +10,6 @@ import pytest
 
 from app.loops import rounds
 from app.store import DatabaseUnavailable
-from tests.clock import elapse
 from tests.conftest import Logged
 
 RETRY_AFTER: Final = 1
@@ -76,15 +75,21 @@ async def test_a_loop_stops_waiting_for_the_database_when_stop_is_set(
     long_retry = DatabaseUnavailable("the connection ended", retry_after=30)
     long_retry.__cause__ = ConnectionResetError("the server closed the socket")
     each_round, started = scripted([long_retry])
-    stop = asyncio.Event()
+    stop, ran = asyncio.Event(), asyncio.Event()
+
+    async def round_that_signals() -> None:
+        try:
+            await each_round()
+        finally:
+            ran.set()
 
     async def trigger_stop() -> None:
-        await elapse(0.05)
+        _ = await ran.wait()
         stop.set()
 
     began = time.monotonic()
     async with asyncio.TaskGroup() as group:
-        _ = group.create_task(rounds("a loop", each_round, stop=stop))
+        _ = group.create_task(rounds("a loop", round_that_signals, stop=stop))
         _ = group.create_task(trigger_stop())
 
     assert len(started) == 1

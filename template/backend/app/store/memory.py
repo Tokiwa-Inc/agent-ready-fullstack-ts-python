@@ -57,10 +57,19 @@ from app.store.jobs import (
     refuse_another_tenant,
 )
 from app.store.migrate import known_version
+from app.waits import CANCELLED_WITHIN_SECONDS, cancelled_within
 
 LONGEST_CHAIN: Final = 8
 """The most jobs in a chain that `MemoryDatabase.drained` waits for. In a chain, a job asks the
 next job."""
+
+
+DRAINED_WITHIN_SECONDS: Final = 30.0
+"""The longest `MemoryDatabase.drained` waits for the jobs of one link of a chain to end."""
+
+
+class JobsStillRunning(RuntimeError):
+    """Jobs did not end within `DRAINED_WITHIN_SECONDS` of a wait in `MemoryDatabase.drained`."""
 
 
 class JobsStillAsking(RuntimeError):
@@ -353,7 +362,8 @@ class MemoryDatabase:
     async def drained(self) -> None:
         """Wait until every job this substrate started or held has ended, the jobs those asked
         included. Raises `JobsStillAsking` when jobs still remain after a chain of `LONGEST_CHAIN`
-        jobs, as a job that asks itself again does. Raises `UsedFromAnotherEventLoop` on a second
+        jobs, as a job that asks itself again does, and `JobsStillRunning` when the jobs of one
+        link do not end within `DRAINED_WITHIN_SECONDS`. Raises `UsedFromAnotherEventLoop` on a second
         event loop."""
         loop = self.on_its_loop()
         for _ in range(LONGEST_CHAIN):
@@ -361,7 +371,13 @@ class MemoryDatabase:
             running = [one for one in self._running if not one.done()]
             if not running:
                 return
-            _ = await asyncio.wait(running)
+            _, still = await asyncio.wait(running, timeout=DRAINED_WITHIN_SECONDS)
+            if still:
+                raise JobsStillRunning(
+                    f"{', '.join(sorted(task.get_name() for task in still))} did not end within "
+                    f"{DRAINED_WITHIN_SECONDS} s. A job that waits on nothing it is given never "
+                    f"ends."
+                )
             for task in running:
                 _ = task.result()
         still = self._still_asking()
@@ -426,12 +442,9 @@ class MemoryDatabase:
 
     async def close(self) -> None:
         """Cancel each job that still runs, and wait until each has ended. Drop held jobs that
-        have not started, and clear their `once_per` keys. Raises `UsedFromAnotherEventLoop` on a
-        second event loop."""
+        have not started, and clear their `once_per` keys. Raises `OutlivedItsCancel`, which names
+        each job that did not end within `CANCELLED_WITHIN_SECONDS` of its cancel, and
+        `UsedFromAnotherEventLoop` on a second event loop."""
         _ = self.on_its_loop()
         self._drop_held()
-        running = list(self._running)
-        for task in running:
-            _ = task.cancel()
-        if running:
-            _ = await asyncio.wait(running)
+        await cancelled_within(list(self._running), CANCELLED_WITHIN_SECONDS)

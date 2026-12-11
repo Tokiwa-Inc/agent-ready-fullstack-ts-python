@@ -17,7 +17,7 @@ connection back: it runs in the caller's unit. `docs/adr/template/0034`.
 
 import asyncio
 import math
-from collections.abc import AsyncGenerator, Callable, Coroutine, Generator
+from collections.abc import AsyncGenerator, Callable, Collection, Coroutine, Generator
 from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar, copy_context
 from dataclasses import dataclass
@@ -63,7 +63,19 @@ class WaitTimedOut(TimeoutError):
     """A wait that `waiting` bounds did not end within its bound."""
 
 
-class BesideOutlivedItsCancel(RuntimeError):
+class OutlivedItsCancel(RuntimeError):
+    """Tasks that `cancelled_within` cancelled did not end within its bound. `still` holds each
+    one, and each one runs on."""
+
+    def __init__(self, still: Collection[asyncio.Task[Any]], seconds: float) -> None:
+        self.still: Final = frozenset(still)
+        super().__init__(
+            f"{', '.join(sorted(task.get_name() for task in still))} did not end within "
+            f"{seconds} s of the cancel. Let a cancel end the work."
+        )
+
+
+class BesideOutlivedItsCancel(OutlivedItsCancel):
     """Work beside the requests, or shared work, did not end within `CANCELLED_WITHIN_SECONDS` of
     its cancel."""
 
@@ -265,22 +277,35 @@ class SharedWork[K, T]:
             del self._runs[key]
 
 
+async def cancelled_within(tasks: Collection[asyncio.Task[Any]], seconds: float) -> None:
+    """Cancel each of `tasks` that still runs, and wait at most `seconds` until each has ended.
+    This is the one way to wait for a task that a cancel ends. Raises `OutlivedItsCancel`, which
+    names each task that did not end. The caller owns each such task: report it, and leave it a
+    done callback for what it does after the bound. Raises `ValueError` on a bound that is not a
+    positive number of seconds."""
+    if not 0 < seconds < math.inf:
+        raise ValueError(f"a wait for a cancel is bounded by {seconds} s, which is not a bound")
+    running = [task for task in tasks if not task.done()]
+    for task in running:
+        _ = task.cancel()
+    if not running:
+        return
+    _, still = await asyncio.wait(running, timeout=seconds)
+    if still:
+        raise OutlivedItsCancel(still, seconds)
+
+
 async def cancel_beside() -> None:
     """Cancel each task that `beside` or `SharedWork` started on this loop and that still runs,
     and wait until every one has ended. Raises `BesideOutlivedItsCancel`, which names each task
     that did not end within `CANCELLED_WITHIN_SECONDS`."""
     loop = asyncio.get_running_loop()
-    running = [task for task in _STARTED if task.get_loop() is loop]
-    for task in running:
-        _ = task.cancel()
-    if not running:
-        return
-    _, still = await asyncio.wait(running, timeout=CANCELLED_WITHIN_SECONDS)
-    if still:
-        raise BesideOutlivedItsCancel(
-            f"{', '.join(sorted(task.get_name() for task in still))} did not end within "
-            f"{CANCELLED_WITHIN_SECONDS} s of the cancel. Let a cancel end the work."
+    try:
+        await cancelled_within(
+            [task for task in _STARTED if task.get_loop() is loop], CANCELLED_WITHIN_SECONDS
         )
+    except OutlivedItsCancel as outlived:
+        raise BesideOutlivedItsCancel(outlived.still, CANCELLED_WITHIN_SECONDS) from None
 
 
 def _started[T](
