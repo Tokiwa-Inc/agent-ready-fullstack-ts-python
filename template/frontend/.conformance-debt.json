@@ -1,7 +1,9 @@
 {
   "rules": [
+    "arbitrary-geometry",
     "arbitrary-spacing",
     "arbitrary-type",
+    "control-outside-a-primitive",
     "effect-data",
     "effect-input",
     "effect-mutation",
@@ -10,6 +12,7 @@
     "exported-function-expression",
     "filename-export",
     "handler-on-a-non-interactive-element",
+    "inline-presentation-style",
     "inline-type-declaration",
     "magic-presentation-prop",
     "named-colour",
@@ -20,11 +23,13 @@
     "raw-stroke",
     "raw-type-declaration",
     "react-compiler",
+    "scroll-or-viewport-outside-a-primitive",
     "server-event-outside-a-stream",
     "spacing-off-the-scale",
     "surface-outside-a-primitive",
     "text-outside-a-role",
-    "token-alpha"
+    "token-alpha",
+    "z-index-outside-a-primitive"
   ],
   "files": {}
 }

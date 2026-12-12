@@ -1658,6 +1658,16 @@ What to expect, because it is not all free:
   - A test must not order two concurrent steps with `elapse`. Wait on an event the other step
     sets.
 
+- **From 0.152.0 raw controls, scroll containers, literal geometry, ad-hoc z-index and inline
+  presentation styles belong in primitives.** Five rules are new in `devtools/composition.mjs`:
+  `control-outside-a-primitive`, `scroll-or-viewport-outside-a-primitive`, `arbitrary-geometry`,
+  `z-index-outside-a-primitive` and `inline-presentation-style`. After the update:
+  - Run `pnpm -C frontend conformance:record` once, even when `pnpm conformance` passes, and
+    commit `frontend/.conformance-debt.json`.
+  - Add any custom shell or primitive path to `conformance.primitives` in `frontend/package.json`
+    so screens keep using shared layout and control primitives.
+  - Take the template's bullets in `AGENTS.md` and `docs/frontend.md`.
+
 **If you deleted an entry from `ddl.py`, read this before updating.** Deleting one used to be
 silent. It is not any more: every database that applied that entry reports a key your build no
 longer carries. The `serving` log line names the key, and `make schema` refuses to forget it.

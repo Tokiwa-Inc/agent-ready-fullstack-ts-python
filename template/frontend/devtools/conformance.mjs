@@ -25,8 +25,8 @@ const USAGE = `usage: node devtools/conformance.mjs <paths...> [options]
   --exclude <pattern>   skip a path; repeatable, and trailing /** is optional
   --allow <text>        permit one exact match; repeatable
   --theme-file <path>   a file allowed to define the theme; repeatable
-  --primitive <pattern> a path whose code may set its own text, radius and shadow, and use a
-                        raw <button> or <input>; repeatable
+  --primitive <pattern> a path whose code may own its text, surface, layout, layering,
+                        inline styles and raw controls; repeatable
   --debt <file>         the conformance debt: the findings each file may keep, by rule
   --tighten             lower each count the tree no longer needs, and name each rule
                         that finds nothing
