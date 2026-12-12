@@ -437,9 +437,10 @@ _Avoid_: baseline (a baseline is recorded again), allowlist, waiver.
 
 **Primitive**:
 A component of the project's own that owns how a control or a surface looks: a button, a field,
-a card. `conformance.primitives` names the folders of the primitives. A primitive may set its
-own text, radius and shadow and use a raw `<button>` or `<input>`, and is held to the theme like
-any other code.
+a card. `conformance.primitives` names the folders of the primitives. A primitive may own its
+text, surface, layout geometry, scroll or viewport bounds, `z-index`, inline styles and raw
+controls (`<button>`, `<input>`, `<select>`, `<textarea>`, `<dialog>`, `<table>`). It is held
+to the theme like any other code.
 _Avoid_: vendored component (shadcn writes those into `src/components/ui/`, and the conformance
 and comment gates skip them), base component, atom.
 

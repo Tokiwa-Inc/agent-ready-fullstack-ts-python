@@ -21,14 +21,19 @@ const OFFENDING_MARKUP = [
   "      <p style={{ fontSize: 13, color: 'rgb(1,2,3)' }}>{items.length}</p>",
   "      <p>{save.error?.message}{e.message}{failedWrite!.message}</p>",
   "      <button className='rounded-lg text-sm gap-7'>add</button>",
+  "      <div className='h-screen w-[240px] z-50'>",
+  "        <select><option>a</option></select>",
+  "      </div>",
   "    </div>",
   "  );",
   "}",
 ];
 
 const OFFENDING_RULES = [
+  "arbitrary-geometry",
   "arbitrary-spacing",
   "arbitrary-type",
+  "control-outside-a-primitive",
   "effect-data",
   "effect-input",
   "effect-mutation",
@@ -36,6 +41,7 @@ const OFFENDING_RULES = [
   "error-message-on-a-screen",
   "exported-function-expression",
   "filename-export",
+  "inline-presentation-style",
   "inline-type-declaration",
   "magic-presentation-prop",
   "named-colour",
@@ -43,11 +49,13 @@ const OFFENDING_RULES = [
   "query-invalidation",
   "raw-colour",
   "raw-stroke",
+  "scroll-or-viewport-outside-a-primitive",
   "server-event-outside-a-stream",
   "spacing-off-the-scale",
   "surface-outside-a-primitive",
   "text-outside-a-role",
   "token-alpha",
+  "z-index-outside-a-primitive",
 ];
 
 const OFFENDING_STYLESHEET = [
@@ -97,7 +105,7 @@ const CLEAN = [
   "    return () => window.removeEventListener('resize', onResize);",
   "  }, [onResize]);",
   "  return (",
-  "    <div className='w-[240px] max-w-[65ch] min-h-[200px] p-4'>",
+  "    <div className='w-[var(--sidebar-width)] max-w-[var(--measure)] p-4'>",
   "      <p className='text-left text-ellipsis border-t-border'>{fontSize}</p>",
   "      <p title='error.message'>{note.message}</p>",
   "      <svg className='stroke-muted-foreground stroke-[length:var(--icon-stroke)]'>",

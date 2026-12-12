@@ -11,7 +11,8 @@ fails the build, so the standard holds without anyone remembering it. The aim is
 | Category | What must hold | Enforced by |
 |---|---|---|
 | **Colour** | every colour resolves through the theme — no literals, no fixed palette steps, no opacity modifier on a token | `conformance.mjs` |
-| **Spacing and padding** | padding, margin and gap come from the scale. Sizing is exempt — there is no token for how wide a sidebar is | `conformance.mjs` |
+| **Spacing and padding** | padding, margin and gap come from the scale; bracketed sizing and grid tracks outside primitives read a theme variable | `conformance.mjs` |
+| **Layout and controls** | viewport locks, scroll containers, ad-hoc `z-index`, inline presentation styles and raw controls stay inside primitives | `conformance.mjs` |
 | **Type and fonts** | size, family, leading and tracking are declared in `@theme` and reached through a utility | `conformance.mjs` |
 | **Icon weight** | one stroke token decides it, never the call site | `conformance.mjs` |
 | **Data fetching** | server state comes from TanStack Query. An effect that fetches is refused; effects that subscribe, listen or touch the DOM are untouched | `conformance.mjs` |
@@ -28,8 +29,9 @@ error states the rest of the UI is written against.
 
 Measured across bulletproof-react, documenso, shadcn-ui and excalidraw, the cost is small: the
 colour rules found three instances in total, and arbitrary spacing appears in 0% to 0.6% of
-component files. Sizing arbitraries outnumber spacing ones thirty to one, which is why sizing is
-exempt — a rule that fires on correct Tailwind gets deleted. The opacity rule is the expensive
+component files. Sizing arbitraries outnumber spacing ones thirty to one, which is why bare
+scale sizing passes everywhere while bracketed sizing and grid tracks outside primitives require a
+theme variable instead of a fixed pixel count. The opacity rule is the expensive
 one, and the figure turns on directory layout rather than code quality: 1.2% to 6.1% of files
 with vendored UI excluded, 4.8% to 8.9% over every file. This template earns the low end because
 `components.json` pins the `ui` alias to the path `conformance.exclude` names.
