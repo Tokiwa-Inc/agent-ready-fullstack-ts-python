@@ -1779,7 +1779,7 @@ export function Good({ onResize, fontSize }: Props) {
     return () => window.removeEventListener("resize", onResize);
   }, [onResize]);
   return (
-    <div className="w-[240px] max-w-[65ch] min-h-[200px] gap-[--spacing(var(--gap))] p-4">
+    <div className="w-[var(--sidebar-width)] max-w-[var(--measure)] gap-[--spacing(var(--gap))] p-4">
       <p className="text-muted-foreground bg-card/(--wash) border-t-border text-left text-ellipsis">
         converted-to-black, then back-to-white, text-on-black, at {fontSize}
       </p>
@@ -1819,14 +1819,25 @@ export function Copied({ items }: { items: string[] }) {
 }
 BAD
 
+cat >"$CONF/bad/layout.tsx" <<'BAD'
+export function Layout() {
+  return (
+    <div className="h-screen w-[240px] z-50" style={{ background: "var(--card)" }}>
+      <select><option>a</option></select>
+    </div>
+  );
+}
+BAD
+
 conformance_output="$(conformance "$CONF/bad" 2>&1 || true)"
 for rule in raw-colour palette-utility named-colour token-alpha arbitrary-spacing \
-            arbitrary-type raw-type-declaration inline-type-declaration raw-stroke \
-            magic-presentation-prop effect-data exported-function-expression \
-            filename-export query-invalidation text-outside-a-role \
-            element-outside-a-primitive surface-outside-a-primitive \
-            react-compiler handler-on-a-non-interactive-element query-result-rest \
-            error-message-on-a-screen; do
+            arbitrary-geometry arbitrary-type raw-type-declaration inline-type-declaration \
+            inline-presentation-style raw-stroke magic-presentation-prop effect-data \
+            exported-function-expression filename-export query-invalidation \
+            text-outside-a-role element-outside-a-primitive control-outside-a-primitive \
+            surface-outside-a-primitive scroll-or-viewport-outside-a-primitive \
+            z-index-outside-a-primitive react-compiler handler-on-a-non-interactive-element \
+            query-result-rest error-message-on-a-screen; do
     if ! printf '%s\n' "$conformance_output" | grep -q "$rule"; then
         echo "conformance check $rule did not fire. A rule that stops matching looks exactly like a clean codebase." >&2
         printf '%s\n' "$conformance_output" >&2
@@ -1861,7 +1872,12 @@ for expected in 'arbitrary.tsx:4.*raw-colour' 'arbitrary.tsx:5.*raw-colour' \
                 'bad.css:5.*raw-stroke' \
                 'regex.tsx:7.*effect-data' 'regex.tsx:10.*inline-type-declaration' \
                 'invalidating.tsx:8.*query-invalidation' \
-                'failing.tsx:5.*error-message-on-a-screen'; do
+                'failing.tsx:5.*error-message-on-a-screen' \
+                'layout.tsx:3.*scroll-or-viewport-outside-a-primitive' \
+                'layout.tsx:3.*arbitrary-geometry' \
+                'layout.tsx:3.*z-index-outside-a-primitive' \
+                'layout.tsx:3.*inline-presentation-style' \
+                'layout.tsx:4.*control-outside-a-primitive'; do
     if ! printf '%s\n' "$conformance_output" | grep -q "$expected"; then
         echo "conformance let an arbitrary value through: $expected. The table of rules above stays green while one value passes." >&2
         printf '%s\n' "$conformance_output" >&2

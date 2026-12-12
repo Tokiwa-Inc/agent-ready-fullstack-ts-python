@@ -16,10 +16,20 @@ const TEXT_HINT =
   "a size, colour, weight, family, leading, tracking or case set outside a primitive is a guess at a text role; use a text role a theme file defines with @utility, or a primitive";
 const ELEMENT_HINT =
   "a raw <button> or <input> styles itself again at every use; use a primitive from a folder that conformance.primitives names, and write one there if none fits";
+const CONTROL_HINT =
+  "a raw <select>, <textarea>, <dialog> or <table> styles itself again at every use; use a primitive from a folder that conformance.primitives names, and write one there if none fits";
 const SURFACE_HINT =
   "a radius or a shadow set outside a primitive builds a surface by hand; use the primitive that owns the surface, or a theme utility";
 const SPACING_HINT =
   "the theme sets --spacing: initial, so Tailwind generates nothing for this step and drops it without an error; use a step the theme names with --spacing-*";
+const SCROLL_HINT =
+  "a screen that locks viewport height or opens its own scroll container creates nested scroll traps; use a scroll or shell primitive from conformance.primitives";
+const GEOMETRY_HINT =
+  "an arbitrary width, height, size or grid track sits outside the theme; use a scale step, a theme variable, or a primitive from conformance.primitives";
+const Z_INDEX_HINT =
+  "an ad-hoc z-index races other layers and breaks popovers and drawers; own layering inside a primitive or a theme variable";
+const INLINE_STYLE_HINT =
+  "an inline colour, border, shadow, spacing, z-index or text weight bypasses the theme; use a token class or a primitive";
 
 function themeOf(themeFiles) {
   const text = themeFiles
@@ -69,6 +79,24 @@ const SPACING = new RegExp(`${START}${SPACING_UTILITY}-([a-z0-9.]+)${END}`, "g")
 
 const RAW_ELEMENT = /<(?:button|input)(?![\w-])/g;
 
+const CONTROL = /(?<![\w$])<(?:select|textarea|dialog|table)(?=[\s/>])/g;
+
+const SCROLL_OR_VIEWPORT = new RegExp(
+  `${START}(?:(?:min-|max-)?h-(?:screen|dvh|svh|lvh)|overflow-(?:auto|scroll|x-auto|y-auto|x-scroll|y-scroll))${END}`,
+  "g",
+);
+
+const ARBITRARY_GEOMETRY = new RegExp(
+  `${START}(?:(?:min-|max-)?(?:w|h)|size|grid-(?:cols|rows))-\\[(?![^\\]]*--)[^\\]]+\\]${END}`,
+  "g",
+);
+
+const Z_INDEX = new RegExp(`${START}-?z-(?:[1-9]\\d*|\\[(?![^\\]]*--)[^\\]]+\\])${END}`, "g");
+
+const STYLE_ATTRIBUTE = /\bstyle\s*=\s*\{/g;
+const INLINE_PRESENTATION =
+  /(?<![\w-])(?:color|background|backgroundColor|border|borderColor|borderRadius|boxShadow|padding(?:Top|Right|Bottom|Left|Inline|Block)?|margin(?:Top|Right|Bottom|Left|Inline|Block)?|gap|rowGap|columnGap|zIndex|fontWeight|textTransform)\s*:/g;
+
 function classStrings(text, offset = 0) {
   const found = [];
   for (const region of regions(text)) {
@@ -95,6 +123,26 @@ function findIn(text, pattern, keep) {
   return found;
 }
 
+function findControls(file, source, allow) {
+  if (!/\.tsx$/.test(file)) return [];
+  return [...withoutStringsAndComments(source).matchAll(CONTROL)]
+    .filter((match) => !allow.includes(match[0]))
+    .map((match) => ({ index: match.index, text: match[0] }));
+}
+
+function findInlinePresentation(source, allow) {
+  const code = withoutStringsAndComments(source);
+  const found = [];
+  for (const match of code.matchAll(STYLE_ATTRIBUTE)) {
+    const open = match.index + match[0].length - 1;
+    for (const hit of balanced(code, open, "}").matchAll(INLINE_PRESENTATION)) {
+      const text = hit[0].trim();
+      if (!allow.includes(text)) found.push({ index: open + hit.index, text });
+    }
+  }
+  return found;
+}
+
 export function compositionChecks(themeFiles) {
   const theme = themeOf(themeFiles);
   const text = textPattern(theme);
@@ -115,6 +163,11 @@ export function compositionChecks(themeFiles) {
           .map((match) => ({ index: match.index, text: match[0] })),
     },
     {
+      name: "control-outside-a-primitive",
+      hint: CONTROL_HINT,
+      find: findControls,
+    },
+    {
       name: "surface-outside-a-primitive",
       hint: SURFACE_HINT,
       find: (_file, source, allow) => findIn(source, SURFACE, (name) => !exempt(allow)(name)),
@@ -126,6 +179,28 @@ export function compositionChecks(themeFiles) {
         theme.resetsSpacing
           ? findIn(source, SPACING, (name, match) => !(steps.has(match[1]) || exempt(allow)(name)))
           : [],
+    },
+    {
+      name: "scroll-or-viewport-outside-a-primitive",
+      hint: SCROLL_HINT,
+      find: (_file, source, allow) =>
+        findIn(source, SCROLL_OR_VIEWPORT, (name) => !allow.includes(name)),
+    },
+    {
+      name: "arbitrary-geometry",
+      hint: GEOMETRY_HINT,
+      find: (_file, source, allow) =>
+        findIn(source, ARBITRARY_GEOMETRY, (name) => !allow.includes(name)),
+    },
+    {
+      name: "z-index-outside-a-primitive",
+      hint: Z_INDEX_HINT,
+      find: (_file, source, allow) => findIn(source, Z_INDEX, (name) => !allow.includes(name)),
+    },
+    {
+      name: "inline-presentation-style",
+      hint: INLINE_STYLE_HINT,
+      find: (_file, source, allow) => findInlinePresentation(source, allow),
     },
   ];
 }

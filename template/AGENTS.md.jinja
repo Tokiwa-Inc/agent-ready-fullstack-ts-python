@@ -165,7 +165,9 @@ fans out to both. Each half works without the other's toolchain.
   `conformance.allow`: it matches text, so it permits that text in every file.
 - Outside a primitive, style text through a text role and a surface through a primitive or a
   theme utility. Never set a text size, colour, weight, family, leading, tracking or case, a
-  radius or a shadow there, and never write a raw `<button>` or `<input>`.
+  radius or a shadow, an ad-hoc `z-index`, arbitrary geometry without a theme variable, a viewport
+  or scroll container or an inline presentation style there. Never write a raw `<button>`,
+  `<input>`, `<select>`, `<textarea>`, `<dialog>` or `<table>` there.
 - Run `pnpm conformance:record` only when `pnpm conformance` says the conformance debt does not
   name a rule yet. Never record a finding your own change made, and never raise a count.
 
