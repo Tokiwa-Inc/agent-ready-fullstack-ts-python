@@ -68,6 +68,7 @@ def watched(tmp_path: Path, own: str, grows: str, after: str) -> str:
             "PATH": "/usr/bin:/bin",
             "WATCH_MEMORY_CGROUP_ROOT": str(tmp_path),
             "WATCH_MEMORY_OWN_CGROUPS": str(tmp_path / "own"),
+            "WATCH_MEMORY_PROC_ROOT": str(tmp_path / "no-proc"),
         },
         check=True,
     )
@@ -100,3 +101,39 @@ def test_with_no_cgroup_the_resident_memory_of_the_tree_is_counted(tmp_path: Pat
     count, source = record.split()
     assert source == "rss"
     assert int(count) > 0
+
+
+def test_smaps_rollup_counts_proportional_anonymous_memory_of_the_tree_and_ignores_siblings(
+    tmp_path: Path,
+):
+    proc = tmp_path / "proc"
+    (proc / "self").mkdir(parents=True)
+    (proc / "self" / "smaps_rollup").write_text("Pss_Anon:       1024 kB\n")
+    (proc / "1").mkdir()
+    (proc / "1" / "smaps_rollup").write_text("Pss_Anon:  999999999 kB\n")
+    cg = tmp_path / "cg"
+    (cg / "gate").mkdir(parents=True)
+    (cg / "gate" / "memory.stat").write_text(f"anon {50 * 1024 * 1024}\n")
+    (tmp_path / "own").write_text("0::/gate\n")
+    record = tmp_path / "record"
+    script = (
+        f'mkdir -p "{proc}/$$" && '
+        f'printf "Pss_Anon:     204800 kB\\n" > "{proc}/$$/smaps_rollup"; '
+        f'perl -e \'mkdir "{proc}/$$"; open my $f, ">", "{proc}/$$/smaps_rollup" or die $!; '
+        f'print $f "Pss_Anon:     102400 kB\\n"; close $f; select undef, undef, undef, 1.5\' & '
+        f"sleep 1.2; wait"
+    )
+
+    subprocess.run(
+        ["perl", str(WATCH_MEMORY), str(record), "sh", "-c", script],
+        env={
+            "PATH": "/usr/bin:/bin",
+            "WATCH_MEMORY_PROC_ROOT": str(proc),
+            "WATCH_MEMORY_CGROUP_ROOT": str(cg),
+            "WATCH_MEMORY_OWN_CGROUPS": str(tmp_path / "own"),
+        },
+        check=True,
+    )
+
+    got = f"{record.read_text().strip()} {(tmp_path / 'record.source').read_text().strip()}"
+    assert got == "300 pss"

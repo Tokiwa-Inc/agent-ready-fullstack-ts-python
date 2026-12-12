@@ -1,19 +1,32 @@
 #!/usr/bin/perl
 use strict;
 use warnings;
+use Errno;
 use POSIX qw(WNOHANG);
 
 my $SAMPLE_SECONDS = 0.5;
 my $CGROUP_ROOT = $ENV{WATCH_MEMORY_CGROUP_ROOT} // "/sys/fs/cgroup";
 my $OWN_CGROUPS = $ENV{WATCH_MEMORY_OWN_CGROUPS} // "/proc/self/cgroup";
+my $PROC_ROOT = $ENV{WATCH_MEMORY_PROC_ROOT} // "/proc";
 
 my ($record, @command) = @ARGV;
 @command or die "usage: watch-memory.pl RECORD COMMAND [ARGUMENT...]\n";
 
-my $cgroup = cgroup_counter();
-my $source = defined $cgroup ? "cgroup" : "rss";
-my $before = defined $cgroup ? $cgroup->() : 0;
-resident_kib_of_the_tree($$);
+my ($source, $sample, $before);
+if (defined smaps_anon_kib("$PROC_ROOT/self/smaps_rollup")) {
+    $source = "pss";
+    $sample = sub { pss_anon_kib_of_the_tree($_[0]) };
+    $before = 0;
+} elsif (defined(my $cgroup = cgroup_counter())) {
+    $source = "cgroup";
+    $sample = sub { $cgroup->() - $before };
+    $before = $cgroup->();
+} else {
+    $source = "rss";
+    $sample = sub { resident_kib_of_the_tree($_[0]) };
+    $before = 0;
+}
+tree_of($$);
 
 my $pid = fork() // die "watch-memory: cannot fork: $!\n";
 if ($pid == 0) {
@@ -27,8 +40,7 @@ for my $signal (qw(HUP INT TERM)) {
 
 my $peak = 0;
 while (waitpid($pid, WNOHANG) == 0) {
-    my $held = eval { defined $cgroup ? $cgroup->() - $before : resident_kib_of_the_tree($pid) }
-        // stop_and_die($@);
+    my $held = eval { $sample->($pid) } // stop_and_die($@);
     $peak = $held if $held > $peak;
     select(undef, undef, undef, $SAMPLE_SECONDS);
 }
@@ -100,7 +112,20 @@ sub usage_kib {
     return defined $bytes && $bytes =~ /^(\d+)/ ? int($1 / 1024) : undef;
 }
 
-sub resident_kib_of_the_tree {
+sub smaps_anon_kib {
+    my ($file) = @_;
+    open(my $smaps, "<", $file) or return undef;
+    while (my $line = <$smaps>) {
+        if ($line =~ /^Pss_Anon:\s+(\d+)\s+kB/) {
+            close($smaps);
+            return int($1);
+        }
+    }
+    close($smaps);
+    return undef;
+}
+
+sub tree_of {
     my ($root) = @_;
     open(my $ps, "-|", "ps", "-A", "-o", "pid=", "-o", "ppid=", "-o", "rss=")
         or die "watch-memory: cannot run ps: $!\n";
@@ -112,11 +137,41 @@ sub resident_kib_of_the_tree {
     }
     close($ps) or die "watch-memory: ps failed with status $?\n";
     exists $resident{$root} or die "watch-memory: ps does not list process $root\n";
-    my $sum = 0;
+    my @tree;
     my @queue = ($root);
     while (defined(my $process = shift @queue)) {
-        $sum += $resident{$process};
+        push @tree, $process;
         push @queue, @{ $children{$process} // [] };
+    }
+    return (\@tree, \%resident);
+}
+
+sub resident_kib_of_the_tree {
+    my ($root) = @_;
+    my ($tree, $resident) = tree_of($root);
+    my $sum = 0;
+    $sum += $resident->{$_} for @$tree;
+    return $sum;
+}
+
+sub pss_anon_kib_of_the_tree {
+    my ($root) = @_;
+    my ($tree) = tree_of($root);
+    my $sum = 0;
+    for my $process (@$tree) {
+        my $file = "$PROC_ROOT/$process/smaps_rollup";
+        my $smaps;
+        if (!open($smaps, "<", $file)) {
+            next if $!{ENOENT} || $!{ESRCH};
+            die "watch-memory: cannot read $file: $!\n";
+        }
+        while (my $line = <$smaps>) {
+            if ($line =~ /^Pss_Anon:\s+(\d+)\s+kB/) {
+                $sum += int($1);
+                last;
+            }
+        }
+        close($smaps);
     }
     return $sum;
 }

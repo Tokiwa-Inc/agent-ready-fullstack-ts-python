@@ -69,6 +69,8 @@ report_the_memory() {
         echo "  Over the memory budget. Something holds more memory. Find it before a sandbox runs out." >&2
         if [ "$counted" = cgroup ]; then
             echo "  The peak is the anonymous memory that this machine's memory cgroup gained while the gate ran." >&2
+        elif [ "$counted" = pss ]; then
+            echo "  The peak is the proportional anonymous memory of every process the gate started, sampled together." >&2
         else
             echo "  The peak is the resident memory of every process the gate started, sampled together." >&2
         fi
