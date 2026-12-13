@@ -1,23 +1,28 @@
-import { ApiError, Unreached } from "@/api/client";
+import { failureText } from "@/api/failure-text";
+import { CRITICAL_SURFACE } from "@/components/primitives/critical-surface";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 
-const UNREACHED = "The service cannot be reached";
-const UNEXPLAINED = "Something went wrong";
+type Props = { error: Error; tryAgain?: () => void; className?: string };
 
-function saidOf(error: Error): string {
-  if (error instanceof ApiError && error.said !== null) return error.said;
-  return error instanceof Unreached ? UNREACHED : UNEXPLAINED;
-}
-
-export function Failed({ error, tryAgain }: { error: Error; tryAgain?: () => void }) {
+export function Failed({ error, tryAgain, className }: Props) {
+  const text = failureText(error);
+  if (tryAgain === undefined) {
+    return (
+      <p role="alert" className={cn("failure wrap-anywhere", className)}>
+        {text}
+      </p>
+    );
+  }
   return (
-    <div role="alert" className="flex items-center gap-2">
-      <p className="failure">{saidOf(error)}</p>
-      {tryAgain === undefined ? null : (
-        <Button variant="outline" onClick={() => tryAgain()}>
-          Try again
-        </Button>
-      )}
+    <div
+      role="alert"
+      className={cn(CRITICAL_SURFACE, "flex flex-wrap items-center gap-2 p-3", className)}
+    >
+      <p className="failure min-w-0 wrap-anywhere">{text}</p>
+      <Button type="button" variant="outline" onClick={() => tryAgain()}>
+        Try again
+      </Button>
     </div>
   );
 }

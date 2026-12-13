@@ -178,7 +178,10 @@ The rules are in [AGENTS.md](../AGENTS.md). This is how the project meets them t
 - **A failure shows its `said`, and nothing else.** A `Failure` holds a `cause` and the sentence
   the backend declares for it. Pick a mark or a tone by `cause`. Never show an error's own text.
   Draw a failed read or write with the `Failed` primitive. It shows the sentence the server
-  declared, or words of its own when the server said none.
+  declared, or words of its own when the server said none. Give it a retry action only when
+  the action is safe to repeat. Use `failureText` in a control that already announces the error.
+  Use `LocalRefusal` for instructions the client writes for a person. Never wrap a diagnostic in it.
+  The `CRITICAL_SURFACE` primitive gives a group of failure controls its background and corners.
   [adr/template/0031](adr/template/0031-a-stored-failure-reaches-a-person-as-a-declared-cause.md).
 - **An open field can hold a value that this build does not know.** A later build wrote it.
   `schema.ts` types the field as `string`. Show such a value as one from a newer version, and act
