@@ -25,9 +25,9 @@ const SERVER_EVENT_HINT =
   "only a stream hears a server event; put the code that receives the stream under src/streams/, and call invalidateForServerEvent or invalidateSourcesForServerEvent there";
 
 const ERROR_MESSAGE =
-  /\b(?:\w*(?:[eE]rror|[fF]ailure|[rR]eason)|[fF]ailed\w*|err|e)(?:\s+as\s+\w+\))?[?!]?\.message\b/g;
+  /\b(?:\w*(?:[eE]rror|[fF]ailure|[rR]eason)|[fF]ailed\w*|err|e|refused|broke|unread)(?:\s+as\s+\w+\))?[?!]?\.message\b/g;
 const ERROR_MESSAGE_HINT =
-  "an error's message is written for the person who reads the code, and names its parts; draw the error with the Failed primitive, which shows the words the server declared";
+  "an error's message is written for the person who reads the code, and names its parts; use Failed for an alert or failureText for a message inside another control";
 
 function effectsWhoseBody(code, work) {
   return [...code.matchAll(EFFECT)].filter((match) =>
@@ -73,7 +73,7 @@ function serverEvents(file, code) {
 }
 
 function errorMessages(file, code) {
-  if (!/\.tsx$/.test(file)) return [];
+  if (!(/\.tsx$/.test(file) || /(?:^|\/)components\//.test(file))) return [];
   return [...code.matchAll(ERROR_MESSAGE)].map((match) => ({
     index: match.index,
     text: match[0],

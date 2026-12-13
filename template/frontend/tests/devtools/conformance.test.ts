@@ -146,6 +146,24 @@ function scan(name: string, lines: string[], rulesModule = NO_PROJECT_RULES, arg
   return { status, stdout, stderr, rules: [...new Set(rules)].sort() };
 }
 
+describe("the failure text on a screen", () => {
+  beforeEach(conformance.open);
+  afterEach(conformance.close);
+
+  it.each(["screen.tsx", "components/state.ts"])("refuses raw error text in %s", (file) => {
+    const { status, rules } = scan(file, ["const text = refused?.message;"]);
+    expect(status).toBe(1);
+    expect(rules).toEqual(["error-message-on-a-screen"]);
+  });
+
+  it("accepts ordinary data and the shared error wording", () => {
+    const { status } = scan("components/line.ts", [
+      "const text = error ? failureText(error) : note.message;",
+    ]);
+    expect(status).toBe(0);
+  });
+});
+
 describe("the conformance gate on what biome finds", () => {
   beforeEach(conformance.open);
 

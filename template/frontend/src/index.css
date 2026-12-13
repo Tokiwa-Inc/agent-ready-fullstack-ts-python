@@ -6,6 +6,8 @@
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
+  --radius-control: var(--radius-md);
+  --color-critical-soft: color-mix(in oklab, var(--destructive) 8%, var(--background));
   --font-heading: var(--font-sans);
   --font-sans: "Geist Variable", sans-serif;
   --color-sidebar-ring: var(--sidebar-ring);

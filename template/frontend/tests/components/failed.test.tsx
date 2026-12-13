@@ -1,12 +1,37 @@
 import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
 import { ApiError, Held, Unreached } from "@/api/client";
+import { failureText } from "@/api/failure-text";
 import { Failed } from "@/components/primitives/failed";
+import { LocalRefusal } from "@/lib/local-refusal";
 
 const REFUSED = { status: 503, requestId: null, retryAfterSeconds: 5 };
 
 describe("Failed", () => {
+  it("only retries a read on request and does not submit the enclosing form", async () => {
+    const user = userEvent.setup();
+    const retry = vi.fn();
+    const submit = vi.fn();
+    render(
+      <form onSubmit={submit}>
+        <Failed error={new Unreached("GET /tasks")} tryAgain={retry} />
+      </form>,
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent("The service cannot be reached");
+    expect(retry).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(retry).toHaveBeenCalledTimes(1);
+    expect(submit).not.toHaveBeenCalled();
+  });
+
   it.each([
+    ["a local refusal", new LocalRefusal("Select a file"), "Select a file"],
+    [
+      "its own words for an empty refusal",
+      new ApiError("GET /tasks", { ...REFUSED, said: "  " }),
+      "Something went wrong",
+    ],
     [
       "the server's words",
       new ApiError("GET /tasks failed", { ...REFUSED, said: "The service is busy" }),
@@ -33,6 +58,7 @@ describe("Failed", () => {
       "Something went wrong",
     ],
   ])("draws %s", (_what, error, said) => {
+    expect(failureText(error)).toBe(said);
     render(<Failed error={error} />);
 
     expect(screen.getByRole("alert")).toHaveTextContent(said);
