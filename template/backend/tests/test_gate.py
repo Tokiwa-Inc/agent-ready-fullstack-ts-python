@@ -36,7 +36,7 @@ BACKEND_TESTS = ROOT / "backend" / "tests"
 FRONTEND_TESTS = ROOT / "frontend" / "tests"
 FRONTEND_SRC = ROOT / "frontend" / "src"
 
-THE_GATE = ["secrets", "lint-check", "openapi-check", "shapes-check", "test"]
+STATIC_CHECKS = {"secrets", "lint-check", "openapi-check", "shapes-check"}
 
 OPT_IN_TIER = [tier.target for tier in TIERS]
 """Read from `tiers.py` rather than listed again here. Every one needs something fetched or
@@ -89,12 +89,12 @@ def test_every_tier_is_the_template_s_tier():
     )
 
 
-def test_the_gate_is_the_named_list():
-    assert prerequisites_of("gate") == THE_GATE
+def test_the_gate_runs_the_static_checks_and_tests():
+    assert STATIC_CHECKS | {"test"} <= reached_from("gate")
 
 
-def test_every_member_of_the_gate_actually_runs_a_command():
-    for target in THE_GATE:
+def test_every_target_in_either_gate_runs_a_command():
+    for target in reached_from("gate-commit") | reached_from("suite"):
         assert runs_something(target), f"`{target}` reaches no recipe, so the gate is a no-op"
 
 
@@ -113,10 +113,8 @@ def without_comments(text: str) -> str:
     )
 
 
-def test_the_opt_in_tier_stays_out_of_the_gate():
-    reached = set(THE_GATE)
-    for target in THE_GATE:
-        reached.update(prerequisites_of(target))
+def test_the_opt_in_tier_stays_out_of_both_gates():
+    reached = reached_from("gate-commit") | reached_from("suite")
     for target in OPT_IN_TIER:
         assert target not in reached, (
             f"`{target}` belongs to the opt-in tier -- it needs a browser binary or a database "
