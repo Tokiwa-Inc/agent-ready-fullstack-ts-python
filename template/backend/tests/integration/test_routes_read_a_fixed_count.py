@@ -509,13 +509,12 @@ def while_others_hold(overlap: Overlap) -> Callable[..., Awaitable[int]]:
 def test_work_that_serves_no_request_is_not_counted_as_the_request_s(
     provisioned: Provisioned, monkeypatch: pytest.MonkeyPatch, count: Count
 ) -> None:
-    (one, _), _ = tenants(provisioned)
     overlap = Overlap(asyncio.Event(), asyncio.Event(), asyncio.Event())
     app = create_app()
     app.add_api_route(WHILE_OTHERS_HOLD, while_others_hold(overlap), methods=["GET"])
     with_lifespan_work_that_reads(app, overlap)
     read: list[Reads] = []
-    with served(provisioned, one, monkeypatch, app) as client:
+    with served(provisioned, "overlap", monkeypatch, app) as client:
         for _ in range(2):
             count.clear()
             assert client.get(WHILE_OTHERS_HOLD).status_code == 200
