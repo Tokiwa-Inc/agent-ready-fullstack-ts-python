@@ -860,6 +860,18 @@ for module, name in ((test_gate, "test_every_tier_is_selected_by_a_file_that_sti
     if refused(name, module):
         failures.append(f"{name} fails on the tree as rendered, before any mutation")
 
+kept("test_the_gate_runs_the_static_checks_and_tests", "Makefile",
+     "gate: secrets lint-check", "gate: lint-check secrets",
+     "a different order of the static checks")
+
+mutation("test_the_gate_runs_the_static_checks_and_tests", "Makefile",
+         "gate: secrets lint-check", "gate: lint-check",
+         "a gate without the secrets check")
+
+mutation("test_the_opt_in_tier_stays_out_of_both_gates", "Makefile",
+         "test-commit: test-commit-frontend", "test-commit: test-e2e test-commit-frontend",
+         "a commit gate that transitively runs browser tests")
+
 mutation("test_every_tier_is_selected_by_a_file_that_still_names_it",
          "frontend/playwright.config.ts", 'testDir: "./e2e"', 'testDir: "./specs-e2e"',
          "a Playwright config pointed at a directory holding none of the tier's specs")
