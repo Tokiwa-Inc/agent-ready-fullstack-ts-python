@@ -27,6 +27,62 @@ it("preserves an event permit when a person reads during its scheduled wait", as
   expect(observer.getCurrentResult().error).toBeNull();
 });
 
+it("reads the result of a mutation before event capacity returns and budgets the next event", async () => {
+  const value = client(vi.fn(), { intervalMs: 500, readsPerInterval: 1, burst: 1 });
+  const { observer } = watch(value);
+  await vi.advanceTimersByTimeAsync(160);
+  server.version = 1;
+  const changed = invalidateForServerEvent(value, [["tasks"]]);
+  await vi.advanceTimersByTimeAsync(10);
+  expect(server.active).toBe(1);
+  server.version = 2;
+  const mutation = mutateTasks(value);
+  await vi.advanceTimersByTimeAsync(160);
+  const version = observer.getCurrentResult().data;
+  server.version = 3;
+  const newer = invalidateForServerEvent(value, [["tasks"]]);
+  await vi.advanceTimersByTimeAsync(160);
+  const beforeRefill = server.starts.length;
+  await vi.advanceTimersByTimeAsync(500);
+  await Promise.all([changed, mutation, newer]);
+  expect(version).toBe(2);
+  expect(beforeRefill).toBe(3);
+  expect(observer.getCurrentResult().data).toBe(3);
+  expect(server.starts).toHaveLength(4);
+});
+
+it("keeps the event budget when an inactive query mounts while a mutation refreshes another key", async () => {
+  const value = client();
+  const first = watch(value);
+  watch(value, "notes");
+  await vi.advanceTimersByTimeAsync(160);
+  server.version = 1;
+  const changed = invalidateForServerEvent(value, [["tasks"]]);
+  await vi.advanceTimersByTimeAsync(160);
+  await changed;
+  first.stop();
+  window.dispatchEvent(new Event("click"));
+  const mutation = value
+    .getMutationCache()
+    .build(value, {
+      mutationFn: async () => undefined,
+      meta: { invalidates: [["tasks"], ["notes"]] },
+    })
+    .execute(undefined);
+  await vi.advanceTimersByTimeAsync(10);
+  expect(server.active).toBe(1);
+  server.version = 2;
+  await invalidateForServerEvent(value, [["tasks"]]);
+  const second = watch(value);
+  await vi.advanceTimersByTimeAsync(160);
+  await mutation;
+  expect(server.starts).toHaveLength(4);
+  expect(second.observer.getCurrentResult().data).toBe(1);
+  await vi.advanceTimersByTimeAsync(500);
+  expect(second.observer.getCurrentResult().data).toBe(2);
+  expect(server.starts).toHaveLength(5);
+});
+
 it("leaves no spare event permit after a mutation replaces its active read", async () => {
   const value = client();
   const { observer } = watch(value);
@@ -46,15 +102,23 @@ it("leaves no spare event permit after a mutation replaces its active read", asy
   expect(server.starts).toHaveLength(3);
 });
 
-it("ends an event refresh when a mutation's read replaces its resumed read", async () => {
+async function replaceActiveRead(value: ReturnType<typeof client>) {
+  expect(server.active).toBe(1);
+  const first = mutateTasks(value);
+  await vi.advanceTimersByTimeAsync(10);
+  expect(server.active).toBe(1);
+  expect(server.starts).toHaveLength(3);
+  return { first };
+}
+
+it("finishes an event refresh when two mutations replace its read in succession", async () => {
   const value = client();
   const { observer } = watch(value);
   await vi.advanceTimersByTimeAsync(160);
   server.version = 1;
   const changed = invalidateForServerEvent(value, [["tasks"]]);
   await vi.advanceTimersByTimeAsync(10);
-  const first = mutateTasks(value);
-  await vi.advanceTimersByTimeAsync(500);
+  const { first } = await replaceActiveRead(value);
   server.version = 2;
   const second = mutateTasks(value);
   await vi.advanceTimersByTimeAsync(1000);
@@ -72,10 +136,11 @@ it("reads a change again when a mutation's read that replaced its event read is 
   server.version = 1;
   const changed = invalidateForServerEvent(value, [["tasks"]]);
   await vi.advanceTimersByTimeAsync(10);
-  const first = mutateTasks(value);
-  await vi.advanceTimersByTimeAsync(500);
+  const { first } = await replaceActiveRead(value);
   const second = mutateTasks(value);
   await vi.advanceTimersByTimeAsync(10);
+  expect(server.starts).toHaveLength(4);
+  expect(server.active).toBe(1);
   server.version = 2;
   await value.cancelQueries({ queryKey: ["tasks"] });
   await vi.advanceTimersByTimeAsync(1000);
@@ -93,10 +158,11 @@ it("fails an event refresh with its refusal when two cancellations leave it no c
     (failure: unknown) => failure,
   );
   await vi.advanceTimersByTimeAsync(10);
-  const first = mutateTasks(value);
-  await vi.advanceTimersByTimeAsync(500);
+  const { first } = await replaceActiveRead(value);
   const second = mutateTasks(value);
   await vi.advanceTimersByTimeAsync(10);
+  expect(server.starts).toHaveLength(4);
+  expect(server.active).toBe(1);
   await value.cancelQueries({ queryKey: ["tasks"] });
   await vi.advanceTimersByTimeAsync(10);
   await value.cancelQueries({ queryKey: ["tasks"] });

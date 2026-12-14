@@ -68,6 +68,9 @@ The interval also spaces the event refreshes of each query.
 An independent outside cause releases reads already waiting for event admission. Navigation,
 focus, reconnect and input must not wait behind old event traffic. Those queued reads now have
 that outside cause. This does not add budget for later events, or start a read by itself.
+A read that a person's mutation starts takes any pending event permit for that key.
+It uses the mutation grant without waiting for event capacity.
+A later mount of an inactive key still uses the event budget.
 `createQueryClient` accepts a policy as its second argument.
 The default policy leaves capacity below the reported platform incident rate for other work.
 It is a starting policy, not proof of sufficient capacity for a deployment.

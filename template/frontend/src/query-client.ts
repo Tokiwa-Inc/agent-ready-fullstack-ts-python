@@ -40,6 +40,7 @@ type Read = {
 const NO_FAILURE = Symbol("no failure");
 
 type Causes = {
+  invalidating?: (query: Query) => boolean;
   answeredSinceTheLast: boolean;
   reads: Map<string, Read>;
 };
@@ -120,9 +121,9 @@ function matching(queryKeys: readonly QueryKey[]): (query: Query) => boolean {
   return (query) => queryKeys.some((queryKey) => partialMatchKey(query.queryKey, queryKey));
 }
 
-function grant(queryClient: QueryClient, queryKeys: readonly QueryKey[]): void {
+function grant(queryClient: QueryClient, predicate: (query: Query) => boolean): void {
   const { reads } = causesOf(queryClient);
-  const read = queryClient.getQueryCache().findAll({ predicate: matching(queryKeys) });
+  const read = queryClient.getQueryCache().findAll({ predicate });
   for (const query of read) grantRead(reads, query.queryHash);
 }
 
@@ -251,10 +252,12 @@ function watchUnanswered(
 }
 
 const readsOnlyWithACause: QueryPersister<unknown, QueryKey> = async (queryFn, context, query) => {
+  const mutationRead = causesOf(context.client).invalidating?.(query) === true;
   await everyListenerOfTheEventRan();
   readingFor(context.signal, query);
   const refresh = refreshesOf(context.client);
-  const permit = permitFor(query, refresh);
+  const pending = permitFor(query, refresh);
+  const permit = mutationRead ? undefined : pending;
   const eventRead = permit !== undefined;
   const read = admit(context.client, query, eventRead);
   if (eventRead) {
@@ -299,10 +302,6 @@ function waitBeforeTheNextTry(failures: number, error: Error): number {
     : seconds * 1000;
 }
 
-async function invalidate(queryClient: QueryClient, queryKeys: readonly QueryKey[]) {
-  await queryClient.invalidateQueries({ predicate: matching(queryKeys) });
-}
-
 export async function invalidateForServerEvent(
   queryClient: QueryClient,
   queryKeys: readonly QueryKey[],
@@ -337,8 +336,16 @@ async function invalidateAfterMutation(
 ): Promise<void> {
   const invalidates = mutation.meta?.invalidates;
   if (invalidates === undefined) return;
-  if (mutationsWithACause.has(mutation)) grant(client, invalidates);
-  await invalidate(client, invalidates);
+  const predicate = matching(invalidates);
+  if (!mutationsWithACause.has(mutation)) return client.invalidateQueries({ predicate });
+  const causes = causesOf(client);
+  grant(client, predicate);
+  causes.invalidating = predicate;
+  try {
+    return client.invalidateQueries({ predicate });
+  } finally {
+    delete causes.invalidating;
+  }
 }
 
 export function createQueryClient(
