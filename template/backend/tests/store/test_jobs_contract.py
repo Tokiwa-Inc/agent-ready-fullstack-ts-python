@@ -28,7 +28,7 @@ from tests.jobs_contract import ASKER, Finish, JobsContract, contract_kinds
 class TestTheMemorySubstrate(JobsContract):
     @pytest.fixture
     async def database(self) -> AsyncIterator[MemoryDatabase]:
-        memory = MemoryDatabase(seed_tenant=SENTINEL_TENANT, kinds=contract_kinds)
+        memory = MemoryDatabase(seed_tenant=SENTINEL_TENANT, kinds=contract_kinds, hold_jobs=True)
         yield memory
         await memory.close()
 

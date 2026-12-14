@@ -22,6 +22,7 @@ from app.deps import PrincipalDep, admitted, database_of, resolved_principal
 from app.identity.shared import SENTINEL_TENANT, Principal
 from app.main import ROUTERS
 from app.models import PAGE_MAX, Job, JsonObject
+from app.pacing import yield_now
 from app.store.jobs import Handler, Kinds
 from app.store.memory import JobsStillAsking, MemoryDatabase
 from tests.asks.counted import asks_counted, asks_held, asks_of, grown
@@ -144,6 +145,7 @@ def planted_kinds(database: MemoryDatabase) -> Kinds:
     async def asks_one_twice(tenant_id: str, _input: JsonObject) -> JsonObject:
         jobs = database.jobs(tenant_id)
         first = await jobs.ask(ASKS_ONE, {}, once_per="the tenant")
+        await yield_now()
         second = await jobs.ask(ASKS_ONE, {}, once_per="the tenant")
         return {"one job": first.id == second.id}
 
@@ -239,6 +241,7 @@ async def test_asks_of_counts_the_asks_of_the_work_through_each_chain_and_no_oth
         _ = await jobs.ask(ASKS_IN_A_JOB, {})
 
         assert await asks_of(database, nothing) == 0
+        database.hold_jobs()
         assert await asks_of(database, asks_one_twice) == 3
         assert await asks_of(database, lambda: jobs.ask(ASKS_IN_A_JOB, {})) == 5
     ended = database.job(SENTINEL_TENANT, asked[0].id)

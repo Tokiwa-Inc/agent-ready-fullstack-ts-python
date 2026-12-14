@@ -24,6 +24,7 @@ from app.failing import Internal
 from app.identity.shared import SENTINEL_TENANT, Actor
 from app.jobs import kinds
 from app.models import CreateTaskBody, Failure, JsonObject
+from app.pacing import yield_now
 from app.store import Database, TaskStore
 from app.store.jobs import (
     MAX_ATTEMPTS,
@@ -299,6 +300,7 @@ class JobsContract:
         jobs = database.jobs(SENTINEL_TENANT)
 
         first = await jobs.ask("answers who asked", {"n": 5}, once_per="plan 5")
+        await yield_now()
         second = await jobs.ask("answers who asked", {"n": 5}, once_per="plan 5")
         await finish()
 
@@ -344,6 +346,7 @@ class JobsContract:
     ) -> None:
         jobs = database.jobs(SENTINEL_TENANT)
         _ = await jobs.ask("answers who asked", {"n": 9}, once_per="plan 9")
+        await yield_now()
 
         with pytest.raises(AskedAgainWithAnotherInput, match="answers who asked"):
             _ = await jobs.ask("answers who asked", {"n": 10}, once_per="plan 9")
