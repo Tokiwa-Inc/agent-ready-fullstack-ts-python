@@ -23,9 +23,12 @@ frontend/
   tests/read-budgets.ts the reads each screen's first draw may send -- yours
   tests/signed-in.ts  how the read-budget test signs in -- yours
   e2e/                Playwright; *.live.spec.ts needs a running backend
+  e2e/browser.ts      the shared runtime-error fixture and allowClientErrors
+  e2e/runtime-errors.ts the runtime-error matcher and count rules
   e2e/signed-in.ts    how a live spec signs in -- yours
   e2e/mock.ts         how a spec changes a mock answer and moves mock time
   devtools/           the frontend's own gates, and the scanner they share
+  devtools/seams.debt.mjs specs that still import test from @playwright/test -- yours
 ```
 
 `src/mocks/` is the fixture layer every component test runs against. Keep it when the backend
@@ -45,6 +48,16 @@ change reaches a read alone and a read inside a group. A change is sent to the p
 uses only `seam` and the value it is given. `pnpm run seams` refuses a replacement of
 `window.fetch`, a sleep, a route in a mock spec, and a timer or a clock read in `src/mocks/`
 outside the clock. [adr/template/0041](adr/template/0041-a-test-holds-the-mock-clock-and-changes-a-mock-answer-through-msw.md)
+says why.
+
+**Every end-to-end spec runs through `e2e/browser.ts` or `e2e/signed-in.ts`.** `startClientEvents`
+records each error `ClientEvent` into `window.clientEvents` and notifies `window.onClientEvent`,
+keeping `first_draw` events separate. The `page` fixture attaches listeners before navigation and
+fails teardown on any unexpected `pageerror`, `console.error`, or error `ClientEvent`. A spec that
+provokes an error on purpose allows that narrow error with `allowClientErrors(page, ...)`.
+`pnpm run seams` refuses direct `test` imports from `@playwright/test` in `e2e/*.spec.ts` unless
+listed in `DIRECT_PLAYWRIGHT_SPECS` in `devtools/seams.debt.mjs`.
+[adr/template/0044](adr/template/0044-every-end-to-end-spec-runs-through-the-runtime-error-fixture.md)
 says why.
 
 Test files in one worker share their modules and one jsdom window. `vitest.config.ts` sets

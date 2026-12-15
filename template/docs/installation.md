@@ -1668,6 +1668,19 @@ What to expect, because it is not all free:
     so screens keep using shared layout and control primitives.
   - Take the template's bullets in `AGENTS.md` and `docs/frontend.md`.
 
+- **From 0.154.0 every end-to-end spec runs through the runtime-error fixture.**
+  `frontend/e2e/browser.ts` fails teardown on any unapproved `pageerror`, `console.error`, or
+  error `ClientEvent`, and `devtools/seams.mjs` refuses direct `test` imports from
+  `@playwright/test`. After the update:
+  - Update `frontend/e2e/signed-in.ts` to import `test` from `./browser` and re-export
+    `allowClientErrors` and `expect`.
+  - Migrate existing `frontend/e2e/*.spec.ts` files to `./browser` or `./signed-in`, or list
+    pending specs in `DIRECT_PLAYWRIGHT_SPECS` in `frontend/devtools/seams.debt.mjs`.
+  - Add `allowClientErrors(page, ...)` to any spec that provokes errors on purpose.
+  - Take the new bullet in `docs/frontend.md`.
+  [adr/template/0044](adr/template/0044-every-end-to-end-spec-runs-through-the-runtime-error-fixture.md)
+  says why.
+
 **If you deleted an entry from `ddl.py`, read this before updating.** Deleting one used to be
 silent. It is not any more: every database that applied that entry reports a key your build no
 longer carries. The `serving` log line names the key, and `make schema` refuses to forget it.

@@ -1,18 +1,26 @@
 #!/usr/bin/env node
 import { existsSync, readFileSync } from "node:fs";
 import { count, fail, ordering, sourceFiles } from "./gate.mjs";
-import { lineOf, withoutStringsAndComments } from "./scan.mjs";
+import { lineOf, regions, withoutStringsAndComments } from "./scan.mjs";
+import * as debt from "./seams.debt.mjs";
 
 const SOURCE = /\.(?:ts|tsx|mts|cts|mjs|js|jsx)$/;
 const SPECS = "e2e";
 const MOCKS = "src/mocks";
 const CLOCK = "src/mocks/mock-clock.ts";
+const DEBT_MODULE = "devtools/seams.debt.mjs";
+const SPEC_FILE = /\.spec\.[cm]?[jt]sx?$/;
+const DIRECT_PLAYWRIGHT =
+  /(?:^|[;\n])[ \t]*(?:import|export)\b((?:\{[^}]*\}|[^;"'`{}])+)\bfrom\s*(["'])@playwright\/test\2/g;
+const DYNAMIC_PLAYWRIGHT = /\b(?:import|require)\s*\(\s*(["'])@playwright\/test\1\s*\)/g;
 
 const USAGE = `usage: node devtools/seams.mjs
 
-Reads ${SPECS}/ and ${MOCKS}/ under the working directory. A spec changes a mock
-answer and moves mock time through e2e/mock.ts. The mock layer reads and waits on
-time only through ${CLOCK}. See docs/frontend.md.`;
+Reads ${SPECS}/ and ${MOCKS}/ under the working directory. A spec imports test
+and expect from e2e/browser.ts or e2e/signed-in.ts, changes a mock answer and
+moves mock time through e2e/mock.ts, and records pending direct Playwright test
+debt in ${DEBT_MODULE}. The mock layer reads and waits on time only
+through ${CLOCK}. See docs/frontend.md.`;
 
 const RULES = [
   {
@@ -37,6 +45,140 @@ const RULES = [
   },
 ];
 
+function directPlaywrightSpecs() {
+  const specs = debt.DIRECT_PLAYWRIGHT_SPECS;
+  if (!(Array.isArray(specs) && specs.every((entry) => typeof entry === "string"))) {
+    fail(`${DEBT_MODULE} must export DIRECT_PLAYWRIGHT_SPECS as an array of strings.`);
+  }
+  const seen = new Set();
+  for (const entry of specs) {
+    if (seen.has(entry)) {
+      fail(`${DEBT_MODULE} names ${entry} twice in DIRECT_PLAYWRIGHT_SPECS.`);
+    }
+    seen.add(entry);
+  }
+  return seen;
+}
+
+function withoutComments(text) {
+  let out = "";
+  let cursor = 0;
+  for (const region of regions(text)) {
+    if (!region.comment) continue;
+    out += text.slice(cursor, region.index);
+    out += text.slice(region.index, region.end).replace(/[^\n]/g, " ");
+    cursor = region.end;
+  }
+  return out + text.slice(cursor);
+}
+
+function importsTestNamed(namedList) {
+  return namedList
+    .split(",")
+    .map((part) => part.trim())
+    .some((spec) => {
+      if (spec === "" || /^type\s+/.test(spec)) return false;
+      const imported = spec
+        .split(/\s+as\s+/)[0]
+        ?.trim()
+        .replace(/^(['"])(.*)\1$/, "$2");
+      return imported === "test" || imported === "default";
+    });
+}
+
+function importsPlaywrightTest(clause) {
+  const trimmed = clause.trim();
+  if (/^type(?:\s*[{*]|\s+(?!from\b)\w)/.test(trimmed)) return false;
+  const open = trimmed.indexOf("{");
+  if (open === -1) return true;
+  if (trimmed.slice(0, open).trim() !== "") return true;
+  const close = trimmed.indexOf("}", open + 1);
+  if (close === -1) return true;
+  return importsTestNamed(trimmed.slice(open + 1, close));
+}
+
+function staticPlaywrightHits(file, clean, code) {
+  const hits = [];
+  for (const match of clean.matchAll(DIRECT_PLAYWRIGHT)) {
+    const startOffset = match[0].search(/(?:import|export)\b/);
+    const start = match.index + startOffset;
+    const fromOffset = match[0].lastIndexOf("from");
+    const keyword = code.slice(start, start + 6);
+    const valid =
+      (keyword === "import" || keyword === "export") &&
+      code.slice(match.index + fromOffset, match.index + fromOffset + 4) === "from" &&
+      importsPlaywrightTest(match[1]);
+    if (!valid) continue;
+    hits.push({
+      file,
+      line: lineOf(clean, start),
+      said: "imports test directly from @playwright/test instead of e2e/browser.ts or e2e/signed-in.ts",
+    });
+  }
+  return hits;
+}
+
+function dynamicPlaywrightHits(file, clean, code) {
+  const hits = [];
+  for (const match of clean.matchAll(DYNAMIC_PLAYWRIGHT)) {
+    const keyword = match[0].startsWith("import") ? "import" : "require";
+    const inCodeCall =
+      code.slice(match.index, match.index + keyword.length) === keyword &&
+      (match.index === 0 || code[match.index - 1] !== ".");
+    if (!inCodeCall) continue;
+    hits.push({
+      file,
+      line: lineOf(clean, match.index),
+      said: "imports @playwright/test dynamically instead of e2e/browser.ts or e2e/signed-in.ts",
+    });
+  }
+  return hits;
+}
+
+function directPlaywrightTestImports(file, text, code) {
+  const clean = withoutComments(text);
+  return [...staticPlaywrightHits(file, clean, code), ...dynamicPlaywrightHits(file, clean, code)];
+}
+
+function inCode(text, rule, match) {
+  const written = text.slice(match.index, match.index + match[0].length);
+  return new RegExp(`^(?:${rule.pattern.source})$`).test(written);
+}
+
+function staleDebt(allowed, scannedSpecs, directSpecFiles) {
+  return [...allowed].sort().flatMap((entry) => {
+    if (!scannedSpecs.has(entry)) {
+      const reason = existsSync(entry) ? "not an e2e spec this gate reads" : "gone";
+      return [`${entry} (${reason})`];
+    }
+    if (!directSpecFiles.has(entry)) {
+      return [`${entry} (no longer imports test from @playwright/test)`];
+    }
+    return [];
+  });
+}
+
+function reportFindings(found) {
+  for (const one of found.sort(ordering)) {
+    process.stderr.write(`${one.file}:${one.line}: ${one.said}\n`);
+  }
+  process.stderr.write(
+    `\nFAIL: ${count(found.length, "line")} pass by the seams. A spec imports test and\n` +
+      "expect from e2e/browser.ts or e2e/signed-in.ts, changes a mock answer with\n" +
+      "mockChanges or mockChangesFromTheStart from e2e/mock.ts, and moves mock time\n" +
+      `with mockTimePasses. The mock layer reads time with mockNow and waits with\n` +
+      `mockAfter from ${CLOCK}, which every test holds.\n`,
+  );
+}
+
+function reportStaleDebt(stale) {
+  process.stderr.write(
+    `\nFAIL: remove these from DIRECT_PLAYWRIGHT_SPECS in ${DEBT_MODULE}: ${stale.join(", ")}.\n` +
+      "The list only ever shrinks. An entry the gate no longer needs covers a spec that\n" +
+      "already moved, or holds a name that matches nothing.\n",
+  );
+}
+
 if (process.argv.length > 2) {
   if (process.argv.includes("--help")) {
     process.stdout.write(`${USAGE}\n`);
@@ -48,37 +190,34 @@ for (const folder of [SPECS, MOCKS]) {
   if (!existsSync(folder)) fail(`${folder}/ does not exist under ${process.cwd()}`);
 }
 
+const allowedDirectSpecs = directPlaywrightSpecs();
 const files = sourceFiles([SPECS, MOCKS], {
   matches: (name) => SOURCE.test(name),
   skipped: () => false,
-});
-function inCode(text, rule, match) {
-  const written = text.slice(match.index, match.index + match[0].length);
-  return new RegExp(`^(?:${rule.pattern.source})$`).test(written);
-}
+}).map((file) => file.replaceAll("\\", "/"));
+const scannedSpecs = new Set(
+  files.filter((file) => file.startsWith(`${SPECS}/`) && SPEC_FILE.test(file)),
+);
+const directSpecFiles = new Set();
 
 const found = files.flatMap((file) => {
   const text = readFileSync(file, "utf8");
   const code = withoutStringsAndComments(text);
-  return RULES.filter((rule) => rule.applies(file)).flatMap((rule) =>
+  const ruleHits = RULES.filter((rule) => rule.applies(file)).flatMap((rule) =>
     [...code.matchAll(rule.pattern)]
       .filter((match) => inCode(text, rule, match))
       .map((match) => ({ file, line: lineOf(code, match.index), said: rule.said })),
   );
+  if (!scannedSpecs.has(file)) return ruleHits;
+  const directHits = directPlaywrightTestImports(file, text, code);
+  if (directHits.length === 0) return ruleHits;
+  directSpecFiles.add(file);
+  return allowedDirectSpecs.has(file) ? ruleHits : [...ruleHits, ...directHits];
 });
 
-if (found.length > 0) {
-  for (const one of found.sort(ordering)) {
-    process.stderr.write(`${one.file}:${one.line}: ${one.said}\n`);
-  }
-  process.stderr.write(
-    `\nFAIL: ${count(found.length, "line")} pass by the mock seams. A spec changes a mock\n` +
-      "answer with mockChanges or mockChangesFromTheStart from e2e/mock.ts, which call\n" +
-      "worker.use, so the answer reaches a read alone and a read inside a group. A spec\n" +
-      "moves mock time with mockTimePasses. The mock layer reads time with mockNow and waits\n" +
-      `with mockAfter from ${CLOCK}, which every test holds.\n`,
-  );
-  process.exit(1);
-}
+const stale = staleDebt(allowedDirectSpecs, scannedSpecs, directSpecFiles);
+if (found.length > 0) reportFindings(found);
+if (stale.length > 0) reportStaleDebt(stale);
+if (found.length > 0 || stale.length > 0) process.exit(1);
 
-process.stdout.write(`seams: ${count(files.length, "file")}, none past the mock seams.\n`);
+process.stdout.write(`seams: ${count(files.length, "file")}, none past the seams.\n`);

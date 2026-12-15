@@ -1,10 +1,8 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-
-const SCRIPT = resolve("devtools/seams.mjs");
 
 let project = "";
 
@@ -14,43 +12,49 @@ function write(path: string, text: string) {
 }
 
 function run() {
-  const finished = spawnSync("node", [SCRIPT], { cwd: project, encoding: "utf8" });
+  const finished = spawnSync("node", ["devtools/seams.mjs"], { cwd: project, encoding: "utf8" });
   return {
     status: finished.status,
+    stderr: finished.stderr,
     reported: finished.stderr
       .split("\n")
-      .filter((line) => /^(e2e|src)\//.test(line))
+      .filter((line) => /^(e2e|src)\/.*: /.test(line))
       .map((line) => line.split(": ")[0]),
   };
 }
 
+beforeEach(() => {
+  project = mkdtempSync(join(tmpdir(), "seams-"));
+  cpSync("devtools", join(project, "devtools"), { recursive: true });
+  write("devtools/seams.debt.mjs", "export const DIRECT_PLAYWRIGHT_SPECS = [];");
+  write(
+    "e2e/tasks.spec.ts",
+    'import { expect, test } from "./browser";\nawait expect(page.getByRole("alert")).toBeVisible();',
+  );
+  write("src/mocks/tasks.ts", "export const tasks = [];");
+});
+
+afterEach(() => rmSync(project, { recursive: true, force: true }));
+
 describe("the mock seams gate", () => {
-  beforeEach(() => {
-    project = mkdtempSync(join(tmpdir(), "seams-"));
-    write("e2e/tasks.spec.ts", 'await expect(page.getByRole("alert")).toBeVisible();');
-    write("src/mocks/tasks.ts", "export const tasks = [];");
-  });
-
-  afterEach(() => rmSync(project, { recursive: true, force: true }));
-
   it("passes specs and mocks that keep to the seams", () => {
-    expect(run()).toEqual({ status: 0, reported: [] });
+    expect(run()).toMatchObject({ status: 0, reported: [] });
   });
 
   it("refuses a spec that replaces window.fetch", () => {
     write("e2e/answers.spec.ts", "const sent = window.fetch;\nwindow.fetch = async () => sent();");
-    expect(run()).toEqual({ status: 1, reported: ["e2e/answers.spec.ts:2"] });
+    expect(run()).toMatchObject({ status: 1, reported: ["e2e/answers.spec.ts:2"] });
   });
 
   it("refuses a spec that sleeps", () => {
     write("e2e/slow.spec.ts", "await page.waitForTimeout(500);");
-    expect(run()).toEqual({ status: 1, reported: ["e2e/slow.spec.ts:1"] });
+    expect(run()).toMatchObject({ status: 1, reported: ["e2e/slow.spec.ts:1"] });
   });
 
   it("refuses a route in a mock spec, and keeps it for a live spec", () => {
     write("e2e/routed.spec.ts", 'await page.route("**/api/tasks", fulfil);');
     write("e2e/routed.live.spec.ts", 'await page.route("**/api/tasks", fulfil);');
-    expect(run()).toEqual({ status: 1, reported: ["e2e/routed.spec.ts:1"] });
+    expect(run()).toMatchObject({ status: 1, reported: ["e2e/routed.spec.ts:1"] });
   });
 
   it("refuses a mock that reads or waits on the wall clock, outside the mock clock", () => {
@@ -59,7 +63,7 @@ describe("the mock seams gate", () => {
       "const at = Date.now();\nsetTimeout(done, 10);\nconst then = new Date();",
     );
     write("src/mocks/mock-clock.ts", "const at = Date.now();\nsetTimeout(run, ms);");
-    expect(run()).toEqual({
+    expect(run()).toMatchObject({
       status: 1,
       reported: ["src/mocks/jobs.ts:1", "src/mocks/jobs.ts:2", "src/mocks/jobs.ts:3"],
     });
@@ -67,7 +71,90 @@ describe("the mock seams gate", () => {
 
   it("keeps a stamp that a mock parses, and words inside a string", () => {
     write("src/mocks/tasks.ts", 'const made = new Date("2026-01-01T00:00:00Z");');
-    write("e2e/words.spec.ts", 'const said = "window.fetch = never";');
-    expect(run()).toEqual({ status: 0, reported: [] });
+    write(
+      "e2e/words.spec.ts",
+      'const said = "window.fetch = never";\nconst note = `import { test } from "@playwright/test"`;',
+    );
+    expect(run()).toMatchObject({ status: 0, reported: [] });
+  });
+});
+
+describe("the direct playwright test import seam", () => {
+  it.each([
+    ["named", 'import { expect, test } from "@playwright/test";'],
+    ["aliased", 'import { test as base, expect } from "@playwright/test";'],
+    ["multiline", 'import {\n  expect,\n  test,\n} from "@playwright/test";'],
+    ["default", 'import playwright from "@playwright/test";'],
+    ["namespace", 'import * as playwright from "@playwright/test";'],
+    ["default with named", 'import playwright, { expect } from "@playwright/test";'],
+    ["mixed type and runtime test", 'import { type Page, test } from "@playwright/test";'],
+    ["aliased default", 'import { default as pw } from "@playwright/test";'],
+    ["string named test", 'import { "test" as run } from "@playwright/test";'],
+    ["re-export test", 'export { test } from "@playwright/test";'],
+    ["dynamic import", 'const pw = await import("@playwright/test");'],
+    ["require call", 'const pw = require("@playwright/test");'],
+  ])("refuses direct @playwright/test test imports in specs (%s)", (_kind, source) => {
+    write("e2e/nested/direct.live.spec.ts", source);
+    expect(run()).toMatchObject({ status: 1, reported: ["e2e/nested/direct.live.spec.ts:1"] });
+  });
+
+  it("allows type-only, expect-only, and fixture helper imports from @playwright/test", () => {
+    write("e2e/browser.ts", 'import { test as base } from "@playwright/test";');
+    write("e2e/signed-in.ts", 'import { test as base } from "./browser";');
+    write("e2e/helpers/pages.ts", 'import { test as base } from "@playwright/test";');
+    write(
+      "e2e/types-only.spec.ts",
+      [
+        'import type { Page } from "@playwright/test";',
+        'import { type Page as BrowserPage, type test as PwTest, expect } from "@playwright/test";',
+        'export type { Page as ExportedPage } from "@playwright/test";',
+        "const selfUrl = import.meta.url",
+        'import { expect as verify } from "@playwright/test";',
+        'import { test } from "./signed-in";',
+      ].join("\n"),
+    );
+    expect(run()).toMatchObject({ status: 0, reported: [] });
+  });
+});
+
+describe("the direct playwright test debt list", () => {
+  it("permits specs listed in DIRECT_PLAYWRIGHT_SPECS and refuses unlisted or stale entries", () => {
+    write("e2e/legacy.spec.ts", 'import { expect, test } from "@playwright/test";');
+    write(
+      "devtools/seams.debt.mjs",
+      'export const DIRECT_PLAYWRIGHT_SPECS = ["e2e/legacy.spec.ts"];',
+    );
+    expect(run()).toMatchObject({ status: 0, reported: [] });
+
+    write("e2e/other.spec.ts", 'import { expect, test } from "@playwright/test";');
+    expect(run()).toMatchObject({ status: 1, reported: ["e2e/other.spec.ts:1"] });
+
+    write("e2e/legacy.spec.ts", 'import { expect, test } from "./browser";');
+    const migrated = run();
+    expect(migrated.status).toBe(1);
+    expect(migrated.stderr).toContain(
+      "e2e/legacy.spec.ts (no longer imports test from @playwright/test)",
+    );
+  });
+
+  it("refuses missing, non-spec, or malformed DIRECT_PLAYWRIGHT_SPECS entries", () => {
+    write("e2e/helper.ts", 'import { test as base } from "@playwright/test";');
+    write(
+      "devtools/seams.debt.mjs",
+      'export const DIRECT_PLAYWRIGHT_SPECS = ["e2e/missing.spec.ts", "e2e/helper.ts"];',
+    );
+    const stale = run();
+    expect(stale.status).toBe(1);
+    expect(stale.stderr).toContain("e2e/missing.spec.ts (gone)");
+    expect(stale.stderr).toContain("e2e/helper.ts (not an e2e spec this gate reads)");
+
+    write("devtools/seams.debt.mjs", 'export const DIRECT_PLAYWRIGHT_SPECS = "bad";');
+    expect(run()).toMatchObject({ status: 2 });
+
+    write(
+      "devtools/seams.debt.mjs",
+      'export const DIRECT_PLAYWRIGHT_SPECS = ["e2e/tasks.spec.ts", "e2e/tasks.spec.ts"];',
+    );
+    expect(run()).toMatchObject({ status: 2 });
   });
 });

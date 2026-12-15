@@ -1,9 +1,16 @@
 import { CANARY, nextClientEvent } from "./client-events";
-import { expect, test } from "./signed-in";
+import { allowClientErrors, expect, test } from "./signed-in";
 
 test("an error nothing caught is recorded by its class, never by what it says", async ({
   page,
 }) => {
+  allowClientErrors(page, {
+    pageErrors: [/TypeError/, /RangeError/],
+    clientEvents: [
+      { kind: "uncaught", error: "TypeError" },
+      { kind: "uncaught", error: "RangeError" },
+    ],
+  });
   const said: string[] = [];
   page.on("console", (message) => said.push(message.text()));
   await page.goto("./");
