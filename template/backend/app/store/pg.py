@@ -643,7 +643,8 @@ class Pool:
     def _pool_kwargs(self, budget: ConnectionBudget) -> dict[str, Any]:
         return {
             "dsn": self._dsn,
-            "min_size": min(self._min_size, budget.pool),
+            "min_size": 0,
+            "init_size": min(self._min_size, budget.pool),
             "max_size": budget.pool,
             "max_inactive_connection_lifetime": self._idle_lifetime,
             **self._connection_options(

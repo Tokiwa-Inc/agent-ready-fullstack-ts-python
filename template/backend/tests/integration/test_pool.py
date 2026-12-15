@@ -515,6 +515,24 @@ async def test_a_connection_held_past_its_bound_is_named_while_it_is_held(
     assert use >= SHORT * 2
 
 
+async def test_the_pool_opens_within_its_budget_and_can_drain_to_zero(
+    provisioned: Provisioned,
+) -> None:
+    pool = Pool(
+        dsn=provisioned.app_dsn,
+        schema=provisioned.schema,
+        draws=Draws(instances=1, in_process={}, outside={}, pool=2),
+        min_size=3,
+        timeouts=TIMEOUTS,
+    )
+    try:
+        opened = await pool.opened()
+        assert opened.get_size() == 2
+        assert opened.get_min_size() == 0
+    finally:
+        await pool.close()
+
+
 async def test_a_unit_that_asks_one_pool_for_a_second_connection_is_refused(
     provisioned: Provisioned,
 ) -> None:

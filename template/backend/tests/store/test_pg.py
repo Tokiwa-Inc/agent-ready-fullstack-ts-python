@@ -6,9 +6,9 @@ import inspect
 import math
 import socket
 import time
-from collections.abc import AsyncGenerator, Generator
+from collections.abc import AsyncGenerator, Callable, Generator
 from contextlib import asynccontextmanager
-from typing import Any, final
+from typing import Any, Never, final
 
 import asyncpg
 import pytest
@@ -36,6 +36,7 @@ from app.store.pg import (
 )
 from app.store.timeouts import SMALLEST_BOUND, TIMEOUTS, Timeouts
 from app.units import BlockInsideABlock, unit
+from tests.event_loop import Reported
 from tests.integration.reading import is_bookkeeping
 
 
@@ -82,6 +83,35 @@ def a_database_on(port: int, timeouts: Timeouts) -> PostgresDatabase:
         kinds=lambda _: {},
         timeouts=timeouts,
     )
+
+
+@pytest.mark.parametrize("ended_first", [False, True], ids=["cancel first", "disconnect first"])
+async def test_cancelling_a_connection_accounts_for_its_authentication_failure(
+    monkeypatch: pytest.MonkeyPatch, asyncio_reports: Reported, ended_first: bool
+) -> None:
+    connections: list[asyncio.Protocol] = []
+
+    async def interrupted(
+        protocol: Callable[[], asyncio.Protocol], _host: str, _port: int
+    ) -> Never:
+        connection = protocol()
+        connections.append(connection)
+        if ended_first:
+            connection.connection_lost(None)
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(asyncio.get_running_loop(), "create_connection", interrupted)
+    database = PostgresDatabase(
+        dsn="postgresql://app@127.0.0.1/app?sslmode=disable",
+        draws=Draws(instances=1, in_process={}, outside={}),
+        kinds=lambda _: {},
+    )
+    with pytest.raises(asyncio.CancelledError):
+        await database.dedicated()
+    [opened] = connections
+    if not ended_first:
+        opened.connection_lost(None)
+    asyncio_reports.check()
 
 
 async def test_a_dedicated_connection_waits_its_own_bound_and_not_the_wait_for_one_in_use() -> None:
@@ -347,6 +377,7 @@ async def test_direct_pool_defaults_and_kwargs(monkeypatch: pytest.MonkeyPatch) 
     assert await reset(object()) is None
     assert "password" not in direct_kwargs
     assert direct_kwargs["min_size"] == 0
+    assert direct_kwargs["init_size"] == 0
     assert direct_kwargs["timeout"] == TIMEOUTS.connect
     assert direct_kwargs["max_inactive_connection_lifetime"] == DEFAULT_IDLE_LIFETIME
     await direct.close()
@@ -382,9 +413,31 @@ async def test_transaction_pool_kwargs_and_prefix(monkeypatch: pytest.MonkeyPatc
     assert await reset_fn(object()) is None
     assert pooled_kwargs["password"] is provider
     assert pooled_kwargs["min_size"] == 0
+    assert pooled_kwargs["init_size"] == 0
     assert pooled_kwargs["timeout"] == TIMEOUTS.connect
     assert pooled_kwargs["max_inactive_connection_lifetime"] == DEFAULT_IDLE_LIFETIME
     await pooled.close()
+
+
+async def test_nonzero_min_size_opens_as_init_size_with_zero_floor(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pool_calls: list[dict[str, Any]] = []
+    executed: list[str] = []
+    _fake_pool_env(monkeypatch, executed, pool_calls)
+    direct = PostgresDatabase(
+        dsn="postgresql://app@127.0.0.1:5432/app",
+        draws=Draws(instances=1, in_process={}, outside={}, pool=6),
+        min_size=2,
+        kinds=lambda _: {},
+    )
+
+    assert await direct.check() == Checked("0001", ())
+    [direct_kwargs] = pool_calls
+    assert direct_kwargs["min_size"] == 0
+    assert direct_kwargs["init_size"] == 2
+    assert direct_kwargs["max_size"] == 6
+    await direct.close()
 
 
 @pytest.mark.parametrize(
