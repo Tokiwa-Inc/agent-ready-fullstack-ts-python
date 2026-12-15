@@ -1681,6 +1681,11 @@ What to expect, because it is not all free:
   [adr/template/0044](adr/template/0044-every-end-to-end-spec-runs-through-the-runtime-error-fixture.md)
   says why.
 
+- **From 0.154.1 a cancelled Postgres connection ends its authentication.**
+  The usual `make install` updates asyncpg to 0.32 in `backend/uv.lock`. Commit that lock.
+  The pool still opens up to `min_size` connections at startup and can close all idle
+  connections. The driver now calls the startup count `init_size`.
+
 **If you deleted an entry from `ddl.py`, read this before updating.** Deleting one used to be
 silent. It is not any more: every database that applied that entry reports a key your build no
 longer carries. The `serving` log line names the key, and `make schema` refuses to forget it.
