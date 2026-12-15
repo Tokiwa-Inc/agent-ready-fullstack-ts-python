@@ -1,6 +1,6 @@
-import { test as base } from "@playwright/test";
+import { test as base } from "./browser";
 
-export { expect } from "@playwright/test";
+export { allowClientErrors, expect } from "./browser";
 
 export const test = base.extend({
   page: async ({ page }, use) => {

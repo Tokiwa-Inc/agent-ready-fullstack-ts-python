@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { CANARY, nextClientEvent, REQUEST_ID } from "./client-events";
-import { expect, test } from "./signed-in";
+import { allowClientErrors, expect, test } from "./signed-in";
 
 async function tasksAnswer(page: Page, status: number, body: unknown): Promise<void> {
   await page.route("**/api/tasks", (route) =>
@@ -16,6 +16,12 @@ async function tasksAnswer(page: Page, status: number, body: unknown): Promise<v
 test("a query that fails is recorded with its status and the id it answered with", async ({
   page,
 }) => {
+  allowClientErrors(page, {
+    consoleErrors: [/status of 500/],
+    clientEvents: [
+      { kind: "query", route: "/", error: "ApiError", status: 500, request_id: REQUEST_ID },
+    ],
+  });
   await tasksAnswer(page, 500, { detail: CANARY });
 
   const [posted] = await Promise.all([nextClientEvent(page), page.goto("./")]);
@@ -27,6 +33,10 @@ test("a query that fails is recorded with its status and the id it answered with
 });
 
 test("a mutation that fails is recorded", async ({ page }) => {
+  allowClientErrors(page, {
+    consoleErrors: [/status of 404/],
+    clientEvents: [{ kind: "mutation", error: "ApiError", status: 404 }],
+  });
   await page.goto("./");
   const title = `Client event ${Date.now()}`;
   await page.getByLabel("New task title").fill(title);
@@ -48,6 +58,9 @@ test("a mutation that fails is recorded", async ({ page }) => {
 });
 
 test("an error a boundary caught while rendering is recorded", async ({ page }) => {
+  allowClientErrors(page, {
+    clientEvents: [{ kind: "caught", error: "TypeError", route: "/" }],
+  });
   await tasksAnswer(page, 200, { tasks: [null], next: null });
 
   const [posted] = await Promise.all([nextClientEvent(page), page.goto("./")]);

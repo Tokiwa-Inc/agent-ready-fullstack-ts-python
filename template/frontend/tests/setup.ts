@@ -66,6 +66,8 @@ afterAll(() => {
   vi.unstubAllEnvs();
   localStorage.clear();
   sessionStorage.clear();
+  delete window.clientEvents;
+  delete window.onClientEvent;
   window.history.replaceState(null, "", "/");
   if (!againstLiveBackend) {
     server.close();

@@ -1,0 +1,136 @@
+import { allowClientErrors, attachRuntimeErrorGuard, expect, test } from "./browser";
+import { CANARY } from "./client-events";
+
+test("a clean visit records no client events", async ({ page }) => {
+  await page.goto("./");
+  await page.waitForLoadState("networkidle");
+
+  expect(await page.evaluate(() => window.clientEvents)).toEqual([]);
+});
+
+test("fails teardown on unapproved pageerror, console.error, and client event", async ({
+  context,
+}) => {
+  const probe = await context.newPage();
+  const finish = await attachRuntimeErrorGuard(probe);
+  try {
+    await probe.goto("./");
+    await probe.waitForLoadState("networkidle");
+
+    await probe.evaluate(() => {
+      console.error("unexpected probe failure");
+    });
+    const [pageError] = await Promise.all([
+      probe.waitForEvent("pageerror"),
+      probe.evaluate((canary) => {
+        setTimeout(() => {
+          throw new TypeError(canary);
+        });
+      }, CANARY),
+    ]);
+    expect(pageError.message).toContain(CANARY);
+
+    const events = await probe.evaluate(() => window.clientEvents);
+    expect(events).toEqual([
+      {
+        kind: "uncaught",
+        route: expect.stringMatching(/^\//),
+        error: "TypeError",
+        status: null,
+        request_id: null,
+      },
+    ]);
+    expect(JSON.stringify(events)).not.toContain(CANARY);
+
+    await expect(finish({ flush: true, check: true })).rejects.toThrow(
+      /Unexpected runtime errors during the spec:[\s\S]*- pageerror: TypeError:[\s\S]*- console\.error: unexpected probe failure[\s\S]*- client event: \{.*"kind":"uncaught".*"error":"TypeError"/,
+    );
+  } finally {
+    await finish({ flush: false, check: false });
+    await probe.close();
+  }
+});
+
+test("captures client events across a reload even after the in-page buffer resets", async ({
+  context,
+}) => {
+  const probe = await context.newPage();
+  const finish = await attachRuntimeErrorGuard(probe);
+  try {
+    await probe.goto("./");
+    await probe.waitForLoadState("networkidle");
+    await Promise.all([
+      probe.waitForEvent("pageerror"),
+      probe.evaluate(() => {
+        setTimeout(() => {
+          throw new RangeError("before reload");
+        });
+      }),
+    ]);
+
+    await probe.reload();
+    await probe.waitForLoadState("networkidle");
+    expect(await probe.evaluate(() => window.clientEvents)).toEqual([]);
+
+    await expect(finish({ flush: true, check: true })).rejects.toThrow(
+      /Unexpected runtime errors during the spec:[\s\S]*- pageerror: RangeError: before reload[\s\S]*- client event: \{.*"kind":"uncaught".*"error":"RangeError"/,
+    );
+  } finally {
+    await finish({ flush: false, check: false });
+    await probe.close();
+  }
+});
+
+test("fails when an allowed error occurs more times than permitted", async ({ context }) => {
+  const probe = await context.newPage();
+  const finish = await attachRuntimeErrorGuard(probe);
+  try {
+    allowClientErrors(probe, {
+      consoleErrors: [{ matches: /expected warning/, count: 1 }],
+    });
+    await probe.goto("./");
+    await probe.waitForLoadState("networkidle");
+
+    await probe.evaluate(() => {
+      console.error("expected warning once");
+      console.error("expected warning twice");
+    });
+
+    await expect(finish({ flush: true, check: true })).rejects.toThrow(
+      /Unexpected runtime errors during the spec:\n- console\.error: expected warning twice\n/,
+    );
+  } finally {
+    await finish({ flush: false, check: false });
+    await probe.close();
+  }
+});
+
+test("reports recorded errors even after the page closes and refuses unmanaged pages", async ({
+  context,
+}) => {
+  const unmanaged = await context.newPage();
+  try {
+    expect(() => allowClientErrors(unmanaged, { consoleErrors: ["x"] })).toThrow(
+      /requires a page from e2e\/browser\.ts/,
+    );
+  } finally {
+    await unmanaged.close();
+  }
+
+  const probe = await context.newPage();
+  const finish = await attachRuntimeErrorGuard(probe);
+  try {
+    await probe.goto("./");
+    await probe.waitForLoadState("networkidle");
+    await probe.evaluate(() => {
+      console.error("before page close");
+    });
+    await probe.close();
+
+    await expect(finish({ flush: true, check: true })).rejects.toThrow(
+      /Unexpected runtime errors during the spec:\n- console\.error: before page close\n/,
+    );
+  } finally {
+    await finish({ flush: false, check: false });
+  }
+});

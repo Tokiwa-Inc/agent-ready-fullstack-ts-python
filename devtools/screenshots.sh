@@ -31,7 +31,7 @@ pnpm -C frontend install >/dev/null
 pnpm -C frontend exec playwright install chromium >/dev/null
 
 cat >frontend/e2e/screenshots.spec.ts <<'SPEC'
-import { test, expect } from "@playwright/test";
+import { expect, test } from "./browser";
 
 test.use({ viewport: { width: 1280, height: 720 } });
 

@@ -41,7 +41,8 @@ and the bullet on `identity_stub` below says why.
 | `app/log_lines.py`: its own log lines | `app/log.py`: the format, the request line, the template's lines |
 | `app/jobs.py`: its kinds of job, and the handler of each | `app/store/jobs.py`, `app/store/pg_jobs.py`, `app/worker.py` |
 | `app/job_retention.py`: how long the jobs that ended stay | `app/store/jobs.py`: `Retention`; `app/worker.py` |
-| `frontend/e2e/signed-in.ts`: how its live specs sign in | the live specs that use its `test` |
+| `frontend/e2e/signed-in.ts`: how its live specs sign in | `frontend/e2e/browser.ts`: the runtime-error fixture and `allowClientErrors`; `frontend/e2e/runtime-errors.ts`: the matcher and count rules |
+| `frontend/devtools/seams.debt.mjs`: specs that still import `test` from `@playwright/test` | `frontend/devtools/seams.mjs`: the seams check and stale-debt check ([0044](0044-every-end-to-end-spec-runs-through-the-runtime-error-fixture.md)) |
 | `frontend/tests/read-budgets.ts`: its screens' read budgets, and its streams | `frontend/tests/first-draw.tsx`: `ReadBudget`, `readsOf`, `screens` |
 | `frontend/tests/signed-in.ts`: how the read-budget test signs in | `frontend/tests/slow/first-draw.test.tsx` |
 | `frontend/src/app-providers.tsx`: the providers around the router | `frontend/src/main.tsx`, `frontend/tests/first-draw.tsx`, `frontend/tests/render.tsx` |
@@ -68,7 +69,7 @@ and the bullet on `identity_stub` below says why.
   own `app/jobs.py`. `app/wiring.py` imports it, so a project without one fails at once. This is
   the cost of the second considered option below, taken for this one module.
   [0027](0027-work-that-outlives-its-request-is-a-job-that-a-worker-process-claims.md).
-- **`frontend/e2e/signed-in.ts` does nothing under the identity stub.** A project that
+- **`frontend/e2e/signed-in.ts` composes `frontend/e2e/browser.ts` and does nothing under the identity stub.** A project that
   authenticates signs in there, and every live spec opens the app through it.
 - **The project's tests of what its production refuses are excluded on update instead.**
   `tests/environment/test_environment.py` and `tests/started/test_environment.py` are in

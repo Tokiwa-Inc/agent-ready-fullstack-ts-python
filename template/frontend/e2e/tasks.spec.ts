@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./browser";
 
 test("adds a task against the mock backend", async ({ page }) => {
   await page.goto("./");

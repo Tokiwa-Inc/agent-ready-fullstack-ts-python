@@ -4,10 +4,19 @@ import type { ClientEvent, ClientEvents, FirstDraw } from "@/api/types";
 import { router } from "@/router";
 
 export type RecordClientEvent = (kind: ClientEvent["kind"], error: unknown) => void;
+export type ClientEventListener = (event: ClientEvent) => void;
+
+declare global {
+  interface Window {
+    clientEvents?: readonly ClientEvent[];
+    onClientEvent?: ClientEventListener;
+  }
+}
 
 const CATEGORY = ["app", "client-events"];
 const UNDELIVERABLE = [...CATEGORY, "undeliverable"];
 const MAX_PER_PAGE = 20;
+const MAX_RECORDED = 200;
 const DRAWS_PER_BATCH = 20;
 
 function clientEventFor(kind: ClientEvent["kind"], error: unknown): ClientEvent {
@@ -47,7 +56,14 @@ function sendToBackend(record: LogRecord): void {
   deliver([event]);
 }
 
-export function startClientEvents(): RecordClientEvent {
+function remember(tab: Window, recorded: ClientEvent[], event: ClientEvent): void {
+  if (recorded.length < MAX_RECORDED) {
+    recorded.push(event);
+  }
+  tab.onClientEvent?.(event);
+}
+
+export function startClientEvents(tab: Window = window): RecordClientEvent {
   configureSync({
     reset: true,
     sinks: { backend: sendToBackend, console: getConsoleSink() },
@@ -63,8 +79,11 @@ export function startClientEvents(): RecordClientEvent {
   });
   const logger = getLogger(CATEGORY);
   const sent = new Set<string>();
+  const recorded: ClientEvent[] = [];
+  tab.clientEvents = recorded;
   return (kind, error) => {
     const event = clientEventFor(kind, error);
+    remember(tab, recorded, event);
     const fingerprint = `${event.kind} ${event.error} ${event.route} ${event.status}`;
     if (sent.has(fingerprint) || sent.size >= MAX_PER_PAGE) {
       return;

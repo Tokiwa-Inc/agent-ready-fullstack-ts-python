@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { allowClientErrors, expect, test } from "./browser";
 import { mockChangesFromTheStart, mockTimePasses } from "./mock";
 
 const REFUSED = "The tasks are not reachable";
@@ -8,6 +8,10 @@ test("a spec's mock answer reaches a read alone and a read inside a group", asyn
   baseURL,
 }) => {
   if (baseURL === undefined) throw new Error("the spec needs the server address");
+  allowClientErrors(page, {
+    consoleErrors: [{ matches: /status of 500/, count: 2 }],
+    clientEvents: [{ kind: "query", route: "/", error: "ApiError", status: 500 }],
+  });
   await mockChangesFromTheStart(
     page,
     (seam, detail) =>

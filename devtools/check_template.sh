@@ -995,6 +995,11 @@ need_grep 'process.env.BACKEND_PORT' frontend/vite.config.ts
 need_grep 'process.env.PREVIEW_PORT' frontend/playwright.config.ts "No gate runs the Playwright configs, so a hard-coded port fails nowhere."
 need_grep 'process.env.FRONTEND_PORT' frontend/playwright.live.config.ts
 need frontend/e2e/signed-in.ts
+need frontend/e2e/browser.ts
+need frontend/e2e/runtime-errors.ts
+need frontend/e2e/browser.spec.ts
+need_grep 'from "./browser"' frontend/e2e/signed-in.ts
+need frontend/devtools/seams.debt.mjs
 need_no_grep 'localhost:5173' frontend/playwright.live.config.ts "The live config starts no server, so a hard-coded port points at whatever else listens there."
 need_grep 'reuseExistingServer: false' frontend/playwright.config.ts "Playwright checks only that something answers on the URL, so a stranger's server absorbs the suite."
 need_grep '^dist-e2e/$' .gitignore
@@ -1167,7 +1172,8 @@ need_only f docs/adr/template \
     0040-a-pooled-connection-carries-no-session-state.md \
     0041-a-test-holds-the-mock-clock-and-changes-a-mock-answer-through-msw.md \
     0042-a-part-answers-304-to-a-caller-that-holds-its-version.md \
-    0043-the-release-step-runs-each-entry-once.md
+    0043-the-release-step-runs-each-entry-once.md \
+    0044-every-end-to-end-spec-runs-through-the-runtime-error-fixture.md
 
 echo "==> assert tenant isolation is wired, not just described"
 need_grep 'FORCE ROW LEVEL SECURITY' deploy/schema.sql "Under ENABLE alone, a table's owner bypasses its own policies and reads every row."
