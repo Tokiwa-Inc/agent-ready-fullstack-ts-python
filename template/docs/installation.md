@@ -1686,6 +1686,13 @@ What to expect, because it is not all free:
   The pool still opens up to `min_size` connections at startup and can close all idle
   connections. The driver now calls the startup count `init_size`.
 
+- **From 0.154.2 a spec allows a refusal it provokes with `count: "every"`.** How often the app
+  asks again after a refusal is timing, so an exact `count` fails on a slow machine. A rule with
+  `count: "every"` allows each occurrence and fails the spec when the error never happens. Change
+  each `count: n` that a spec gives to a refused request. `e2e/browser.spec.ts` and
+  `e2e/client-events.live.spec.ts` no longer assert an event's `route`: the router has matched no
+  route at the moment of a very early error.
+
 **If you deleted an entry from `ddl.py`, read this before updating.** Deleting one used to be
 silent. It is not any more: every database that applied that entry reports a key your build no
 longer carries. The `serving` log line names the key, and `make schema` refuses to forget it.
