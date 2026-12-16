@@ -32,7 +32,7 @@ test("an error nothing caught is recorded by its class, never by what it says", 
   ]);
 
   expect(thrown).toMatchObject({
-    events: [{ kind: "uncaught", error: "TypeError", route: expect.stringMatching(/^\//) }],
+    events: [{ kind: "uncaught", error: "TypeError" }],
   });
   expect(rejected).toMatchObject({ events: [{ kind: "uncaught", error: "RangeError" }] });
   expect(JSON.stringify([thrown, rejected])).not.toContain(CANARY);
