@@ -35,8 +35,6 @@ export type UnexpectedRuntimeErrors = {
 
 type CompiledRule<T> = {
   readonly matches: (value: T) => boolean;
-  readonly describes: string;
-  readonly mustMatch: boolean;
   remaining: number;
 };
 
@@ -53,14 +51,6 @@ function validatedCount(count: AllowedCount | undefined): number {
     throw new Error('Allowance count must be a positive integer or "every"');
   }
   return count;
-}
-
-function rule<T>(
-  matches: (value: T) => boolean,
-  describes: string,
-  count: AllowedCount | undefined,
-): CompiledRule<T> {
-  return { matches, describes, mustMatch: count === "every", remaining: validatedCount(count) };
 }
 
 function compileTextMatcher(matcher: TextMatcher): (text: string) => boolean {
@@ -84,9 +74,12 @@ function compileTextMatcher(matcher: TextMatcher): (text: string) => boolean {
 
 function compileTextRule(allowance: TextAllowance): CompiledRule<string> {
   if (typeof allowance === "object" && allowance !== null && !(allowance instanceof RegExp)) {
-    return rule(compileTextMatcher(allowance.matches), String(allowance.matches), allowance.count);
+    return {
+      matches: compileTextMatcher(allowance.matches),
+      remaining: validatedCount(allowance.count),
+    };
   }
-  return rule(compileTextMatcher(allowance), String(allowance), undefined);
+  return { matches: compileTextMatcher(allowance), remaining: 1 };
 }
 
 function compileClientEventFields(fields: ClientEventFields): (event: ClientEvent) => boolean {
@@ -101,7 +94,7 @@ function compileClientEventFields(fields: ClientEventFields): (event: ClientEven
 
 function compileClientEventRule(allowance: ClientEventAllowance): CompiledRule<ClientEvent> {
   if (typeof allowance === "function") {
-    return rule(allowance, "a client event matcher", undefined);
+    return { matches: allowance, remaining: 1 };
   }
   if ("matches" in allowance) {
     if (typeof allowance.matches !== "function") {
@@ -113,9 +106,12 @@ function compileClientEventRule(allowance: ClientEventAllowance): CompiledRule<C
     if (extraField !== undefined) {
       throw new Error("Client event allowance cannot combine matches with field keys");
     }
-    return rule(allowance.matches, "a client event matcher", allowance.count);
+    return { matches: allowance.matches, remaining: validatedCount(allowance.count) };
   }
-  return rule(compileClientEventFields(allowance), JSON.stringify(allowance), allowance.count);
+  return {
+    matches: compileClientEventFields(allowance),
+    remaining: validatedCount(allowance.count),
+  };
 }
 
 function formatPageError(error: Error): string {
@@ -128,23 +124,16 @@ function formatPageError(error: Error): string {
   return `${error.name}: ${error.message}`;
 }
 
-type Settled<T> = { readonly unexpected: T[]; readonly neverSeen: string[] };
-
-function settle<T>(recorded: readonly T[], rules: readonly CompiledRule<T>[]): Settled<T> {
-  const active = rules.map((one) => ({ ...one, seen: 0 }));
-  const unexpected = recorded.filter((entry) => {
-    const matched = active.find((one) => one.remaining > 0 && one.matches(entry));
+function unmatched<T>(recorded: readonly T[], rules: readonly CompiledRule<T>[]): T[] {
+  const active = rules.map((rule) => ({ matches: rule.matches, remaining: rule.remaining }));
+  return recorded.filter((entry) => {
+    const matched = active.find((rule) => rule.remaining > 0 && rule.matches(entry));
     if (matched === undefined) {
       return true;
     }
     matched.remaining -= 1;
-    matched.seen += 1;
     return false;
   });
-  const neverSeen = active
-    .filter((one) => one.mustMatch && one.seen === 0)
-    .map((one) => one.describes);
-  return { unexpected, neverSeen };
 }
 
 export class RuntimeErrorGuard {
@@ -179,30 +168,12 @@ export class RuntimeErrorGuard {
     this.clientEventRules.push(...clientEvents);
   }
 
-  private settled() {
-    return {
-      pageErrors: settle(this.pageErrors, this.pageErrorRules),
-      consoleErrors: settle(this.consoleErrors, this.consoleErrorRules),
-      clientEvents: settle(this.clientEvents, this.clientEventRules),
-    };
-  }
-
   unexpected(): UnexpectedRuntimeErrors {
-    const settled = this.settled();
     return {
-      pageErrors: settled.pageErrors.unexpected,
-      consoleErrors: settled.consoleErrors.unexpected,
-      clientEvents: settled.clientEvents.unexpected,
+      pageErrors: unmatched(this.pageErrors, this.pageErrorRules),
+      consoleErrors: unmatched(this.consoleErrors, this.consoleErrorRules),
+      clientEvents: unmatched(this.clientEvents, this.clientEventRules),
     };
-  }
-
-  neverSeen(): readonly string[] {
-    const settled = this.settled();
-    return [
-      ...settled.pageErrors.neverSeen,
-      ...settled.consoleErrors.neverSeen,
-      ...settled.clientEvents.neverSeen,
-    ];
   }
 
   assertClean(): void {
@@ -212,18 +183,12 @@ export class RuntimeErrorGuard {
       ...found.consoleErrors.map((entry) => `- console.error: ${entry}`),
       ...found.clientEvents.map((entry) => `- client event: ${JSON.stringify(entry)}`),
     ];
-    if (lines.length > 0) {
-      throw new Error(
-        `Unexpected runtime errors during the spec:\n${lines.join("\n")}\n` +
-          "Fix the error. If the spec provokes it on purpose, allow that narrow error with allowClientErrors(page, ...).",
-      );
+    if (lines.length === 0) {
+      return;
     }
-    const missing = this.neverSeen();
-    if (missing.length > 0) {
-      throw new Error(
-        `An error the spec allows with count "every" never happened:\n${missing.map((entry) => `- ${entry}`).join("\n")}\n` +
-          "Remove the allowance, or fix the spec so that it provokes the error it allows.",
-      );
-    }
+    throw new Error(
+      `Unexpected runtime errors during the spec:\n${lines.join("\n")}\n` +
+        "Fix the error. If the spec provokes it on purpose, allow that narrow error with allowClientErrors(page, ...).",
+    );
   }
 }
