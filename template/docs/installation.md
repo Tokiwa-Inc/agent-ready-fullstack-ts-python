@@ -1706,6 +1706,10 @@ What to expect, because it is not all free:
   - Run `make lint`: it sorts the new imports.
   [adr/template/0007](adr/template/0007-the-models-are-a-layering-written-down.md) says why.
 
+- **From 0.155.1 a spec waits for a console error before it closes the page.** A page that closes
+  while a console message is in flight can lose the message, and has crashed the headless
+  browser of the worker. `e2e/browser.spec.ts` shows the wait with `waitForEvent("console")`.
+
 **If you deleted an entry from `ddl.py`, read this before updating.** Deleting one used to be
 silent. It is not any more: every database that applied that entry reports a key your build no
 longer carries. The `serving` log line names the key, and `make schema` refuses to forget it.
