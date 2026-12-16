@@ -2,9 +2,11 @@ import type { ClientEvent } from "../src/api/types";
 
 export type TextMatcher = string | RegExp | ((text: string) => boolean);
 
+export type AllowedCount = number | "every";
+
 export type TextAllowance =
   | TextMatcher
-  | { readonly matches: TextMatcher; readonly count?: number };
+  | { readonly matches: TextMatcher; readonly count?: AllowedCount };
 
 export type ClientEventFields = {
   readonly kind?: ClientEvent["kind"];
@@ -16,8 +18,8 @@ export type ClientEventFields = {
 
 export type ClientEventAllowance =
   | ((event: ClientEvent) => boolean)
-  | (ClientEventFields & { readonly count?: number })
-  | { readonly matches: (event: ClientEvent) => boolean; readonly count?: number };
+  | (ClientEventFields & { readonly count?: AllowedCount })
+  | { readonly matches: (event: ClientEvent) => boolean; readonly count?: AllowedCount };
 
 export type AllowedClientErrors = {
   readonly pageErrors?: readonly TextAllowance[];
@@ -38,12 +40,15 @@ type CompiledRule<T> = {
 
 const CLIENT_EVENT_KEYS = ["kind", "route", "error", "status", "request_id"] as const;
 
-function validatedCount(count: number | undefined): number {
+function validatedCount(count: AllowedCount | undefined): number {
   if (count === undefined) {
     return 1;
   }
+  if (count === "every") {
+    return Number.POSITIVE_INFINITY;
+  }
   if (!Number.isInteger(count) || count < 1) {
-    throw new Error("Allowance count must be a positive integer");
+    throw new Error('Allowance count must be a positive integer or "every"');
   }
   return count;
 }
@@ -67,11 +72,14 @@ function compileTextMatcher(matcher: TextMatcher): (text: string) => boolean {
   return matcher;
 }
 
-function compileTextRule(rule: TextAllowance): CompiledRule<string> {
-  if (typeof rule === "object" && rule !== null && !(rule instanceof RegExp)) {
-    return { matches: compileTextMatcher(rule.matches), remaining: validatedCount(rule.count) };
+function compileTextRule(allowance: TextAllowance): CompiledRule<string> {
+  if (typeof allowance === "object" && allowance !== null && !(allowance instanceof RegExp)) {
+    return {
+      matches: compileTextMatcher(allowance.matches),
+      remaining: validatedCount(allowance.count),
+    };
   }
-  return { matches: compileTextMatcher(rule), remaining: 1 };
+  return { matches: compileTextMatcher(allowance), remaining: 1 };
 }
 
 function compileClientEventFields(fields: ClientEventFields): (event: ClientEvent) => boolean {
@@ -84,23 +92,26 @@ function compileClientEventFields(fields: ClientEventFields): (event: ClientEven
   return (event) => checks.every((check) => check(event));
 }
 
-function compileClientEventRule(rule: ClientEventAllowance): CompiledRule<ClientEvent> {
-  if (typeof rule === "function") {
-    return { matches: rule, remaining: 1 };
+function compileClientEventRule(allowance: ClientEventAllowance): CompiledRule<ClientEvent> {
+  if (typeof allowance === "function") {
+    return { matches: allowance, remaining: 1 };
   }
-  if ("matches" in rule) {
-    if (typeof rule.matches !== "function") {
+  if ("matches" in allowance) {
+    if (typeof allowance.matches !== "function") {
       throw new Error("Client event allowance matches must be a function");
     }
     const extraField = CLIENT_EVENT_KEYS.find(
-      (key) => rule[key as keyof typeof rule] !== undefined,
+      (key) => allowance[key as keyof typeof allowance] !== undefined,
     );
     if (extraField !== undefined) {
       throw new Error("Client event allowance cannot combine matches with field keys");
     }
-    return { matches: rule.matches, remaining: validatedCount(rule.count) };
+    return { matches: allowance.matches, remaining: validatedCount(allowance.count) };
   }
-  return { matches: compileClientEventFields(rule), remaining: validatedCount(rule.count) };
+  return {
+    matches: compileClientEventFields(allowance),
+    remaining: validatedCount(allowance.count),
+  };
 }
 
 function formatPageError(error: Error): string {

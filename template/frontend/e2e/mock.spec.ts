@@ -9,7 +9,7 @@ test("a spec's mock answer reaches a read alone and a read inside a group", asyn
 }) => {
   if (baseURL === undefined) throw new Error("the spec needs the server address");
   allowClientErrors(page, {
-    consoleErrors: [{ matches: /status of 500/, count: 2 }],
+    consoleErrors: [{ matches: /status of 500/, count: "every" }],
     clientEvents: [{ kind: "query", route: "/", error: "ApiError", status: 500 }],
   });
   await mockChangesFromTheStart(

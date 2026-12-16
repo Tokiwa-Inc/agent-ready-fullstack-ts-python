@@ -84,6 +84,23 @@ describe("runtime error guard allowances", () => {
     expect(() => guard.assertClean()).not.toThrow();
   });
 
+  it("allows every occurrence of an error that the spec provokes", () => {
+    const guard = new RuntimeErrorGuard();
+    guard.allow({
+      consoleErrors: [{ matches: /status of 403/, count: "every" }],
+      clientEvents: [{ kind: "query", error: "ApiError", status: 500, count: "every" }],
+    });
+
+    for (let refused = 0; refused < 7; refused += 1) {
+      guard.recordConsoleError("Failed to load resource: status of 403");
+      guard.recordClientEvent(EVENT_QUERY);
+    }
+    guard.recordConsoleError("Failed to load resource: status of 500");
+
+    expect(guard.unexpected().consoleErrors).toEqual(["Failed to load resource: status of 500"]);
+    expect(guard.unexpected().clientEvents).toEqual([]);
+  });
+
   it("formats empty and error-prefixed page errors clearly", () => {
     const guard = new RuntimeErrorGuard();
     guard.recordPageError(new TypeError(""));
@@ -126,15 +143,15 @@ describe("runtime error guard allowance validation", () => {
       /string, RegExp, or function/,
     );
     expect(() => guard.allow({ consoleErrors: [{ matches: "500", count: 0 }] })).toThrow(
-      /positive integer/,
+      /positive integer or "every"/,
     );
     expect(() => guard.allow({ consoleErrors: [{ matches: "500", count: 1.5 }] })).toThrow(
-      /positive integer/,
+      /positive integer or "every"/,
     );
     expect(() => guard.allow({ clientEvents: [{}] })).toThrow(/name at least one field/);
     expect(() => guard.allow({ clientEvents: [{ count: 1 }] })).toThrow(/name at least one field/);
     expect(() => guard.allow({ clientEvents: [{ kind: "query", count: 0 }] })).toThrow(
-      /positive integer/,
+      /positive integer or "every"/,
     );
     expect(() =>
       guard.allow({

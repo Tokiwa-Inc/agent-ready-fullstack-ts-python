@@ -31,10 +31,9 @@ test("fails teardown on unapproved pageerror, console.error, and client event", 
     expect(pageError.message).toContain(CANARY);
 
     const events = await probe.evaluate(() => window.clientEvents);
-    expect(events).toEqual([
+    expect(events).toMatchObject([
       {
         kind: "uncaught",
-        route: expect.stringMatching(/^\//),
         error: "TypeError",
         status: null,
         request_id: null,

@@ -25,6 +25,7 @@ from app.main import create_app
 from app.store import Checked, Database, ddl
 from app.store.conn import migration_lock
 from app.store.migrate import (
+    MIGRATION_BOUNDS,
     LockNotGrantedError,
     MigrationBounds,
     apply,
@@ -32,6 +33,7 @@ from app.store.migrate import (
     known_keys,
     known_version,
 )
+from app.store.timeouts import milliseconds
 from tests.clock import elapse
 from tests.integration.conftest import (
     ONE_PROCESS,
@@ -311,10 +313,19 @@ async def test_a_migration_sets_its_own_statement_bound_over_the_one_its_login_h
     import asyncpg
 
     schema = a_fresh_schema_name()
-    conn = await asyncpg.connect(dsn=postgres_dsn(), server_settings={"statement_timeout": "1"})
+    conn = await asyncpg.connect(dsn=postgres_dsn(), server_settings={"statement_timeout": "250"})
+    reference = await asyncpg.connect(dsn=postgres_dsn())
     try:
         assert await apply(conn, schema) == known_version()
+
+        await reference.execute(
+            f"SET statement_timeout = {milliseconds(MIGRATION_BOUNDS.statement)}"
+        )
+        assert await conn.fetchval("SHOW statement_timeout") == await reference.fetchval(
+            "SHOW statement_timeout"
+        )
     finally:
+        await reference.close()
         await conn.close()
         await drop_schema(postgres_dsn(), schema)
 
