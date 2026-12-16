@@ -11,7 +11,7 @@ entry of `READ_INTO_NO_MODEL` names. `app/store/locations.py` holds the template
 
 from typing import Final
 
-from app.models import Task
+from app.models.tasks import Task
 from app.shapes import Location
 
 TASKS: Final = Location("tasks", Task)

@@ -10,7 +10,7 @@ import pytest
 
 from app.audit_events import acting_as
 from app.identity.shared import SENTINEL_TENANT, Actor
-from app.models import JsonObject
+from app.models.jobs import JsonObject
 from app.store.jobs import RETENTION_ACTOR, Handler, Leases, Retention, fenced
 from app.store.pg import PostgresDatabase
 from app.store.pg_jobs import JobClaims

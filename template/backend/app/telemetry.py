@@ -60,7 +60,7 @@ from opentelemetry.util.types import Attributes
 
 from app import first_draw_meters, log
 from app.deployment import SEMCONV_ENV, STABLE_SEMCONV
-from app.models import FirstDraw
+from app.models.client_events import FirstDraw
 from app.store import Database, Pooled
 from app.wiring import TelemetrySettings
 

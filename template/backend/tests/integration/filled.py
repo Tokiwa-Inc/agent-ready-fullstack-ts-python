@@ -31,7 +31,9 @@ an entry that the file holds and the list no longer names.
 
 from app.audit_events import acting_as
 from app.identity.shared import Actor, Principal
-from app.models import PAGE_MAX, CreateTaskBody, JsonObject
+from app.models.jobs import JsonObject
+from app.models.shared import PAGE_MAX
+from app.models.tasks import CreateTaskBody
 from app.store import Database
 from app.task_jobs import CLOSE_A_TASK
 from tests.integration.sent import Sent

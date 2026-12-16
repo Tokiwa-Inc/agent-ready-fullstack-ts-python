@@ -14,7 +14,8 @@ from uuid import uuid4
 
 from app.identity.shared import SENTINEL_TENANT
 from app.jobs import kinds
-from app.models import PAGE_MAX, JsonObject
+from app.models.jobs import JsonObject
+from app.models.shared import PAGE_MAX
 from app.store.jobs import Handler
 from app.store.memory import MemoryDatabase
 from tests.asks.counted import asks_held, grown

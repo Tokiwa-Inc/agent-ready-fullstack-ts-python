@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from app.models import JsonObject
+from app.models.jobs import JsonObject
 
 
 @dataclass(frozen=True)

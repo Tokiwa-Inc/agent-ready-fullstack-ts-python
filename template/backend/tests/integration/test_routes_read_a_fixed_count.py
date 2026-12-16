@@ -22,7 +22,8 @@ from fastapi import FastAPI, Request
 from app.deployment import UNIT_OF_WORK_MODE_ENV
 from app.deps import PrincipalDep, database_of
 from app.main import create_app
-from app.models import PAGE_MAX, TaskPage
+from app.models.shared import PAGE_MAX
+from app.models.tasks import TaskPage
 from app.store.pg import PostgresDatabase
 from app.units import HOLDS
 from app.waits import SharedWork, beside

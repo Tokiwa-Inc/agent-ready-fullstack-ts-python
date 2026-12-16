@@ -14,7 +14,7 @@ from pydantic import BaseModel
 
 from app.failures import STILL_FREE_TEXT
 from app.main import create_app
-from app.models import Failure
+from app.models.failures import Failure
 
 FAILURE: Final = {"$ref": "#/components/schemas/Failure"}
 

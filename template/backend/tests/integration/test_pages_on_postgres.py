@@ -8,7 +8,8 @@ from uuid import uuid4
 import pytest
 
 from app.audit_events import acting_as
-from app.models import PAGE_MAX, CreateTaskBody
+from app.models.shared import PAGE_MAX
+from app.models.tasks import CreateTaskBody
 from app.store import Database, TaskStore, paging
 from app.store.pg import Pool
 from app.units import Holder

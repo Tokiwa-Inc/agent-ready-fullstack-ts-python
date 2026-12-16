@@ -10,7 +10,7 @@ import pytest
 
 from app.largest_size import LARGEST_SIZE, Schemas, Unbounded, answered, largest, named
 from app.main import create_app
-from app.models import Failure
+from app.models.failures import Failure
 from app.response_limits import DEFAULT_BYTES
 from tests.integration.filled import UNBOUNDED_ANSWERS
 

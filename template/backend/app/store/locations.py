@@ -7,7 +7,7 @@ The template owns this module and updates it. The project's locations are in `ap
 from typing import Final
 
 from app.audit_events import RecordedAuditEvent
-from app.models import Job
+from app.models.jobs import Job
 from app.shapes import Location
 from app.store.jobs import Asked, JobRow
 

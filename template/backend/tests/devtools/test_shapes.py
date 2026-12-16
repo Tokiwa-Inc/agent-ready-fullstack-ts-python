@@ -8,7 +8,7 @@ from typing import Annotated, Any, Literal
 import pytest
 from pydantic import BaseModel, Field, field_serializer
 
-from app.models import JsonObject
+from app.models.jobs import JsonObject
 from app.opened import Open
 from app.shapes import Location
 from app.store.jobs import JOB_INPUTS, Handler, Retired

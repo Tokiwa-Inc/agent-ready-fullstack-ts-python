@@ -23,7 +23,9 @@ from app.audit_events import acting_as, current_actor
 from app.failing import Internal
 from app.identity.shared import SENTINEL_TENANT, Actor
 from app.jobs import kinds
-from app.models import CreateTaskBody, Failure, JsonObject
+from app.models.failures import Failure
+from app.models.jobs import JsonObject
+from app.models.tasks import CreateTaskBody
 from app.pacing import yield_now
 from app.store import Database, TaskStore
 from app.store.jobs import (

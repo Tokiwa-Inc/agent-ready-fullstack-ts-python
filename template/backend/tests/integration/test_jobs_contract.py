@@ -11,7 +11,7 @@ import pytest
 from app import log
 from app.failing import AttemptsSpent
 from app.identity.shared import SENTINEL_TENANT
-from app.models import Failure
+from app.models.failures import Failure
 from app.store.jobs import Leases
 from app.store.pg import PostgresDatabase
 from app.store.pg_jobs import JobClaims

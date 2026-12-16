@@ -14,7 +14,7 @@ from uuid import UUID
 import pytest
 
 from app.jobs import kinds
-from app.models import JsonObject
+from app.models.jobs import JsonObject
 from app.store.jobs import Handler
 from app.store.pg import PostgresDatabase
 from tests.integration.attempting import attempt, handlers_of

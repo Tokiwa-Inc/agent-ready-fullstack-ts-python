@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from app.models import (
+from app.models.client_events import (
     MAX_CLIENT_EVENTS,
     MAX_DRAW_MILLISECONDS,
     MAX_DRAWN_BYTES,

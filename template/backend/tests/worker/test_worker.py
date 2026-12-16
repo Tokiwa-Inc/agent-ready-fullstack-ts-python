@@ -18,7 +18,7 @@ import pytest
 from app import log
 from app.identity.shared import Actor
 from app.loops import DatabaseGone
-from app.models import JsonObject
+from app.models.jobs import JsonObject
 from app.store import Checked, Database, DatabaseUnavailable
 from app.store.budget import Draws
 from app.store.jobs import Asked, Claim, Handler, Kinds, LeaseLost, Leases, Retention

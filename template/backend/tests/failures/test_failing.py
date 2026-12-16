@@ -15,7 +15,7 @@ from app.failing import (
     UndeclarableFailure,
     cause_of,
 )
-from app.models import Failure
+from app.models.failures import Failure
 from app.opened import FROM_STORAGE, OPEN, Unknown
 from tests.source import APP, nodes
 

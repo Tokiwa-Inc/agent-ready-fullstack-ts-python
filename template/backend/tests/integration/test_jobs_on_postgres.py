@@ -23,7 +23,9 @@ from app import log
 from app.audit_events import acting_as
 from app.failing import AttemptsSpent, Internal, KindRetired
 from app.identity.shared import SENTINEL_TENANT, Actor
-from app.models import CreateTaskBody, Failure, Job, JsonObject
+from app.models.failures import Failure
+from app.models.jobs import Job, JsonObject
+from app.models.tasks import CreateTaskBody
 from app.store.job_lifecycle import JobMoveRefused
 from app.store.jobs import (
     MAX_ATTEMPTS,
@@ -975,7 +977,8 @@ async def test_a_worker_stopped_by_sigterm_returns_its_in_flight_claim(
     )
     script = (
         "import asyncio, sys\n"
-        "from app.models import CreateTaskBody, JsonObject\n"
+        "from app.models.jobs import JsonObject\n"
+        "from app.models.tasks import CreateTaskBody\n"
         "from app.store.jobs import Handler\n"
         "from app.store.pg import PostgresDatabase\n"
         "from app.worker import Shutdown, serve\n"

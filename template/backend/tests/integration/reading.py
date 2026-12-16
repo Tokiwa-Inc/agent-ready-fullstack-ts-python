@@ -21,7 +21,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from app import waits
 from app.deps import admitted, resolved_principal
 from app.identity.shared import Principal
-from app.models import PAGE_MAX
+from app.models.shared import PAGE_MAX
 from app.store.ddl import TENANT_GUC, TENANT_TABLES, VERSIONS_TABLE
 from app.store.pg import Pool, PostgresDatabase
 from app.units import Holder

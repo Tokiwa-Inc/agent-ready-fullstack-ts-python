@@ -7,8 +7,8 @@ import ast
 from importlib import import_module
 from typing import Final
 
-from app import models
-from app.models import Task
+from app.models import tasks as models
+from app.models.tasks import Task
 from app.shapes import located
 from tests.shapes.reads import READS
 from tests.source import APP, Module, modules

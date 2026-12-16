@@ -18,16 +18,10 @@ from uuid import uuid4
 
 from app import log
 from app.audit_events import AuditEventPage, RecordedAuditEvent, RequestEvent, acting_as
-from app.models import (
-    PAGE_MAX,
-    CreateTaskBody,
-    Failure,
-    Job,
-    JsonObject,
-    Task,
-    TaskPage,
-    UpdateTaskBody,
-)
+from app.models.failures import Failure
+from app.models.jobs import Job, JsonObject
+from app.models.shared import PAGE_MAX
+from app.models.tasks import CreateTaskBody, Task, TaskPage, UpdateTaskBody
 from app.pacing import backoff
 from app.store import (
     AuditEvents,

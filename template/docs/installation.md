@@ -1686,6 +1686,18 @@ What to expect, because it is not all free:
   The pool still opens up to `min_size` connections at startup and can close all idle
   connections. The driver now calls the startup count `init_size`.
 
+- **From 0.155.0 `app/models/__init__.py` imports nothing.** Python runs a package `__init__`
+  before any module inside it, so a re-export made one import load every shape. This is a major
+  change, and it is a minor while the version starts with `0.`. After the update:
+  - Replace each `from app.models import X` with an import from the module that defines `X`:
+    `from app.models.tasks import Task`. A name that a module of the package defines is the only
+    name the package may give.
+  - Empty `app/models/__init__.py` of its imports, and take `tests/models/test_layering.py` and
+    `tests/models/test_lean_packages.py`. `test_lean_packages.py` fails on each import that is
+    left.
+  - Run `make lint`: it sorts the new imports.
+  [adr/template/0007](adr/template/0007-the-models-are-a-layering-written-down.md) says why.
+
 **If you deleted an entry from `ddl.py`, read this before updating.** Deleting one used to be
 silent. It is not any more: every database that applied that entry reports a key your build no
 longer carries. The `serving` log line names the key, and `make schema` refuses to forget it.

@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app import log, response_limits
-from app.models import ErrorBody
+from app.models.shared import ErrorBody
 from app.refusal import ResponseTimedOut, ResponseTooLarge
 from app.waits import REQUEST_BUDGET_SECONDS
 

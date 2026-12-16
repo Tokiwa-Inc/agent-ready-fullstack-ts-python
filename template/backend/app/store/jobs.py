@@ -26,7 +26,9 @@ from app import log
 from app.audit_events import current_actor
 from app.failing import AttemptsSpent, Internal, cause_of
 from app.identity.shared import Actor
-from app.models import Failure, Id, JobState, JsonObject, Name
+from app.models.failures import Failure
+from app.models.jobs import JobState, JsonObject
+from app.models.shared import Id, Name
 from app.shapes import from_storage
 from app.store import DatabaseUnavailable
 

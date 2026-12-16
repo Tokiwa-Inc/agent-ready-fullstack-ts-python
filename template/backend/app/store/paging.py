@@ -13,7 +13,7 @@ import re
 from dataclasses import dataclass
 from typing import Any, Final
 
-from app.models import PAGE_BYTES, PAGE_MAX
+from app.models.shared import PAGE_BYTES, PAGE_MAX
 
 _ORDER: Final = re.compile(r"^[a-z_][a-z0-9_]*( DESC)?$")
 

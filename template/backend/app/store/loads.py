@@ -21,7 +21,7 @@ from fastapi import FastAPI
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app import units, waits
-from app.models import PAGE_MAX
+from app.models.shared import PAGE_MAX
 from app.waits import SharedWork
 
 type Reading = Callable[[], AbstractAsyncContextManager[Any]]

@@ -33,7 +33,8 @@ from dataclasses import dataclass
 from typing import Final, Protocol, runtime_checkable
 
 from app.audit_events import AuditEventPage, RequestEvent
-from app.models import CreateTaskBody, Job, JsonObject, Task, TaskPage, UpdateTaskBody
+from app.models.jobs import Job, JsonObject
+from app.models.tasks import CreateTaskBody, Task, TaskPage, UpdateTaskBody
 
 BIGINT_DIGITS: Final = 19
 """The most digits a `bigint` has."""

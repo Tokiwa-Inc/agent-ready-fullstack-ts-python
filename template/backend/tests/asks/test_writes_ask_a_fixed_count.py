@@ -21,7 +21,8 @@ from app.audit_events import acting_as
 from app.deps import PrincipalDep, admitted, database_of, resolved_principal
 from app.identity.shared import SENTINEL_TENANT, Principal
 from app.main import ROUTERS
-from app.models import PAGE_MAX, Job, JsonObject
+from app.models.jobs import Job, JsonObject
+from app.models.shared import PAGE_MAX
 from app.pacing import yield_now
 from app.store.jobs import Handler, Kinds
 from app.store.memory import JobsStillAsking, MemoryDatabase

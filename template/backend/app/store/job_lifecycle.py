@@ -8,7 +8,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Final, Literal, cast
 
-from app.models import JobState
+from app.models.jobs import JobState
 
 
 @dataclass(frozen=True)

@@ -31,7 +31,8 @@ import pytest
 
 from app.audit_events import RequestEvent, acting_as
 from app.identity.shared import SENTINEL_TENANT, Actor
-from app.models import PAGE_MAX, CreateTaskBody, UpdateTaskBody
+from app.models.shared import PAGE_MAX
+from app.models.tasks import CreateTaskBody, UpdateTaskBody
 from app.store import Database, NoSuchAuditEvent, TenantUnset
 from tests.pages import every_event, every_task
 

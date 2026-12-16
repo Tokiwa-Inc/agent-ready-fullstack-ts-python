@@ -2,7 +2,7 @@
 reads one page and never this."""
 
 from app.audit_events import RecordedAuditEvent
-from app.models import Task
+from app.models.tasks import Task
 from app.store import AuditEvents, TaskStore
 
 

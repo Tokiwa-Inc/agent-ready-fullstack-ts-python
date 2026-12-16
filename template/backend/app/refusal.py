@@ -15,7 +15,7 @@ from typing import Any, ClassVar, Final, Literal, final
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
 
-from app.models import ErrorBody
+from app.models.shared import ErrorBody
 
 
 class ApiError(HTTPException):

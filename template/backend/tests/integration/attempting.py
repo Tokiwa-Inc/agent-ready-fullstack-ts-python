@@ -7,7 +7,7 @@ from collections.abc import Mapping
 
 from app import units
 from app.audit_events import acting_as
-from app.models import JsonObject
+from app.models.jobs import JsonObject
 from app.store.jobs import Handler, Kinds
 from app.store.loads import loading
 from tests.integration.filled import READS

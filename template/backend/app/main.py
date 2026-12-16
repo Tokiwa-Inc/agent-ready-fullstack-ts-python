@@ -19,7 +19,7 @@ from app import (
 )
 from app.identity.shared import Unauthenticated
 from app.lifespan import lifespan
-from app.models import ErrorBody
+from app.models.shared import ErrorBody
 from app.refusal import (
     ResponseTimedOut,
     ResponseTooLarge,
