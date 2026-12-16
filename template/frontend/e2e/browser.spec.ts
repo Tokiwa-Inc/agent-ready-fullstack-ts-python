@@ -121,9 +121,12 @@ test("reports recorded errors even after the page closes and refuses unmanaged p
   try {
     await probe.goto("./");
     await probe.waitForLoadState("networkidle");
-    await probe.evaluate(() => {
-      console.error("before page close");
-    });
+    await Promise.all([
+      probe.waitForEvent("console", (message) => message.type() === "error"),
+      probe.evaluate(() => {
+        console.error("before page close");
+      }),
+    ]);
     await probe.close();
 
     await expect(finish({ flush: true, check: true })).rejects.toThrow(
