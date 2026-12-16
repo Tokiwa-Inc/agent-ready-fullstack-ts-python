@@ -38,8 +38,9 @@ the fixture while existing debt shrinks over time.
   requires a concrete string, non-global and non-sticky `RegExp`, predicate, or `ClientEvent`
   field rule. Each rule takes a positive integer `count` that defaults to `1`. A spec that refuses a
   request on purpose sets `count: "every"`, because the number of times the app asks again is
-  timing and not behaviour. A rule with `count: "every"` fails the spec when its error never
-  happens. Empty or blanket rules raise an error at once.
+  timing and not behaviour. `count: "every"` allows each occurrence and requires none: the same
+  read can travel alone or in a group, and only the group hides its console error. Empty or
+  blanket rules raise an error at once.
 - **`devtools/seams.mjs` refuses direct `test` imports from `@playwright/test` in `e2e/*.spec.ts`.**
   Type-only imports, `expect`-only imports, and fixture helpers stay allowed. Pending specs live in
   `DIRECT_PLAYWRIGHT_SPECS` in `devtools/seams.debt.mjs`, which `copier.yml` skips once it exists.

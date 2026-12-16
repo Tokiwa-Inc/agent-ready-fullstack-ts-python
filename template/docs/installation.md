@@ -1688,10 +1688,11 @@ What to expect, because it is not all free:
 
 - **From 0.154.2 a spec allows a refusal it provokes with `count: "every"`.** How often the app
   asks again after a refusal is timing, so an exact `count` fails on a slow machine. A rule with
-  `count: "every"` allows each occurrence and fails the spec when the error never happens. Change
-  each `count: n` that a spec gives to a refused request. `e2e/browser.spec.ts` and
-  `e2e/client-events.live.spec.ts` no longer assert an event's `route`: the router has matched no
-  route at the moment of a very early error.
+  `count: "every"` allows each occurrence and requires none; 0.154.3 removed the check of 0.154.2
+  that the error happened at least once, because the same read can travel alone or in a group, and
+  only the group hides its console error. Change each `count: n` that a spec gives to a refused
+  read. `e2e/browser.spec.ts` and `e2e/client-events.live.spec.ts` no longer assert an event's
+  `route`: the router has matched no route at the moment of a very early error.
 
 **If you deleted an entry from `ddl.py`, read this before updating.** Deleting one used to be
 silent. It is not any more: every database that applied that entry reports a key your build no

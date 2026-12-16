@@ -84,7 +84,7 @@ describe("runtime error guard allowances", () => {
     expect(() => guard.assertClean()).not.toThrow();
   });
 
-  it("allows every occurrence of an error that the spec provokes, and refuses one that never came", () => {
+  it("allows every occurrence of an error that the spec provokes", () => {
     const guard = new RuntimeErrorGuard();
     guard.allow({
       consoleErrors: [{ matches: /status of 403/, count: "every" }],
@@ -95,11 +95,10 @@ describe("runtime error guard allowances", () => {
       guard.recordConsoleError("Failed to load resource: status of 403");
       guard.recordClientEvent(EVENT_QUERY);
     }
-    expect(() => guard.assertClean()).not.toThrow();
+    guard.recordConsoleError("Failed to load resource: status of 500");
 
-    const silent = new RuntimeErrorGuard();
-    silent.allow({ consoleErrors: [{ matches: /status of 403/, count: "every" }] });
-    expect(() => silent.assertClean()).toThrow(/never happened:\n- \/status of 403\//);
+    expect(guard.unexpected().consoleErrors).toEqual(["Failed to load resource: status of 500"]);
+    expect(guard.unexpected().clientEvents).toEqual([]);
   });
 
   it("formats empty and error-prefixed page errors clearly", () => {
