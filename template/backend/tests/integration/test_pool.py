@@ -19,7 +19,7 @@ from app.audit_events import acting_as
 from app.deployment import DATABASE_URL_ENV, IDLE_IN_TRANSACTION_TIMEOUT_ENV, STATEMENT_TIMEOUT_ENV
 from app.identity.shared import SENTINEL_TENANT
 from app.jobs import kinds
-from app.models import CreateTaskBody
+from app.models.tasks import CreateTaskBody
 from app.store import Checked, Connections
 from app.store.budget import Draws, OverBudget
 from app.store.conn import SCHEMA_ENV

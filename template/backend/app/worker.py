@@ -47,7 +47,8 @@ from app.identity.shared import Actor
 from app.job_retention import RETENTION
 from app.loop_watch import LoopWatch
 from app.loops import DatabaseGone, rounds, wait_or_stop
-from app.models import Failure, JsonObject
+from app.models.failures import Failure
+from app.models.jobs import JsonObject
 from app.pacing import every
 from app.store import DatabaseUnavailable
 from app.store.job_lifecycle import JobMoveRefused

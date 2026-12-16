@@ -3,7 +3,8 @@ from fastapi import APIRouter, Response
 from app.conditional import conditional, of_tenant
 from app.deps import JobsDep, PrincipalDep, StoreDep
 from app.errors import NoSuchTask, responses
-from app.models import CreateTaskBody, Job, Task, TaskPage, UpdateTaskBody
+from app.models.jobs import Job
+from app.models.tasks import CreateTaskBody, Task, TaskPage, UpdateTaskBody
 from app.reads import PART, sources
 from app.refusal import UnstorableInput
 from app.store.jobs import UnstorableJson

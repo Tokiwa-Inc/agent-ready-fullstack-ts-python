@@ -10,7 +10,7 @@ import pytest
 
 from app.audit_events import acting_as
 from app.identity.shared import SENTINEL_TENANT
-from app.models import JsonObject
+from app.models.jobs import JsonObject
 from app.pacing import yield_now
 from app.store import Jobs, memory as memory_substrate
 from app.store.jobs import AskedAgainWithAnotherInput, Handler, Kinds

@@ -11,7 +11,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.models import PAGE_MAX
+from app.models.shared import PAGE_MAX
 from app.pacing import yield_now
 from app.store import loads
 from app.store.loads import Loader, NotAnswered, NotLoading, loader_of, loading

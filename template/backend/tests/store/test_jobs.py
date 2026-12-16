@@ -11,7 +11,7 @@ from pydantic import ValidationError
 
 from app.failing import AttemptsSpent
 from app.identity.shared import Actor
-from app.models import Job, JobState, JsonObject
+from app.models.jobs import Job, JobState, JsonObject
 from app.opened import Unknown
 from app.store import DatabaseUnavailable
 from app.store.job_lifecycle import JOB_MOVES, JOB_START, JobEvent, JobMoveRefused, job_moved

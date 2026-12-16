@@ -1,7 +1,7 @@
 from fastapi import APIRouter
 
 from app.deps import JobsDep
-from app.models import Job
+from app.models.jobs import Job
 from app.reads import PART, sources
 from app.refusal import NoSuchJob, responses
 

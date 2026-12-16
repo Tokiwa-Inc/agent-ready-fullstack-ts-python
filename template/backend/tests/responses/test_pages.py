@@ -8,7 +8,8 @@ from app import response_bound, serve
 from app.audit_events import acting_as
 from app.identity.shared import SENTINEL_PRINCIPAL, SENTINEL_TENANT
 from app.main import ROUTERS
-from app.models import PAGE_MAX, CreateTaskBody
+from app.models.shared import PAGE_MAX
+from app.models.tasks import CreateTaskBody
 from app.response_limits import CEILING_BYTES, DEFAULT_BYTES
 from app.store import Database
 from tests.pages import every_event

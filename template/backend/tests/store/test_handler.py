@@ -7,7 +7,8 @@ import pytest
 from pydantic import BaseModel, ValidationError, model_serializer
 
 from app.failing import Internal
-from app.models import Failure, JsonObject
+from app.models.failures import Failure
+from app.models.jobs import JsonObject
 from app.opened import Open, Unknown
 from app.store.jobs import DeathRolledBack, Handler
 

@@ -33,7 +33,7 @@ from structlog.typing import EventDict, Processor, WrappedLogger
 from app import response_limits
 from app.deployment import ACKNOWLEDGED_ENV, DIRECT_POOLING
 from app.identity.shared import Principal
-from app.models import ClientEvent
+from app.models.client_events import ClientEvent
 from app.refusal import Bound
 from app.request_line import FIELDS as PROJECT_FIELDS
 

@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import Final
 
 from app import log
-from app.models import FirstDraw
+from app.models.client_events import FirstDraw
 
 SCREEN: Final = "app.screen"
 """The attribute of each first-draw histogram that names the screen: the router's route id, as the

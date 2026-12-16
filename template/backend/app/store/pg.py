@@ -54,14 +54,8 @@ from app.audit_events import (
 )
 from app.deployment import DIRECT_POOLING, TRANSACTION_POOLING
 from app.locations import TASKS
-from app.models import (
-    CreateTaskBody,
-    Job,
-    JsonObject,
-    Task,
-    TaskPage,
-    UpdateTaskBody,
-)
+from app.models.jobs import Job, JsonObject
+from app.models.tasks import CreateTaskBody, Task, TaskPage, UpdateTaskBody
 from app.store import (
     AuditEvents,
     Checked,

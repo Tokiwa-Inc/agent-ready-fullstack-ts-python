@@ -14,7 +14,7 @@ from app.deployment import (
     POOL_SIZE_ENV,
     POOLING_ENV,
 )
-from app.models import JsonObject
+from app.models.jobs import JsonObject
 from app.store.budget import Draws
 from app.store.conn import SCHEMA_ENV, resolve_schema
 from app.store.ddl import TENANT_TABLES

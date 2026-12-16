@@ -10,7 +10,7 @@ from app.audit_events import acting_as
 from app.deps import PrincipalDep, admitted, database_of, resolved_principal
 from app.identity.shared import Actor, Principal
 from app.main import create_app
-from app.models import CreateTaskBody, UpdateTaskBody
+from app.models.tasks import CreateTaskBody, UpdateTaskBody
 from app.store.ddl import TENANT_GUC
 from app.store.pg import PostgresDatabase
 from tests.pages import every_event, every_task

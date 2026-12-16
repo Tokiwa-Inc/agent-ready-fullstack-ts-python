@@ -5,7 +5,9 @@ from typing import Final
 
 from pydantic import BaseModel
 
-from app.models import Id, JsonObject, UpdateTaskBody
+from app.models.jobs import JsonObject
+from app.models.shared import Id
+from app.models.tasks import UpdateTaskBody
 from app.store import TaskStore
 
 CLOSE_A_TASK: Final = "close a task"

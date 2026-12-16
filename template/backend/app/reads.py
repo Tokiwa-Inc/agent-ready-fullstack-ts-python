@@ -41,7 +41,7 @@ from starlette.routing import Match
 from starlette.types import Message, Scope
 
 from app import log, response_limits, units, waits
-from app.models import AnsweredPart, LeftBecause, LeftPart
+from app.models.reads import AnsweredPart, LeftBecause, LeftPart
 from app.refusal import GroupTooLarge, VersionsUnmatched
 
 _X_PART: Final = "x-part"

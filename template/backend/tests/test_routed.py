@@ -22,7 +22,7 @@ from app.deps import database_of
 from app.identity.shared import SENTINEL_PRINCIPAL, SENTINEL_TENANT
 from app.jobs import kinds
 from app.main import ROUTERS
-from app.models import JsonObject
+from app.models.jobs import JsonObject
 from app.pacing import yield_now
 from app.store import Database
 from app.store.jobs import Handler, Kinds

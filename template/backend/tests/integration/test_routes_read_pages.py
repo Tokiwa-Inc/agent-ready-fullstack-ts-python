@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 
 from app.deps import PrincipalDep, database_of
 from app.main import create_app
-from app.models import PAGE_MAX
+from app.models.shared import PAGE_MAX
 from app.store.pg import PostgresDatabase
 from tests.integration.conftest import Provisioned
 from tests.integration.filled import NOT_FILLED_YET, NOT_READ_YET, OVER_A_PAGE, ROWS

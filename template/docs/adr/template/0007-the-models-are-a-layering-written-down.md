@@ -4,7 +4,8 @@ Date: 2026-10-05
 
 ## Status
 
-Accepted.
+Accepted. Amended on 2026-12-16: the package no longer re-exports a shape. An importer names the
+module that defines it.
 
 ## Context
 
@@ -33,11 +34,12 @@ A layering stays a layering only if an import that crosses it fails.
   uses looks like a decision and is an oversight.
 - `test_the_layers_named_here_are_the_modules_that_exist` fails on a module with no entry.
   `test_the_layering_is_acyclic` fails on a cycle of any length.
-- `app/models/__init__.py` re-exports every shape as `X as X`. `from app.models import X` is the
-  one way in. `test_every_shape_is_reachable_by_one_name` fails on a shape that is not
-  re-exported.
-- `combine-as-imports` in `backend/pyproject.toml` keeps the re-export to one statement per
-  module.
+- `app/models/__init__.py` imports nothing. An importer names the module that defines a shape:
+  `from app.models.tasks import Task`. Python runs a package `__init__` before any module inside
+  it, so a re-export made every import of one shape load all the shapes and what they import.
+  `tests/models/test_lean_packages.py` fails on an import in `__init__.py`, and on any
+  `from app.models import <name>` where the name is not a module of the package.
+- `combine-as-imports` in `backend/pyproject.toml` keeps imports from one module to one statement.
 
 ## Considered options
 
@@ -46,15 +48,17 @@ A layering stays a layering only if an import that crosses it fails.
 - **`__all__` in `__init__.py`.** It is a second list of the same names, in a different place
   from the import that already states them. `X as X` is the explicit re-export that a type
   checker reads.
-- **Importers name the module that holds a shape.** Each move of a shape between layers then
-  changes every importer.
+- **Re-export every shape from the package.** A move of a shape between layers then changes no
+  importer. The template first chose this. A real project measured the cost: its package
+  re-exported 881 names, and an import of one loaded 165 of its modules. A codemod and the type
+  checker make a move of a shape one commit, so this option lost.
 
 ## Consequences
 
 - A new module needs an entry in `LAYERS`. The tests fail until it has one.
-- A module in `app/models/` never imports `app.models`. The package imports every module, so
-  that import is a cycle. `test_a_module_imports_only_from_below_it` fails on it and names
-  `__init__`.
+- A module in `app/models/` never imports `app.models`. It names no shape, so that import is a
+  mistake. `test_a_module_imports_only_from_below_it` fails on it and names `__init__`.
+- A shape that moves between modules changes each importer.
 - As the template ships it, no module imports another, so every entry in `LAYERS` is empty and
   the tests cannot fail. They start to hold at the first import between two modules. That is the
   first time a layering can go wrong.

@@ -14,7 +14,7 @@ from collections.abc import Awaitable, Callable, Iterable
 from typing import Any
 from uuid import UUID, uuid4
 
-from app.models import JsonObject
+from app.models.jobs import JsonObject
 from app.store.job_lifecycle import (
     CLAIM_ENDED,
     CLAIM_READY,

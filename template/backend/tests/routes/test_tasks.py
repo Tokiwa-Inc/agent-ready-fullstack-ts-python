@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 
 from app.audit_events import acting_as
 from app.identity.shared import SENTINEL_PRINCIPAL, SENTINEL_TENANT
-from app.models import Job
+from app.models.jobs import Job
 from app.routes import tenant
 from app.store import Database
 from app.store.memory import MemoryDatabase

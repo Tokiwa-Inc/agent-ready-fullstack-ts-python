@@ -16,7 +16,7 @@ from app import units
 from app.audit_events import acting_as
 from app.deployment import READS_PART_BOUND_SECONDS_ENV
 from app.jobs import kinds
-from app.models import CreateTaskBody
+from app.models.tasks import CreateTaskBody
 from app.reads import PART
 from app.routes import public
 from app.store import Database

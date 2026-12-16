@@ -10,7 +10,8 @@ from fastapi import APIRouter, Query, Request, Response
 
 from app import log, reads
 from app.deps import database_of
-from app.models import ClientEvent, ClientEvents, Reads
+from app.models.client_events import ClientEvent, ClientEvents
+from app.models.reads import Reads
 from app.refusal import GroupTooLarge, VersionsUnmatched, responses
 
 router = APIRouter()

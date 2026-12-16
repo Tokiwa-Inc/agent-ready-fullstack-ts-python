@@ -12,7 +12,7 @@ from dataclasses import dataclass
 
 import pytest
 
-from app.models import Job, JsonObject
+from app.models.jobs import Job, JsonObject
 from app.store.job_lifecycle import JOB_START
 from app.store.memory import MemoryDatabase
 
