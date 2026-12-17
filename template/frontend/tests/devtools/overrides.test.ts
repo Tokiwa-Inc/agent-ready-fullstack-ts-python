@@ -6,9 +6,9 @@ const DEPENDENCY_KINDS = ["dependencies", "devDependencies", "optionalDependenci
 
 function overrideNames(workspace: string): string[] {
   const block = workspace.match(/^overrides:\n((?: {2}.*\n|\n)*)/m)?.[1] ?? "";
-  return [...block.matchAll(/^ {2}(['"]?)(@?[^'":\s]+?)(?:@[^'":\s]*)?\1:/gm)].map(
-    (match) => match[2],
-  );
+  return [...block.matchAll(/^ {2}(['"]?)(@?[^'":\s]+?)(?:@[^'":\s]*)?\1:/gm)]
+    .map((match) => match[2])
+    .filter((name): name is string => name !== undefined);
 }
 
 function directDependencies(manifest: Record<string, unknown>): Set<string> {
