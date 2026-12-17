@@ -1340,6 +1340,8 @@ done
 echo "==> assert the supply-chain policy"
 need_grep 'minimumReleaseAge: 10080' frontend/pnpm-workspace.yaml
 need_grep 'dlxCacheMaxAge' frontend/pnpm-workspace.yaml
+need_grep 'verifyDepsBeforeRun: error' frontend/pnpm-workspace.yaml "A run that finds node_modules out of date must end at once. The default reinstalls, and with no network that is a hang until the step times out."
+need frontend/tests/devtools/overrides.test.ts "The table holds an override of a direct dependency out of the project: pnpm install and pnpm run read two specifiers for it"
 need_grep 'openapi-typescript@7\.13\.0' frontend/package.json "The dlx cache is held for a month, which is safe only while every dlx call names an exact version."
 need_grep 'trustPolicy: no-downgrade' frontend/pnpm-workspace.yaml
 need_grep 'semver@6.3.1' frontend/pnpm-workspace.yaml
