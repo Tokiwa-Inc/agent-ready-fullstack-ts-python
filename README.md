@@ -1,6 +1,6 @@
 # agent-ready-fullstack-ts-python
 
-[![check](https://github.com/CodeMocsh/agent-ready-fullstack-ts-python/actions/workflows/check.yml/badge.svg)](https://github.com/CodeMocsh/agent-ready-fullstack-ts-python/actions/workflows/check.yml)
+[![check](https://github.com/Tokiwa-Inc/agent-ready-fullstack-ts-python/actions/workflows/check.yml/badge.svg)](https://github.com/Tokiwa-Inc/agent-ready-fullstack-ts-python/actions/workflows/check.yml)
 [![python](https://img.shields.io/badge/python-3.12-blue?logo=python&logoColor=white)](https://www.python.org/downloads/)
 [![node](https://img.shields.io/badge/node-24-blue?logo=node.js&logoColor=white)](https://nodejs.org/)
 [![react](https://img.shields.io/badge/react-61dafb?logo=react&logoColor=white)](https://react.dev/)
@@ -53,7 +53,7 @@ they do.
 
 ```bash
 uvx --exclude-newer "7 days" copier@9.17.1 copy \
-  gh:CodeMocsh/agent-ready-fullstack-ts-python my-app
+  gh:Tokiwa-Inc/agent-ready-fullstack-ts-python my-app
 ```
 
 You'll be prompted for the project name and a few details. Then:
