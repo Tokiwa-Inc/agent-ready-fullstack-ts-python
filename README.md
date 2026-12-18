@@ -24,8 +24,9 @@ cover the frontend, the backend and the contract between them;
 [docs/conformance.md](docs/conformance.md) lists each one and the measurements behind it.
 
 Security is a pattern too. The backend is multi-tenant, and forced row-level security in
-Postgres enforces the tenant on every row. A query that forgets to filter still cannot cross a
-tenant. A test drives every route the app declares, so no route can escape the identity seam.
+Postgres enforces the tenant on every tenant table. A query that forgets to filter still cannot
+cross a tenant. A test drives every route the app declares and fails on a route that answers
+without a tenant, unless the route is on a short, named list of public routes.
 
 ## What it generates
 
@@ -171,5 +172,7 @@ Conduct is the [Contributor Covenant](CODE_OF_CONDUCT.md).
 
 ## License
 
-[MIT](LICENSE). A project you generate chooses its own license when the generator asks, and
-carries no obligation back to this one.
+[MIT](LICENSE). A project you generate chooses its own license when the generator asks. It keeps
+one obligation back to this repository: the `NOTICE` file the generator writes into every
+project holds this repository's MIT notice, and MIT requires that notice to stay with copies of
+the code.
