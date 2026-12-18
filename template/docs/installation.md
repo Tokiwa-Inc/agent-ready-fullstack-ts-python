@@ -1710,6 +1710,12 @@ What to expect, because it is not all free:
   while a console message is in flight can lose the message, and has crashed the headless
   browser of the worker. `e2e/browser.spec.ts` shows the wait with `waitForEvent("console")`.
 
+- **From 0.155.4 a failed end-to-end spec attaches its page state.** `e2e/browser.ts` attaches
+  `page-state` to each spec that fails: the URL, the focused element, and the scroll position of
+  each element that scrolls. The accessibility snapshot in `error-context` holds neither, and a
+  flake that a CI rerun hides leaves nothing else. Take `e2e/page-state.ts`. A CI runner that
+  prints `error-context` of a failed spec prints `page-state` beside it.
+
 **If you deleted an entry from `ddl.py`, read this before updating.** Deleting one used to be
 silent. It is not any more: every database that applied that entry reports a key your build no
 longer carries. The `serving` log line names the key, and `make schema` refuses to forget it.

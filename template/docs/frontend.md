@@ -25,6 +25,7 @@ frontend/
   e2e/                Playwright; *.live.spec.ts needs a running backend
   e2e/browser.ts      the shared runtime-error fixture and allowClientErrors
   e2e/runtime-errors.ts the runtime-error matcher and count rules
+  e2e/page-state.ts     the focus and scroll positions that a failed spec attaches
   e2e/signed-in.ts    how a live spec signs in -- yours
   e2e/mock.ts         how a spec changes a mock answer and moves mock time
   devtools/           the frontend's own gates, and the scanner they share

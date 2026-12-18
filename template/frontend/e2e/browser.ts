@@ -1,5 +1,6 @@
 import { test as base, type ConsoleMessage, type Page } from "@playwright/test";
 import type { ClientEvent } from "../src/api/types";
+import { PAGE_STATE, pageState } from "./page-state";
 import { type AllowedClientErrors, RuntimeErrorGuard } from "./runtime-errors";
 
 export { expect } from "@playwright/test";
@@ -76,6 +77,12 @@ export const test = base.extend({
     try {
       await use(page);
     } finally {
+      if (testInfo.status !== testInfo.expectedStatus && !page.isClosed()) {
+        await testInfo.attach(PAGE_STATE, {
+          body: await pageState(page),
+          contentType: "text/plain",
+        });
+      }
       await finish({
         flush: !page.isClosed() && testInfo.status === "passed",
         check: testInfo.status !== "interrupted",
