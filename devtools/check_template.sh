@@ -1440,18 +1440,22 @@ echo "==> assert the license variant"
 case "$VARIANT" in
     default)
         need LICENSE
+        need NOTICE
         need_grep 'MIT License' LICENSE
+        need_grep 'MIT License' NOTICE
         need_grep '"license": "MIT"' frontend/package.json
         need_grep 'license = "MIT"' backend/pyproject.toml
         ;;
     proprietary)
         need LICENSE
+        need NOTICE
         grep -qi 'proprietary' LICENSE
         need_grep '"license": "UNLICENSED"' frontend/package.json
         need_grep 'LicenseRef-Proprietary' backend/pyproject.toml
         ;;
     no-license)
         need_absent LICENSE
+        need NOTICE
         need_grep '"license": "UNLICENSED"' frontend/package.json
         if grep -qE '^license = ' backend/pyproject.toml; then
             echo "backend/pyproject.toml declares a license in the no-license variant" >&2

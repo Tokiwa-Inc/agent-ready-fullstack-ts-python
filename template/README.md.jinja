@@ -13,11 +13,14 @@ make dev            # backend on :8000, frontend on :5173
 ```
 
 The store is in memory until you set `DATABASE_URL`, so that works on a clean machine with
-no database running. Point it at Postgres and the app applies its own schema on startup:
+no database running. Point it at Postgres and the app checks the schema on startup. It
+refuses to start on a schema nobody applied:
 
 ```bash
-make db              # starts one and prints the DATABASE_URL to export
+make db              # starts one, applies the schema, and prints the DATABASE_URL to export
 ```
+
+Against a database of your own, run `make migrate` before `make dev`.
 
 Or run the frontend alone, with no backend and no Python at all:
 
@@ -31,7 +34,8 @@ make dev-frontend   # mock mode: the handlers in frontend/src/mocks answer
 frontend/     React 19, Vite, TanStack Router + Query, Tailwind v4, MSW
 backend/      FastAPI, pydantic v2, uvicorn, asyncpg
 openapi.json  the contract -- generated from the backend, consumed by the frontend
-deploy/       schema.sql -- generated from backend/app/store/ddl.py
+deploy/       schema.sql, generated from backend/app/store/ddl.py; roles.sql; a Compose file
+              for a development database
 ```
 
 Each half installs, lints, tests and builds on its own. `pnpm` runs in `frontend/`,
