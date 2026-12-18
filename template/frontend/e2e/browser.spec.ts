@@ -1,5 +1,6 @@
 import { allowClientErrors, attachRuntimeErrorGuard, expect, test } from "./browser";
 import { CANARY } from "./client-events";
+import { pageState } from "./page-state";
 
 test("a clean visit records no client events", async ({ page }) => {
   await page.goto("./");
@@ -135,4 +136,20 @@ test("reports recorded errors even after the page closes and refuses unmanaged p
   } finally {
     await finish({ flush: false, check: false });
   }
+});
+
+test("a failed test's page state names the focus and each scroll position", async ({ page }) => {
+  await page.goto("./");
+  await page.setContent(
+    `<main><div aria-label="rows" style="height:50px;overflow-y:auto"><div style="height:400px">tall</div></div><textarea aria-label="Ask"></textarea></main>`,
+  );
+  await page.getByLabel("rows").evaluate((element) => {
+    element.scrollTop = 120;
+  });
+  await page.getByLabel("Ask").focus();
+
+  const state = await pageState(page);
+
+  expect(state).toContain('focus: textarea "Ask"');
+  expect(state).toContain('div "rows": scrollTop 120 of 350');
 });
