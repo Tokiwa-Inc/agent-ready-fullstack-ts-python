@@ -280,14 +280,12 @@ max-complexity = 8
 max-statements = 25
 
 [tool.complexity]
-# Codebase-wide checks that a per-function gate cannot see, run by
+# The codebase-wide check that a per-function gate cannot see, run by
 # devtools/complexity.py. Measured against Python codebases; the frontend half
 # gates its own density separately with its own numbers, in its own unit. The two
 # are not comparable and must not be merged.
-# The tolerance is an allowed move in both directions. A rise past it fails; a
-# fall past it means the baseline is stale and carrying slack, so `make lint`
-# lowers it and `make lint-check` refuses.
-tolerance = 0.05
+# The ceiling is an absolute mean over every callable. It is a fixed number and
+# no snapshot of the tree moves it.
 ceiling = 3.0
 min-callables = 50
 

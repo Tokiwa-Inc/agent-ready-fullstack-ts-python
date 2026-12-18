@@ -120,7 +120,7 @@ generated file belongs in git is [adr/0002](docs/adr/0002-code-first-contract-wi
   either half has been installed. Fails open. A seatbelt, not a security scanner.
 - **Conformance gates on both halves** — a design-system and React ruleset on the frontend,
   ruff's correctness families on the backend, architectural invariants across both, and a
-  complexity ratchet per half in its own unit. Each gate states the fix in its own failure, so
+  complexity ceiling per half in its own unit. Each gate states the fix in its own failure, so
   none of it needs a doc in the generated project; [docs/conformance.md](docs/conformance.md)
   has the measurements behind the numbers.
 - **Supply-chain defaults that hold without anyone remembering them** — a release cool-off on

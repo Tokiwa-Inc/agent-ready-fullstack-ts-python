@@ -142,16 +142,19 @@ _exclude:
   - "{% if _copier_operation == 'update' %}frontend/tests/read-budgets.ts{% endif %}"
   - "{% if _copier_operation == 'update' %}frontend/tests/signed-in.ts{% endif %}"
   # Generated from the project's own code, so an update never touches them and the project
-  # regenerates them afterwards: `make openapi` writes the first four, `make lint` the fifth,
-  # `devtools/startup.py --baseline .startup-baseline.json --update-baseline` the sixth, and
-  # `pnpm conformance:record` the seventh. A merged copy of any of them describes neither tree.
+  # regenerates them afterwards: `make openapi` writes the first four,
+  # `devtools/startup.py --baseline .startup-baseline.json --update-baseline` the fifth, and
+  # `pnpm conformance:record` the sixth. A merged copy of any of them describes neither tree.
   - "{% if _copier_operation == 'update' %}openapi.json{% endif %}"
   - "{% if _copier_operation == 'update' %}frontend/src/api/schema.ts{% endif %}"
   - "{% if _copier_operation == 'update' %}frontend/src/api/parts.ts{% endif %}"
   - "{% if _copier_operation == 'update' %}shapes.json{% endif %}"
-  - "{% if _copier_operation == 'update' %}backend/.complexity-baseline.json{% endif %}"
   - "{% if _copier_operation == 'update' %}backend/.startup-baseline.json{% endif %}"
   - "{% if _copier_operation == 'update' %}frontend/.conformance-debt.json{% endif %}"
+  # The complexity check no longer reads a baseline file. A project that still holds one from before
+  # 0.156.0 deletes it by hand, and the update does not touch it.
+  - "{% if _copier_operation == 'update' %}backend/.complexity-baseline.json{% endif %}"
+  - "{% if _copier_operation == 'update' %}frontend/.complexity-baseline.json{% endif %}"
   # What each list that only shrinks named when the project recorded it. A new project receives
   # every list empty. A merged copy would change what the project's lists may name.
   - "{% if _copier_operation == 'update' %}backend/.list-debt.json{% endif %}"

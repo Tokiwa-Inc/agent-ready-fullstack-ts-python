@@ -126,10 +126,9 @@ deploy/               schema.sql and roles.sql -- generated from app/store/
 - **No test skips itself.** A test that needs a daemon or a browser goes in a tier declared in
   `backend/tests/tiers.py`. Everything else mirrors the source it covers. A skip exits 0 and
   looks like a pass, so `test_gate.py` fails on one.
-- **A complexity threshold is a reviewable decision.** Raising one, or recording a baseline
-  upward, is not the way to green. `make lint` lowers a stale baseline for you, and records again
-  one that the codebase moved by changing size rather than shape; either change belongs in your
-  commit.
+- **A complexity threshold is a reviewable decision.** Raising one, or raising
+  `complexity.origin`, is not the way to green. Each run prints the ceiling and the room left, in
+  complexity points. No script writes a complexity figure to a file.
 - **Nothing raises a conformance debt count.** `frontend/.conformance-debt.json` counts, for
   each file and rule, the findings the project had when it recorded the rule. A file may keep
   that many and no more. A new file starts with none. `make lint` lowers a count the tree no

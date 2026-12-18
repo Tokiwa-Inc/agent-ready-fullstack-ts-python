@@ -74,45 +74,38 @@ complicated rather than distributed into focused ones.
 
 **A single threshold cannot catch that.** A per-function limit misses a codebase where
 everything creeps to just under the line. An aggregate misses one catastrophic function among
-many small ones. A ratchet against yesterday misses drift accepted one approved increase at a
-time. So each half runs several.
+many small ones. So each half runs several, and each one catches what the others cannot.
 
 | Category | frontend | backend |
 |---|---|---|
 | **Per function** | cognitive complexity, biome, in the editor | cyclomatic complexity, ruff `C901` |
 | **Function volume** | lines, biome | statements, ruff `PLR0915` |
 | **File volume** | non-blank lines, JSX included, `file-length.mjs` | none — service modules grow by adding routes |
-| **Drift** | density against a committed baseline | mean against a committed baseline |
-| **Ceiling** | relative, a multiple of the project's origin | absolute |
+| **Ceiling** | density, at most 1.25 times `complexity.origin` | mean, at most `ceiling` |
 
-Drift is **two-sided**. Whatever the tree improved since the baseline was recorded is slack, and
-slack is spendable by the next commit — so a figure below the baseline by more than the
-tolerance means the baseline is stale. `make lint` lowers it for you; `make lint-check` refuses
-and says so. A rise stays manual and lands in a diff, because someone is consenting to more
-complexity.
+Both ceilings are absolute. Each is a fixed number in a settings file, and no script rewrites it.
+Each run prints the ceiling and the room left, in complexity points, so a person sees how close
+the tree is before a gate fails. Below `min-callables` (backend) or `minFunctions` (frontend) the
+ceiling stands down, because one function then moves the figure by more than the ceiling allows
+for. At or above `minFunctions` the frontend needs `complexity.origin`: the check fails and prints
+the density to put there. A person sets it once, by hand, and a rise in it lands in a diff.
 
-**Drift is attributed to the complexity sum only when the complexity sum moved.** Both figures
-are ratios — density is the complexity sum over source lines, mean is the complexity sum over
-callables — so either term moves them, and a commit that changed only the denominator added and
-removed no branching at all. Deleting dead code is the case that forced this: it is the one
-action that is unambiguously an improvement, and read as a ratio it is a rise, which fails the
-build and asks for a recorded increase as the price of a deletion. So each half reads the
-complexity sum beside the ratio. Where the sum moved with the ratio, the rules above stand.
-Where it did not, the drift is arithmetic: `make lint` re-records the baseline and `make
-lint-check` still refuses, exactly as for a fall, but under a message that says the sum did not
-follow and that nothing here records consent. A baseline written before the sum was recorded
-still loads — the backend recovers it as mean × callables, while the frontend refuses, because
-the frontend has written one for as long as the metric has carried its current name and a file
-without one did not come from it.
+**There is no drift check, because a drift check fails the wrong merge.** An earlier version compared the
+tree to a committed snapshot and failed when the figure moved by more than a tolerance. The
+tolerance came from the largest move of one commit in the reference codebases. The check
+enforced it against a snapshot that only moved when a person consented. So it failed on the sum
+of every merge since the snapshot. A project that lands about 65 merges a day fills the
+tolerance in 10 to 18 days. The merge that crosses the line pays for all the others, whatever it
+adds. A batch of merges that each pass can fail together. The usual answer was to record the
+snapshot again, which restarts the clock and changes no code. A ceiling has no clock: a merge
+fails only when the tree is past a limit that someone measured.
 
-**What this does not catch, and the ceiling is why.** The pair test reads a total, so it cannot
-separate branching added in one file from branching deleted in another, and it is blind to a
-commit that adds branching and adds enough simple lines to hold the ratio flat. Both would need
-a second gate on the sum's own growth, which is the different argument about whether a codebase
-is allowed to get bigger — and the ceiling is already that argument, in the right unit. The
-ceiling reads the ratio alone: it asks where the project is, not what one commit did.
+**What the ceiling does not catch.** A figure averaged over the tree moves by the change divided
+by the tree size, so a ceiling far above the tree fires late. The per-function and per-file caps
+carry the day-to-day work, and the ceiling bounds the long run. A project that wants an earlier
+signal lowers `ceiling`, or `complexity.origin`, in a diff.
 
-**When a gate fires, split the function.** Raising a threshold or re-recording a baseline upward
+**When a gate fires, split the function.** Raising a threshold or the origin
 is a decision that belongs in a diff, not the way to make a build green — and the zero-comments
 rule bans `biome-ignore`, `# noqa` and `# type: ignore`, so there is no quiet way past the
 per-function gates either.
@@ -130,9 +123,7 @@ independent of complexity: sixty lines of markup score **0**. The file cap is a 
 and a half times the largest file in bulletproof-react, which has no file over 200 lines across
 104. It covers `src`, `tests`, `e2e` and `devtools`, because a 900-line spec is the same problem
 as a 900-line component. A file that must stay whole is named in `complexity.overCap`, and an
-entry the cap no longer needs fails the gate, so the list only gets shorter. The drift tolerance
-leaves roughly 2.4× headroom over the largest single-commit rise in 200 commits of hono (+0.82%)
-and zod (+0.60%).
+entry the cap no longer needs fails the gate, so the list only gets shorter.
 
 **biome's `noExcessiveLinesPerFile` is not the enforcement.** It does not count lines inside
 JSX: on biome 2.5.6 a 906-line component passes a 500-line cap that 501 lines of plain
@@ -146,7 +137,8 @@ so the cap flags roughly the top 2%.
 **The ceilings differ because the distributions do.** Mean cyclomatic complexity sits at 2.2 and
 2.3 across httpx and flask — tight enough for an absolute number. No aggregate cognitive metric
 does: density runs 21.8 (remeda) to 110.9 (vitest), while within one project it barely moves,
-hono going 101.6→104.5 across 200 commits. So the frontend anchors to where the project started.
+hono going 101.6→104.5 across 200 commits. So the frontend ceiling is a multiple of the density the
+project started at, held in `complexity.origin`.
 
 **Never blend the two into one number.** Different instruments, different units, different
 bodies of code. Cognitive complexity has a floor of 0 and a fat tail; cyclomatic has a floor of 1

@@ -9,7 +9,6 @@ from rich import get_console, print as rprint, reconfigure
 PROJECT_ROOT = ".."
 DOC_PATHS = ["../README.md", "../docs"]
 COMPLEXITY_PATHS = ["app"]
-COMPLEXITY_BASELINE = ".complexity-baseline.json"
 STARTUP_BASELINE = ".startup-baseline.json"
 TYPECHECK_THREADS_MAX = 6
 
@@ -55,16 +54,7 @@ def main() -> int:
         errcount += run(["ruff", "format", *source_paths])
     errcount += run(["basedpyright", "--threads", str(min(args.cpus, TYPECHECK_THREADS_MAX))])
     errcount += run([sys.executable, "devtools/comments.py", "--tree", PROJECT_ROOT])
-    errcount += run(
-        [
-            sys.executable,
-            "devtools/complexity.py",
-            *COMPLEXITY_PATHS,
-            "--baseline",
-            COMPLEXITY_BASELINE,
-            *([] if args.check else ["--tighten-baseline"]),
-        ]
-    )
+    errcount += run([sys.executable, "devtools/complexity.py", *COMPLEXITY_PATHS])
     errcount += run(
         [
             sys.executable,
