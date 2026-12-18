@@ -141,11 +141,8 @@ What to expect, because it is not all free:
   edit in it.
 - **Files you rewrote come back as conflicts.** The modules under `app/models/` and
   `app/routes/tenant/` are the first any real project replaces. You are porting a pattern rather than accepting a patch.
-- **Regenerate the contract and the complexity baseline afterwards.** `openapi.json`,
-  `frontend/src/api/schema.ts` and `backend/.complexity-baseline.json` are generated from your
-  code, so an update never touches them. `make openapi` rewrites the first two and `make lint`
-  the third; if `make lint` reports that complexity rose past the tolerance, the template's
-  code is why, and the message says how to record it.
+- **Regenerate the contract afterwards.** `openapi.json` and `frontend/src/api/schema.ts` are
+  generated from your code, so an update never touches them. `make openapi` rewrites them.
 - **Keep your own `.gitattributes` lines.** From 0.100.0 the template owns the root
   `.gitattributes`. If your project has one, the update can conflict in it. Keep the template's
   lines and yours. A line for the files of one directory can move to a `.gitattributes` in that
@@ -1715,6 +1712,20 @@ What to expect, because it is not all free:
   each element that scrolls. The accessibility snapshot in `error-context` holds neither, and a
   flake that a CI rerun hides leaves nothing else. Take `e2e/page-state.ts`. A CI runner that
   prints `error-context` of a failed spec prints `page-state` beside it.
+
+- **From 0.156.0 the complexity check compares each half to an absolute ceiling and reads no
+  baseline.** The snapshot drift check failed on the sum of every merge since the snapshot, and
+  the merge that crossed the line paid for all of them. This is a major change, and it is a minor
+  while the version starts with `0.`. After the update:
+  - Delete `backend/.complexity-baseline.json` and `frontend/.complexity-baseline.json`. The
+    update does not touch them, and nothing reads them.
+  - Delete `tolerance` from `[tool.complexity]` in `backend/pyproject.toml` and from `complexity`
+    in `frontend/package.json`. Both scripts refuse the key.
+  - Delete the `complexity:baseline` script from `frontend/package.json`, and `--tighten-baseline`
+    from its `lint` script. `devtools/lint.py` no longer passes the flag.
+  - Set `complexity.origin` in `frontend/package.json` once, to the density you accept as the start
+    of the ceiling. The check prints that density when it is missing and the codebase has 200
+    functions or more. Copy the `origin` from your old baseline to keep the old ceiling.
 
 **If you deleted an entry from `ddl.py`, read this before updating.** Deleting one used to be
 silent. It is not any more: every database that applied that entry reports a key your build no
