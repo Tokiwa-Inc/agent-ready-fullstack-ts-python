@@ -440,6 +440,10 @@ if uncommented "$REPO/.github/workflows/release.yml" | grep -qE '^[[:space:]]*pu
 fi
 uncommented "$REPO/.github/workflows/release.yml" | grep -q "conclusion == 'success'" \
     || fail "release.yml no longer refuses a failed gate, so a red check would still cut a tag."
+uncommented "$REPO/.github/workflows/release.yml" | grep -q "workflow_run.event == 'push'" \
+    || fail "release.yml no longer requires the gate to have run on a push. A pull request from a fork that branches from its own main passes the branch filter and would cut a tag from code nobody merged."
+uncommented "$REPO/.github/workflows/release.yml" | grep -q 'head_repository.full_name == github.repository' \
+    || fail "release.yml no longer requires the gate's commit to live in this repository, so a fork's commit could be tagged."
 
 for workflow in "$REPO"/.github/workflows/*.yml; do
     if uncommented "$workflow" | grep -qE 'pull-requests:[[:space:]]*write|gh pr merge|--auto\b'; then
