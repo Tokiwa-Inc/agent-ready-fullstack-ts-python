@@ -61,6 +61,19 @@ overrides:
 # without a pinned version, this line is wrong for it.
 dlxCacheMaxAge: 43200
 
+# What `pnpm run` does where `node_modules` does not satisfy `package.json`. The default,
+# `install`, reinstalls first. In a container with no network that is a hang: pnpm retries the
+# registry until the step times out, and the cause shows only as DNS errors. `error` ends the run
+# at once and names the dependency that differs. Run `pnpm install` yourself, or `make install`.
+#
+# An override of a direct dependency is the one cause that this does not catch on a fresh
+# install. `pnpm install` reads the override as the dependency's specifier and writes it to the
+# lockfile, and `pnpm run` reads `package.json`. The two then differ, and only a stale
+# `node_modules` shows it. Raise the floor of a direct dependency in `package.json`, and keep
+# `overrides` for packages that only other packages ask for. `tests/devtools/overrides.test.ts`
+# refuses the overlap.
+verifyDepsBeforeRun: error
+
 # pnpm blocks dependency install scripts by default, which is the right default
 # and the reason this list is short. msw is the one exception: its postinstall
 # rewrites public/mockServiceWorker.js to match the installed msw version, and
