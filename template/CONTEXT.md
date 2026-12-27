@@ -541,7 +541,8 @@ reference core.
 _Avoid_: reference machine.
 
 **Step work**: the calls and loop turns that one step of an event loop runs. The tests fail a step
-past `HELD_WORK` in `backend/tests/event_loop.py`. It does not depend on the machine or its load.
+past `HELD_WORK` in `backend/tests/event_loop.py`. The speed of the machine
+and its load add nothing to it.
 _Avoid_: step cost, step budget.
 
 **Gross hold**: a step that uses more than `HELD_SECONDS` of CPU. It is far past what load or a

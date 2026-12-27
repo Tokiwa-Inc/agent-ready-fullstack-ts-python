@@ -36,8 +36,10 @@ MEASURES_THE_CPU: Final = (
     "measures the CPU of a step, which only `HELD_SECONDS`, a gross hold, fails"
 )
 HOLDS_ON_PURPOSE: Final = "holds a thread for a time on purpose"
+MEASURES_A_TIMER: Final = "reads how long a timer was armed for; asserts no time"
 
 TEMPLATE_READS: Final = {
+    "tests/bounds.py::watched_bounds": MEASURES_A_TIMER,
     "tests/event_loop.py::_leave_out_a_collection": MEASURES_THE_CPU,
     "tests/event_loop.py::_cpu_seconds_without_collections": MEASURES_THE_CPU,
     "tests/event_loop.py::hold_the_event_loop": HOLDS_ON_PURPOSE,
@@ -52,14 +54,10 @@ TEMPLATE_READS: Final = {
     "tests/observe/test_observe.py::eventually": WAITS_FOR_AN_ANSWER,
     "tests/observe/test_observe.py::traced": STAMPS_A_TIME,
     "tests/started/test_telemetry.py::test_a_collector_that_hangs_slows_no_request_and_holds_shutdown_to_two_timeouts": WALL_BOUND,
-    "tests/store/test_pg.py::test_a_dedicated_connection_waits_its_own_bound_and_not_the_wait_for_one_in_use": NOT_TOO_SOON,
     "tests/worker/test_worker.py::FakeClaims.renew": STAMPS_A_TIME,
     "tests/worker/test_worker.py::_claim": STAMPS_A_TIME,
     "tests/worker/test_worker.py::test_asked_unavailable_wakes_immediately_on_stop_and_returns_claim": WALL_BOUND,
-    "tests/worker/test_worker.py::test_finish_attempt_is_bounded_when_stopping_and_database_hangs": WALL_BOUND,
     "tests/worker/test_worker.py::test_lease_renewal_continues_during_drain_and_cancel": STAMPS_A_TIME,
-    "tests/worker/test_worker.py::test_return_claim_is_bounded_when_database_is_unavailable": WALL_BOUND,
-    "tests/worker/test_worker.py::test_return_claim_is_bounded_when_returned_hangs": WALL_BOUND,
 }
 """Each function of the template that reads a clock, and why."""
 

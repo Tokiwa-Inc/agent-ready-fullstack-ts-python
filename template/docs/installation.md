@@ -1813,6 +1813,8 @@ What to expect, because it is not all free:
   - `pnpm run seams` refuses `performance.now`, `process.hrtime` and `process.cpuUsage` in your
     `tests/` and `e2e/`. Name a file whose read decides no verdict in
     `devtools/clock-reads.mjs`.
+  - A test of yours that reads the stack of a running thread runs inside `uncounted()`, in
+    `tests/event_loop.py`.
   - In `CONTEXT.md`, take the entries "Step work" and "Gross hold".
 
 **If you deleted an entry from `ddl.py`, read this before updating.** Deleting one used to be
