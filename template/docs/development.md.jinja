@@ -104,8 +104,11 @@ deploy/               schema.sql and roles.sql -- generated from app/store/
   inside it.
 - **Tools never size themselves to the machine.** The gate reads the CPUs once and gives each
   tool its share.
-- **The gate's peak memory has a budget, as its time does.** Raise it only in a commit that says
-  what grew and why.
+- **The gate's peak memory has a budget, as its time does.** `devtools/watch-memory.pl` counts
+  the processes that the gate starts, and no other process. It counts their anonymous memory,
+  which Linux gives in `smaps_rollup` and gVisor in `smaps`. With neither, as on macOS, it counts
+  their resident memory. The report names which it counted. Raise the budget only in a commit
+  that says what grew and why.
 - **A release caller must bind the result to its source revision.** Install from lockfiles,
   provide a Git checkout for repository checks, and stop promotion on a failed or missing result.
   Select additional tiers for the deployment's requirements. Assign an owner for failures.
