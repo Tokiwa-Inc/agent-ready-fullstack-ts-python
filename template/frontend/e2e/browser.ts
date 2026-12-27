@@ -1,7 +1,8 @@
 import { test as base, type ConsoleMessage, type Page } from "@playwright/test";
 import type { ClientEvent } from "../src/api/types";
+import { type RequestAnswers, watchRequestAnswers } from "./answered-requests";
 import { PAGE_STATE, pageState } from "./page-state";
-import { type AllowedClientErrors, RuntimeErrorGuard } from "./runtime-errors";
+import { type AllowedClientErrors, RuntimeErrorGuard, type TextMatcher } from "./runtime-errors";
 
 export { expect } from "@playwright/test";
 export type {
@@ -18,14 +19,22 @@ export type GuardFinish = (options: {
   readonly check: boolean;
 }) => Promise<void>;
 
-const guards = new WeakMap<Page, RuntimeErrorGuard>();
+const guards = new WeakMap<Page, { errors: RuntimeErrorGuard; answers: RequestAnswers }>();
+
+function guarded(page: Page, caller: string) {
+  const found = guards.get(page);
+  if (found === undefined) {
+    throw new Error(`${caller} requires a page from e2e/browser.ts`);
+  }
+  return found;
+}
 
 export function allowClientErrors(page: Page, allowed: AllowedClientErrors): void {
-  const guard = guards.get(page);
-  if (guard === undefined) {
-    throw new Error("allowClientErrors requires a page from e2e/browser.ts");
-  }
-  guard.allow(allowed);
+  guarded(page, "allowClientErrors").errors.allow(allowed);
+}
+
+export function leaveUnanswered(page: Page, ...matchers: TextMatcher[]): void {
+  guarded(page, "leaveUnanswered").answers.leave(matchers);
 }
 
 export async function attachRuntimeErrorGuard(page: Page): Promise<GuardFinish> {
@@ -39,7 +48,8 @@ export async function attachRuntimeErrorGuard(page: Page): Promise<GuardFinish> 
   await page.exposeFunction("onClientEvent", (event: ClientEvent) => {
     guard.recordClientEvent(event);
   });
-  guards.set(page, guard);
+  const answers = watchRequestAnswers(page);
+  guards.set(page, { errors: guard, answers });
   page.on("pageerror", onPageError);
   page.on("console", onConsole);
   let finished = false;
@@ -52,7 +62,7 @@ export async function attachRuntimeErrorGuard(page: Page): Promise<GuardFinish> 
     let flushFailed = false;
     try {
       if (options.flush && !page.isClosed()) {
-        await page.evaluate(() => undefined);
+        await answers.settled();
       }
     } catch (error: unknown) {
       flushFailed = true;
@@ -60,6 +70,7 @@ export async function attachRuntimeErrorGuard(page: Page): Promise<GuardFinish> 
     } finally {
       page.off("pageerror", onPageError);
       page.off("console", onConsole);
+      answers.stop();
       guards.delete(page);
     }
     if (options.check) {
@@ -77,16 +88,19 @@ export const test = base.extend({
     try {
       await use(page);
     } finally {
-      if (testInfo.status !== testInfo.expectedStatus && !page.isClosed()) {
-        await testInfo.attach(PAGE_STATE, {
-          body: await pageState(page),
-          contentType: "text/plain",
+      try {
+        if (testInfo.status !== testInfo.expectedStatus && !page.isClosed()) {
+          await testInfo.attach(PAGE_STATE, {
+            body: await pageState(page),
+            contentType: "text/plain",
+          });
+        }
+      } finally {
+        await finish({
+          flush: !page.isClosed() && testInfo.status === "passed",
+          check: testInfo.status !== "interrupted",
         });
       }
-      await finish({
-        flush: !page.isClosed() && testInfo.status === "passed",
-        check: testInfo.status !== "interrupted",
-      });
     }
   },
 });

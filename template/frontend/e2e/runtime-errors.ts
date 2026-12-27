@@ -53,7 +53,7 @@ function validatedCount(count: AllowedCount | undefined): number {
   return count;
 }
 
-function compileTextMatcher(matcher: TextMatcher): (text: string) => boolean {
+export function compileTextMatcher(matcher: TextMatcher): (text: string) => boolean {
   if (typeof matcher === "string") {
     if (matcher === "") {
       throw new Error("String allowance matcher must not be empty");
