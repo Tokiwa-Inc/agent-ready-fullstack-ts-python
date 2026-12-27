@@ -34,6 +34,12 @@ the fixture while existing debt shrinks over time.
   before navigation. At teardown, `RuntimeErrorGuard` in `e2e/runtime-errors.ts` fails the run
   if any unapproved error arrived. `e2e/signed-in.ts` composes `e2e/browser.ts` and re-exports
   `allowClientErrors` and `expect`.
+- **The verdict does not depend on when teardown runs.** `finish` in `e2e/browser.ts` waits until
+  each request that the page started has an answer (`e2e/answered-requests.ts`). A response that is
+  an event stream is an answer, because its body does not end. Then `finish` closes the page, and
+  only then judges it. Teardown evaluates nothing in the page, because a navigation destroys the
+  document that an evaluation runs in. A request with no answer fails the spec by name. A spec that
+  holds one on purpose names it with `leaveUnanswered`.
 - **A spec that provokes an error on purpose allows that narrow error.** `allowClientErrors`
   requires a concrete string, non-global and non-sticky `RegExp`, predicate, or `ClientEvent`
   field rule. Each rule takes a positive integer `count` that defaults to `1`. A spec that refuses a
@@ -53,6 +59,11 @@ the fixture while existing debt shrinks over time.
   and breaks grouped `GET /reads` ([0029](0029-the-reads-that-start-in-one-task-are-one-request.md)).
   Waiting on `POST /client-events` alone misses duplicate events and events past the page cap. It
   also mixes error events with `first_draw` batches on the same endpoint.
+- **Judge what arrived when teardown ran.** An answer that comes a moment later is then not judged,
+  so one run of a tree passes and the next fails.
+- **Refuse an unanswered request at once, without a wait.** A slow answer then fails the spec.
+- **Wait for network idle.** It is a quiet period of a fixed length, and Playwright reports it only
+  once for each document.
 - **Check `window.clientEvents` only at teardown.** A reload or navigation wipes `window.clientEvents`,
   and a failing test that closes the page leaves no window to read. `page.exposeFunction` streams
   each `ClientEvent` to the Node guard across reloads before teardown runs.
@@ -66,6 +77,9 @@ the fixture while existing debt shrinks over time.
 
 - Every clean end-to-end spec fails at once when an unapproved `pageerror`, `console.error`, or
   error `ClientEvent` occurs anywhere in the test, including before a reload.
+- The guard sees no work that the app has not started when the spec ends, such as a timer that has
+  not fired. A spec asserts the result of that work, or the guard does not judge it.
+- A spec that ends while a request is held fails, until it names that request.
 - Adding a new spec that imports `test` from `@playwright/test` fails `make lint`.
 - Downstream projects adopt the fixture incrementally by listing legacy specs in
   `devtools/seams.debt.mjs` and deleting entries as they migrate.

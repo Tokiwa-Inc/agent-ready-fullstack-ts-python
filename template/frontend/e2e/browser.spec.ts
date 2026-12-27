@@ -1,6 +1,39 @@
-import { allowClientErrors, attachRuntimeErrorGuard, expect, test } from "./browser";
+import type { Page } from "@playwright/test";
+import {
+  allowClientErrors,
+  attachRuntimeErrorGuard,
+  expect,
+  leaveUnanswered,
+  test,
+} from "./browser";
 import { CANARY } from "./client-events";
+import { mockChanges } from "./mock";
 import { pageState } from "./page-state";
+
+type Unanswered = Window & { answerNow?: () => void };
+
+async function askForAnAnswerTheSpecHolds(page: Page): Promise<void> {
+  await page.goto("./");
+  await page.waitForLoadState("networkidle");
+  await mockChanges(
+    page,
+    (seam) => {
+      seam.worker.use(
+        seam.http.untyped.get("*/held-probe", async () => {
+          await new Promise<void>((answer) => {
+            (window as Unanswered).answerNow = answer;
+          });
+          return new seam.HttpResponse(null, { status: 500 });
+        }),
+      );
+    },
+    null,
+  );
+  await page.evaluate(() => {
+    void fetch("held-probe");
+  });
+  await page.waitForFunction(() => "answerNow" in window);
+}
 
 test("a clean visit records no client events", async ({ page }) => {
   await page.goto("./");
@@ -135,6 +168,70 @@ test("reports recorded errors even after the page closes and refuses unmanaged p
     );
   } finally {
     await finish({ flush: false, check: false });
+  }
+});
+
+test("judges a page that navigates while the spec ends", async ({ context }) => {
+  const probe = await context.newPage();
+  const finish = await attachRuntimeErrorGuard(probe);
+  try {
+    await probe.goto("./");
+    await probe.waitForLoadState("networkidle");
+    await probe.evaluate(() => {
+      setTimeout(() => location.reload(), 0);
+    });
+
+    await finish({ flush: true, check: true });
+  } finally {
+    await finish({ flush: false, check: false });
+    await probe.close();
+  }
+});
+
+test("judges a refusal that answers after the last assertion", async ({ context }) => {
+  const probe = await context.newPage();
+  const finish = await attachRuntimeErrorGuard(probe);
+  try {
+    await askForAnAnswerTheSpecHolds(probe);
+
+    const judged = expect(finish({ flush: true, check: true })).rejects.toThrow(
+      /Unexpected runtime errors during the spec:\n- console\.error: .*status of 500/,
+    );
+    await probe.evaluate(() => (window as Unanswered).answerNow?.());
+
+    await judged;
+  } finally {
+    await finish({ flush: false, check: false });
+    await probe.close();
+  }
+});
+
+test("fails a spec that ends with a request that has no answer", async ({ context }) => {
+  const probe = await context.newPage();
+  const finish = await attachRuntimeErrorGuard(probe);
+  try {
+    await askForAnAnswerTheSpecHolds(probe);
+
+    await expect(finish({ flush: true, check: true })).rejects.toThrow(
+      /a request this spec started has no answer[\s\S]*GET [^\s"]*\/held-probe/,
+    );
+  } finally {
+    await finish({ flush: false, check: false });
+    await probe.close();
+  }
+});
+
+test("lets a spec end with a request that it holds on purpose", async ({ context }) => {
+  const probe = await context.newPage();
+  const finish = await attachRuntimeErrorGuard(probe);
+  try {
+    leaveUnanswered(probe, /\/held-probe$/);
+    await askForAnAnswerTheSpecHolds(probe);
+
+    await finish({ flush: true, check: true });
+  } finally {
+    await finish({ flush: false, check: false });
+    await probe.close();
   }
 });
 
