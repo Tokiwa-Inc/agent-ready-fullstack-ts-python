@@ -1749,6 +1749,27 @@ What to expect, because it is not all free:
   - If a CI image or a devcontainer installs browsers at a version it names, set the version that
     the lock holds. An image that keeps the old browser keeps the crash.
 
+- **From 0.160.0 `MemoryDatabase` holds each job until the caller runs it, and three checks
+  refuse a test that orders work by time.** A job that started by itself ran beside the test, so
+  an assertion saw its writes or not by chance. This is a major change, and it is a minor while
+  the version starts with `0.`. After the update:
+  - A test that reads what a job wrote now finds it unwritten. Run the job first:
+    `await database.drained()`, or `client.portal.call(database.drained)` with a `TestClient`.
+  - A test that acts while a job runs, as beside a worker process, hangs or finds the job
+    `pending`. Build its substrate with `MemoryDatabase(..., hold_jobs=False)`, and wait for a
+    signal of the job.
+  - Pass `hold_jobs=False` where your own code serves from `MemoryDatabase`, as `app/wiring.py`
+    does. A server that holds its jobs never runs them.
+  - `hold_jobs=True` and `database.hold_jobs()` in a test now change nothing on a new substrate.
+    Remove them.
+  - `test_no_test_takes_a_timeout_for_a_signal` in `tests/test_gate.py` refuses a test that expects
+    `subprocess.TimeoutExpired`. Wait for a line that the child process writes, then act.
+  - `devtools/seams.mjs` refuses a spec that decides on what the page holds at one instant, such
+    as `expect(await rows.count())`. Use an assertion that waits, such as `toHaveCount`,
+    `toHaveText` or `toBeEnabled`, or `expect.poll`.
+  [adr/template/0027](adr/template/0027-work-that-outlives-its-request-is-a-job-that-a-worker-process-claims.md)
+  says why.
+
 **If you deleted an entry from `ddl.py`, read this before updating.** Deleting one used to be
 silent. It is not any more: every database that applied that entry reports a key your build no
 longer carries. The `serving` log line names the key, and `make schema` refuses to forget it.

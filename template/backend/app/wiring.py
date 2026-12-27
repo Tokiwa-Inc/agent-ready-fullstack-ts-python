@@ -599,7 +599,7 @@ def build(
     dsn = os.environ.get(DATABASE_URL_ENV)
     if dsn is None or dsn.strip() == "":
         _refuse_without_dsn(draws)
-        return MemoryDatabase(seed_tenant=SENTINEL_TENANT, kinds=jobs.kinds)
+        return MemoryDatabase(seed_tenant=SENTINEL_TENANT, kinds=jobs.kinds, hold_jobs=False)
     pooling = build_pooling()
     pool_size = build_pool_size(pooling)
     listen_dsn = build_listen_dsn(pooling, dsn, listens=listens)

@@ -9,39 +9,35 @@ from tests.test_gate import (
     run_the_gate,
     times_the_gate_ran,
 )
+from tests.test_gate_wait import HOLD_THE_LOCK, line_from, running
 
 
 def test_a_gate_that_waited_its_turn_is_not_charged_for_the_wait(tmp_path: Path):
     """A gate that waits for the lock spends none of its budget on the wait."""
-    import pytest
-
     clone = a_clone_with_a_gate(tmp_path, "echo ran >> ran.log", budget=1)
-    lock = tmp_path / "gate.lock"
-    holder = subprocess.Popen(
-        ["sh", "-c", f'exec 9>>"$1"; perl {HOLD} "$1"; echo held; read _', "sh", str(lock)],
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        text=True,
-    )
-    assert holder.stdout is not None and holder.stdin is not None
-    assert holder.stdout.readline() == "held\n"
-    tools = clone.parent / "bin"
-    waiting = subprocess.Popen(
-        ["sh", "devtools/gate.sh"],
-        cwd=clone,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        env={**os.environ, "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}"},
-    )
-    with pytest.raises(subprocess.TimeoutExpired):
-        waiting.wait(timeout=2)
-    holder.stdin.close()
-    holder.wait(timeout=10)
-    _, err = waiting.communicate(timeout=30)
+    clock = a_clock_the_test_moves(clone)
+    command = ["sh", "-c", HOLD_THE_LOCK, "sh", str(tmp_path / "gate.lock"), str(HOLD)]
+    with running(command, clone, subprocess.PIPE) as holder:
+        assert line_from(holder.stdout) == "held\n"
+        with running(["sh", "devtools/gate.sh"], clone) as waiting:
+            assert "waiting for the gate already running" in line_from(waiting.stderr)
+            clock.write_text("3600\n", encoding="utf-8")
+            holder.communicate(input="continue\n", timeout=30)
+            _, error = waiting.communicate(timeout=30)
 
-    assert "waiting for the gate already running" in err
-    assert waiting.returncode == 0, err
+    assert waiting.returncode == 0, error
+    assert times_the_gate_ran(clone) == 1
+
+
+def a_clock_the_test_moves(clone: Path) -> Path:
+    """Put a `date` on the path of `clone`'s gate that answers `+%s` with what the returned file
+    holds, which starts at 0."""
+    clock = clone.parent / "clock"
+    clock.write_text("0\n", encoding="utf-8")
+    date = clone.parent / "bin" / "date"
+    date.write_text(f'#!/bin/sh\nexec cat "{clock}"\n', encoding="utf-8")
+    date.chmod(0o755)
+    return clock
 
 
 def test_a_green_gate_is_not_run_again_over_the_same_tree(tmp_path: Path):
@@ -144,15 +140,12 @@ def test_a_red_gate_is_remembered_as_nothing(tmp_path: Path):
 def test_a_second_gate_waits_for_the_first_and_says_where_it_runs(tmp_path: Path):
     """Two gates at once oversubscribe every core twice, and each then fails the other's
     timeouts. The second waits, and says whose turn it is rather than hanging in silence."""
-    import pytest
-
     lock = tmp_path / "gate.lock"
-    hold_the_lock = f'exec 9>>"$1"; perl {HOLD} "$1"; echo held; read _'
 
     def gate(checkout: Path, stdin: int) -> "subprocess.Popen[str]":
         checkout.mkdir()
         return subprocess.Popen(
-            ["sh", "-c", hold_the_lock, "sh", str(lock)],
+            ["sh", "-c", HOLD_THE_LOCK, "sh", str(lock), str(HOLD)],
             cwd=checkout,
             stdin=stdin,
             stdout=subprocess.PIPE,
@@ -167,8 +160,8 @@ def test_a_second_gate_waits_for_the_first_and_says_where_it_runs(tmp_path: Path
 
     second_checkout = (tmp_path / "second").resolve()
     second = gate(second_checkout, subprocess.DEVNULL)
-    with pytest.raises(subprocess.TimeoutExpired):
-        second.wait(timeout=0.5)
+    said = line_from(second.stderr)
+    assert said == f"pre-commit: waiting for the gate already running in {first_checkout}\n"
     assert lock.read_text() == f"{first_checkout}\n"
 
     first.stdin.close()
@@ -176,7 +169,7 @@ def test_a_second_gate_waits_for_the_first_and_says_where_it_runs(tmp_path: Path
     out, err = second.communicate(timeout=10)
 
     assert out == "held\n"
-    assert err == f"pre-commit: waiting for the gate already running in {first_checkout}\n"
+    assert err == ""
     assert lock.read_text() == f"{second_checkout}\n"
 
 

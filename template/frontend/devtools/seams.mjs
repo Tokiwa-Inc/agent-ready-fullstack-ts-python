@@ -14,6 +14,19 @@ const DIRECT_PLAYWRIGHT =
   /(?:^|[;\n])[ \t]*(?:import|export)\b((?:\{[^}]*\}|[^;"'`{}])+)\bfrom\s*(["'])@playwright\/test\2/g;
 const DYNAMIC_PLAYWRIGHT = /\b(?:import|require)\s*\(\s*(["'])@playwright\/test\1\s*\)/g;
 
+const INSTANT =
+  /\.(?:(?:count|isVisible|isHidden|isEnabled|isDisabled|isChecked|isEditable)\s*\(\s*\)|(?:textContent|innerText|innerHTML|inputValue|allTextContents|allInnerTexts|getAttribute|boundingBox)\s*\()/;
+
+function argumentOf(rest) {
+  let depth = 1;
+  for (let at = 0; at < rest.length; at += 1) {
+    if (rest[at] === "(") depth += 1;
+    if (rest[at] === ")") depth -= 1;
+    if (depth === 0) return rest.slice(0, at);
+  }
+  return rest;
+}
+
 const USAGE = `usage: node devtools/seams.mjs
 
 Reads ${SPECS}/ and ${MOCKS}/ under the working directory. A spec imports test
@@ -37,6 +50,12 @@ const RULES = [
     applies: (file) => file.startsWith(`${SPECS}/`) && !file.endsWith(".live.spec.ts"),
     pattern: /\b(?:page|context)\.route(?:FromHAR)?\s*\(/g,
     said: "routes a request around the mock layer, so a read inside a group of reads passes it by",
+  },
+  {
+    applies: (file) => file.startsWith(`${SPECS}/`),
+    pattern: /\b(?:if|while)\s*\(|\bexpect\s*\(\s*await\b/g,
+    names: (rest) => INSTANT.test(argumentOf(rest)),
+    said: "decides on what the page holds at one instant, so it passes or fails by how fast the page draws",
   },
   {
     applies: (file) => file.startsWith(`${MOCKS}/`) && file !== CLOCK,
@@ -142,7 +161,8 @@ function directPlaywrightTestImports(file, text, code) {
 
 function inCode(text, rule, match) {
   const written = text.slice(match.index, match.index + match[0].length);
-  return new RegExp(`^(?:${rule.pattern.source})$`).test(written);
+  if (!new RegExp(`^(?:${rule.pattern.source})$`).test(written)) return false;
+  return rule.names === undefined || rule.names(text.slice(match.index + match[0].length));
 }
 
 function staleDebt(allowed, scannedSpecs, directSpecFiles) {
@@ -164,7 +184,8 @@ function reportFindings(found) {
   }
   process.stderr.write(
     `\nFAIL: ${count(found.length, "line")} pass by the seams. A spec imports test and\n` +
-      "expect from e2e/browser.ts or e2e/signed-in.ts, changes a mock answer with\n" +
+      "expect from e2e/browser.ts or e2e/signed-in.ts, waits for what it decides on\n" +
+      "with an assertion such as toHaveText or with expect.poll, changes a mock answer with\n" +
       "mockChanges or mockChangesFromTheStart from e2e/mock.ts, and moves mock time\n" +
       `with mockTimePasses. The mock layer reads time with mockNow and waits with\n` +
       `mockAfter from ${CLOCK}, which every test holds.\n`,

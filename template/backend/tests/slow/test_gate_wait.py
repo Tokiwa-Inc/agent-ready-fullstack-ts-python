@@ -2,20 +2,13 @@ import subprocess
 from pathlib import Path
 
 from tests.test_gate import HOLD, a_clone_with_a_gate, run_the_gate, times_the_gate_ran
-from tests.test_gate_wait import line_from, running
+from tests.test_gate_wait import HOLD_THE_LOCK, line_from, running
 
 
 def test_a_passed_tree_does_not_wait_for_another_gate(tmp_path: Path) -> None:
     clone = a_clone_with_a_gate(tmp_path, "echo ran >> ran.log")
     assert run_the_gate(clone).returncode == 0
-    command = [
-        "sh",
-        "-c",
-        'exec 9>>"$1"; perl "$2" "$1"; echo held; read answer',
-        "sh",
-        str(tmp_path / "gate.lock"),
-        str(HOLD),
-    ]
+    command = ["sh", "-c", HOLD_THE_LOCK, "sh", str(tmp_path / "gate.lock"), str(HOLD)]
     with running(command, clone, subprocess.PIPE) as holder:
         assert line_from(holder.stdout) == "held\n"
         with running(["sh", "devtools/gate.sh"], clone) as repeated:
@@ -42,14 +35,7 @@ def test_a_waiter_reuses_the_pass_written_by_the_holder(tmp_path: Path) -> None:
 
 def test_the_pass_names_the_tree_read_after_the_wait(tmp_path: Path) -> None:
     clone = a_clone_with_a_gate(tmp_path, "echo ran >> ran.log")
-    command = [
-        "sh",
-        "-c",
-        'exec 9>>"$1"; perl "$2" "$1"; echo held; read answer',
-        "sh",
-        str(tmp_path / "gate.lock"),
-        str(HOLD),
-    ]
+    command = ["sh", "-c", HOLD_THE_LOCK, "sh", str(tmp_path / "gate.lock"), str(HOLD)]
     with running(command, clone, subprocess.PIPE) as holder:
         assert line_from(holder.stdout) == "held\n"
         with running(["sh", "devtools/gate.sh"], clone) as waiter:

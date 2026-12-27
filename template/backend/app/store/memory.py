@@ -227,7 +227,9 @@ class MemoryDatabase:
     builds: no other process can see its rows, so no worker could claim one. A job runs outside
     every request, as the actor that asked, inside `in_a_job` as on Postgres, and is tried again
     at once when it fails. `asked`, `drained`, `close`, and `on_its_loop` run on one event loop.
-    Jobs run at once unless `hold_jobs` holds them until `drained` runs.
+    Each job it is asked for stays held until `drained` runs it, so no job runs beside the
+    caller's own steps. `hold_jobs=False` starts each job when it is asked, as the web process of
+    a server does.
     `docs/adr/template/0027`.
     """
 
@@ -238,7 +240,7 @@ class MemoryDatabase:
         seed_tenant: str,
         *,
         kinds: Callable[["MemoryDatabase"], Kinds],
-        hold_jobs: bool = False,
+        hold_jobs: bool = True,
     ) -> None:
         self._tenants: dict[str, list[Task]] = {
             seed_tenant: [Task(id=id, title=title, done=done) for id, title, done in SEED]
@@ -257,8 +259,8 @@ class MemoryDatabase:
         self._kinds: Kinds = kinds(self)
 
     def hold_jobs(self) -> None:
-        """Hold jobs that `asked` creates until `drained` runs, rather than starting each at
-        once."""
+        """Hold the jobs that `asked` creates from now until `drained` runs, on a substrate that
+        starts each at once."""
         self._hold_jobs = True
 
     def on_its_loop(self) -> asyncio.AbstractEventLoop:
@@ -293,7 +295,7 @@ class MemoryDatabase:
     def asked(
         self, tenant_id: str, kind: str, input: JsonObject, *, once_per: str | None = None
     ) -> Job:
-        """Write a job of `kind` in `tenant_id`, and start or hold it in this process, outside
+        """Write a job of `kind` in `tenant_id`, and hold or start it in this process, outside
         every request, as the actor that asked. Returns the job, `pending`. With `once_per`, a
         job of `kind` with that key that waits for its first claim takes the ask, as `Jobs.ask`
         says. Here a job waits for its first claim until it starts. Raises

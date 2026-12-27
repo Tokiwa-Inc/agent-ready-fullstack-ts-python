@@ -11,6 +11,10 @@ import pytest
 
 from tests.test_gate import a_clone_with_a_gate
 
+HOLD_THE_LOCK = 'exec 9>>"$1"; perl "$2" "$1"; echo held; read answer'
+"""A shell program that takes the gate lock `$1` with the holder `$2`, says `held`, and keeps the
+lock until it reads a line or its input ends."""
+
 
 @contextmanager
 def running(
