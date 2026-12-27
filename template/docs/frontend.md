@@ -57,16 +57,16 @@ records each error `ClientEvent` into `window.clientEvents` and notifies `window
 keeping `first_draw` events separate. The `page` fixture attaches listeners before navigation and
 fails teardown on any unexpected `pageerror`, `console.error`, or error `ClientEvent`. A spec that
 provokes an error on purpose allows that narrow error with `allowClientErrors(page, ...)`.
-
-At teardown the fixture waits until each request that the page started has an answer. It then closes
-the page, and only then judges it. So the verdict does not depend on how fast an answer comes, and a
-page that navigates as the spec ends does not break the teardown. A request with no answer fails the
-spec and the failure names it. A spec that holds a request on purpose names it with
-`leaveUnanswered(page, ...)`. A page takes no call after `finish` from `attachRuntimeErrorGuard`.
 `pnpm run seams` refuses direct `test` imports from `@playwright/test` in `e2e/*.spec.ts` unless
 listed in `DIRECT_PLAYWRIGHT_SPECS` in `devtools/seams.debt.mjs`.
 [adr/template/0044](adr/template/0044-every-end-to-end-spec-runs-through-the-runtime-error-fixture.md)
 says why.
+
+At teardown the fixture waits until each request that the page started has an answer. Only then does
+it judge the page. So the verdict does not depend on how fast an answer comes, and a page that
+navigates as the spec ends does not break the teardown. A request with no answer fails the spec, and
+the failure names it. A spec that holds a request on purpose names it with
+`leaveUnanswered(page, ...)`.
 
 Test files in one worker share their modules and one jsdom window. `vitest.config.ts` sets
 `isolate: false`. Without it, each file loads again the modules that `tests/setup.ts` imports.

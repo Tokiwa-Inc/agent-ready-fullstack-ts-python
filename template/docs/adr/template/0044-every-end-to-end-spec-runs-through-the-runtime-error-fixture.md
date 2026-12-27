@@ -36,10 +36,10 @@ the fixture while existing debt shrinks over time.
   `allowClientErrors` and `expect`.
 - **The verdict does not depend on when teardown runs.** `finish` in `e2e/browser.ts` waits until
   each request that the page started has an answer (`e2e/answered-requests.ts`). A response that is
-  an event stream is an answer, because its body does not end. Then `finish` closes the page, and
-  only then judges it. Teardown evaluates nothing in the page, because a navigation destroys the
-  document that an evaluation runs in. A request with no answer fails the spec by name. A spec that
-  holds one on purpose names it with `leaveUnanswered`.
+  an event stream is an answer, because its body does not end. Only then does `finish` judge the
+  page. A spec that passes is torn down only through waits that survive a navigation, because a
+  navigation destroys the document that an evaluation runs in. A request with no answer fails the
+  spec by name. A spec that holds one on purpose names it with `leaveUnanswered`.
 - **A spec that provokes an error on purpose allows that narrow error.** `allowClientErrors`
   requires a concrete string, non-global and non-sticky `RegExp`, predicate, or `ClientEvent`
   field rule. Each rule takes a positive integer `count` that defaults to `1`. A spec that refuses a
