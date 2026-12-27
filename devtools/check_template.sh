@@ -1574,7 +1574,7 @@ echo "==> cut the network: no check from here on can fetch"
 set -a
 . devtools/offline.env
 set +a
-cannot_connect curl "127.0.0.1 port 9" curl -fsS -o /dev/null https://github.com
+cannot_connect curl "Trying 127.0.0.1:9" curl -fsSv -o /dev/null https://github.com
 cannot_connect node "127.0.0.1:9" node -e 'fetch("https://github.com").catch((error) => { console.error(error.cause); process.exit(1) })'
 cannot_connect uv "offline\|disabled" sh -c "cd backend && uv pip compile --no-cache '$WORK/canary.in'"
 

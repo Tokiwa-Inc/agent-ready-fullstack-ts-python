@@ -534,10 +534,10 @@ def times_the_gate_ran(clone: Path) -> int:
 
 def test_the_gate_runs_its_checks_with_the_network_cut(tmp_path: Path):
     """A check that fetches fails on each run, not only on the day the service is down."""
-    result = run_the_gate(a_clone_with_a_gate(tmp_path, "curl -sS http://fetch.invalid/"))
+    result = run_the_gate(a_clone_with_a_gate(tmp_path, "curl -sSv http://fetch.invalid/"))
 
     assert result.returncode != 0
-    assert "127.0.0.1 port 9" in result.stderr, result.stderr
+    assert "Trying 127.0.0.1:9" in result.stderr, result.stderr
 
 
 def test_the_secret_scan_fetches_no_scanner(tmp_path: Path):
