@@ -1742,6 +1742,13 @@ What to expect, because it is not all free:
 - **From 0.158.0 a page clock in an end-to-end spec leaves frames to the browser.** `runFor`
   moves the time that a frame reads, and it does not draw a frame. An update needs no step.
 
+- **From 0.159.0 the floor of `@playwright/test` is 1.65.0.** The Chromium of an earlier release
+  crashes during a test run of an app that has a service worker, as the mock mode has. After the
+  update:
+  - Run `make install` and commit `frontend/pnpm-lock.yaml`.
+  - If a CI image or a devcontainer installs browsers at a version it names, set the version that
+    the lock holds. An image that keeps the old browser keeps the crash.
+
 **If you deleted an entry from `ddl.py`, read this before updating.** Deleting one used to be
 silent. It is not any more: every database that applied that entry reports a key your build no
 longer carries. The `serving` log line names the key, and `make schema` refuses to forget it.
