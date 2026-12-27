@@ -1739,6 +1739,9 @@ What to expect, because it is not all free:
   After the update, add `leaveUnanswered(page, ...)` from `e2e/browser.ts` to each spec or helper
   that holds a request on purpose. `make test-e2e` finds them.
 
+- **From 0.158.0 a page clock in an end-to-end spec leaves frames to the browser.** `runFor`
+  moves the time that a frame reads, and it does not draw a frame. An update needs no step.
+
 **If you deleted an entry from `ddl.py`, read this before updating.** Deleting one used to be
 silent. It is not any more: every database that applied that entry reports a key your build no
 longer carries. The `serving` log line names the key, and `make schema` refuses to forget it.
