@@ -1,19 +1,21 @@
 #!/usr/bin/perl
 use strict;
 use warnings;
+use Errno;
 use POSIX qw(WNOHANG);
 
 my $SAMPLE_SECONDS = 0.5;
-my $CGROUP_ROOT = $ENV{WATCH_MEMORY_CGROUP_ROOT} // "/sys/fs/cgroup";
-my $OWN_CGROUPS = $ENV{WATCH_MEMORY_OWN_CGROUPS} // "/proc/self/cgroup";
+my $PROC_ROOT = $ENV{WATCH_MEMORY_PROC_ROOT} // "/proc";
+my @PER_PROCESS = (
+    [ "pss", "smaps_rollup", "Pss_Anon" ],
+    [ "anonymous", "smaps", "Anonymous" ],
+);
 
 my ($record, @command) = @ARGV;
 @command or die "usage: watch-memory.pl RECORD COMMAND [ARGUMENT...]\n";
 
-my $cgroup = cgroup_counter();
-my $source = defined $cgroup ? "cgroup" : "rss";
-my $before = defined $cgroup ? $cgroup->() : 0;
-resident_kib_of_the_tree($$);
+my ($source, $held_by_the_tree_of) = counter();
+tree_of($$);
 
 my $pid = fork() // die "watch-memory: cannot fork: $!\n";
 if ($pid == 0) {
@@ -27,8 +29,7 @@ for my $signal (qw(HUP INT TERM)) {
 
 my $peak = 0;
 while (waitpid($pid, WNOHANG) == 0) {
-    my $held = eval { defined $cgroup ? $cgroup->() - $before : resident_kib_of_the_tree($pid) }
-        // stop_and_die($@);
+    my $held = eval { $held_by_the_tree_of->($pid) } // stop_and_die($@);
     $peak = $held if $held > $peak;
     select(undef, undef, undef, $SAMPLE_SECONDS);
 }
@@ -49,74 +50,62 @@ sub stop_and_die {
     die $why;
 }
 
-sub cgroup_counter {
-    my %path;
-    if (open(my $own, "<", $OWN_CGROUPS)) {
-        while (my $line = <$own>) {
-            chomp $line;
-            my (undef, $controllers, $where) = split /:/, $line, 3;
-            $path{v2} = $where if $controllers eq "";
-            $path{v1} = $where if grep { $_ eq "memory" } split /,/, $controllers;
-        }
-        close($own);
+sub counter {
+    for my $way (@PER_PROCESS) {
+        my ($name, $file, $field) = @$way;
+        next unless defined kib_in("$PROC_ROOT/self/$file", $field);
+        my $held_by_the_tree_of = sub {
+            my %tree = tree_of($_[0]);
+            my $sum = 0;
+            $sum += kib_in("$PROC_ROOT/$_/$file", $field) // 0 for keys %tree;
+            return $sum;
+        };
+        return ($name, $held_by_the_tree_of);
     }
-    $path{v2} //= "" if -e "$CGROUP_ROOT/memory.stat";
-    $path{v1} //= "" if -d "$CGROUP_ROOT/memory";
-    if (defined $path{v2}) {
-        my $stat = "$CGROUP_ROOT$path{v2}/memory.stat";
-        return sub { stat_kib($stat, "anon") } if defined stat_kib($stat, "anon");
-    }
-    if (defined $path{v1}) {
-        my $directory = "$CGROUP_ROOT/memory$path{v1}";
-        for my $key (qw(total_rss rss)) {
-            return sub { stat_kib("$directory/memory.stat", $key) }
-                if defined stat_kib("$directory/memory.stat", $key);
-        }
-        my $usage = "$directory/memory.usage_in_bytes";
-        return sub { usage_kib($usage) } if defined usage_kib($usage);
-    }
-    return undef;
+    return ("rss", \&resident_kib_of_the_tree);
 }
 
-sub stat_kib {
-    my ($file, $key) = @_;
-    open(my $stat, "<", $file) or return undef;
-    while (my $line = <$stat>) {
-        my ($name, $bytes) = split " ", $line;
-        if ($name eq $key) {
-            close($stat);
-            return int($bytes / 1024);
-        }
+sub kib_in {
+    my ($file, $field) = @_;
+    my $lines;
+    if (!open($lines, "<", $file)) {
+        return undef if $!{ENOENT} || $!{ESRCH};
+        die "watch-memory: cannot read $file: $!\n";
     }
-    close($stat);
-    return undef;
+    my $sum;
+    while (my $line = <$lines>) {
+        $sum += $1 if $line =~ /^$field:\s+(\d+) kB$/;
+    }
+    close($lines);
+    return $sum;
 }
 
-sub usage_kib {
-    my ($file) = @_;
-    open(my $usage, "<", $file) or return undef;
-    my $bytes = <$usage>;
-    close($usage);
-    return defined $bytes && $bytes =~ /^(\d+)/ ? int($1 / 1024) : undef;
-}
-
-sub resident_kib_of_the_tree {
+sub tree_of {
     my ($root) = @_;
     open(my $ps, "-|", "ps", "-A", "-o", "pid=", "-o", "ppid=", "-o", "rss=")
         or die "watch-memory: cannot run ps: $!\n";
     my (%children, %resident);
     while (my $line = <$ps>) {
         my ($process, $parent, $kib) = split " ", $line;
+        next if $process == 0;
         push @{ $children{$parent} }, $process;
         $resident{$process} = $kib;
     }
     close($ps) or die "watch-memory: ps failed with status $?\n";
     exists $resident{$root} or die "watch-memory: ps does not list process $root\n";
-    my $sum = 0;
+    my %tree;
     my @queue = ($root);
     while (defined(my $process = shift @queue)) {
-        $sum += $resident{$process};
+        next if exists $tree{$process};
+        $tree{$process} = $resident{$process};
         push @queue, @{ $children{$process} // [] };
     }
+    return %tree;
+}
+
+sub resident_kib_of_the_tree {
+    my %tree = tree_of($_[0]);
+    my $sum = 0;
+    $sum += $_ for values %tree;
     return $sum;
 }

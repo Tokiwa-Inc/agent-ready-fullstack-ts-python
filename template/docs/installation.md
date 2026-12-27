@@ -1727,6 +1727,13 @@ What to expect, because it is not all free:
     of the ceiling. The check prints that density when it is missing and the codebase has 200
     functions or more. Copy the `origin` from your old baseline to keep the old ceiling.
 
+- **From 0.156.1 the commit gate counts the memory of its own processes only.** It no longer
+  reads the memory cgroup. A cgroup holds other processes too, so a neighbor that freed memory
+  made the gate read low, and a neighbor that allocated made it read high. After the update:
+  - Take `devtools/watch-memory.pl`. `WATCH_MEMORY_CGROUP_ROOT` and `WATCH_MEMORY_OWN_CGROUPS`
+    do nothing now, and the source `cgroup` is gone.
+  - If you merged `devtools/gate.sh` by hand, take the template's `report_the_memory`.
+
 **If you deleted an entry from `ddl.py`, read this before updating.** Deleting one used to be
 silent. It is not any more: every database that applied that entry reports a key your build no
 longer carries. The `serving` log line names the key, and `make schema` refuses to forget it.
