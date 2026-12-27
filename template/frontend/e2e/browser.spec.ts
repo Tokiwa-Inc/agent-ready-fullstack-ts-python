@@ -235,6 +235,32 @@ test("lets a spec end with a request that it holds on purpose", async ({ context
   }
 });
 
+test("a page clock leaves each frame to the browser", async ({ page }) => {
+  await page.clock.install({ time: new Date("2026-01-01T00:00:00Z") });
+  await page.goto("./");
+  await page.waitForLoadState("networkidle");
+  await page.setContent(
+    `<div id="rows" style="height:50px;overflow-y:auto"><div style="height:400px">tall</div></div>`,
+  );
+  await page.clock.pauseAt(new Date("2026-01-01T01:00:00Z"));
+
+  const drawn = await page.locator("#rows").evaluate(
+    (rows) =>
+      new Promise<{ order: string[]; stamp: number; now: number }>((resolve) => {
+        const order: string[] = [];
+        rows.addEventListener("scroll", () => order.push("scroll"), { once: true });
+        rows.scrollTop = 100;
+        requestAnimationFrame((stamp) => {
+          order.push("frame");
+          resolve({ order, stamp, now: performance.now() });
+        });
+      }),
+  );
+
+  expect(drawn.order).toEqual(["scroll", "frame"]);
+  expect(drawn.stamp).toBe(drawn.now);
+});
+
 test("a failed test's page state names the focus and each scroll position", async ({ page }) => {
   await page.goto("./");
   await page.setContent(

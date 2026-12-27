@@ -27,6 +27,7 @@ frontend/
   e2e/runtime-errors.ts the runtime-error matcher and count rules
   e2e/page-state.ts     the focus and scroll positions that a failed spec attaches
   e2e/answered-requests.ts the requests a spec started that have no answer yet
+  e2e/browser-frames.ts keeps the browser's own frames under a page clock
   e2e/signed-in.ts    how a live spec signs in -- yours
   e2e/mock.ts         how a spec changes a mock answer and moves mock time
   devtools/           the frontend's own gates, and the scanner they share
@@ -67,6 +68,10 @@ it judge the page. So the verdict does not depend on how fast an answer comes, a
 navigates as the spec ends does not break the teardown. A request with no answer fails the spec, and
 the failure names it. A spec that holds a request on purpose names it with
 `leaveUnanswered(page, ...)`.
+
+A page clock in a spec replaces the timers and the dates. It does not replace frames or idle
+callbacks: the browser still runs them in its own order, after scroll events. `runFor` therefore
+moves the time that a frame reads, and it does not draw a frame.
 
 Test files in one worker share their modules and one jsdom window. `vitest.config.ts` sets
 `isolate: false`. Without it, each file loads again the modules that `tests/setup.ts` imports.

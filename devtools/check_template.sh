@@ -1002,6 +1002,7 @@ need frontend/e2e/signed-in.ts
 need frontend/e2e/browser.ts
 need frontend/e2e/runtime-errors.ts
 need frontend/e2e/answered-requests.ts
+need frontend/e2e/browser-frames.ts
 need frontend/e2e/browser.spec.ts
 need_grep 'from "./browser"' frontend/e2e/signed-in.ts
 need frontend/devtools/seams.debt.mjs

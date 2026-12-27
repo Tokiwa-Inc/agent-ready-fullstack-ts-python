@@ -40,6 +40,11 @@ own way. 4 of them changed a read that a group can carry.
   runs a change on the open page. `mockChangesFromTheStart` runs it before the worker starts. The
   answer of `/reads` comes from the worker's own handlers, so a change reaches a read alone and a
   read inside a group.
+- **A page clock leaves frames to the browser.** Playwright's `page.clock` replaces
+  `requestAnimationFrame` with a timer, and each of its methods does so. A frame can then run
+  between a scroll and its scroll event, which no browser does. `e2e/browser-frames.ts` keeps the
+  browser's frames and idle callbacks, and gives each frame the time of the clock.
+  `e2e/browser.spec.ts` holds this.
 - **`devtools/seams.mjs` refuses every other way.** In `e2e/` it refuses a replacement of
   `window.fetch` and `waitForTimeout`. In a spec that is not `*.live.spec.ts` it refuses
   `page.route`, `context.route` and `routeFromHAR`. A live spec has no mock layer, so it routes.
