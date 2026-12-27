@@ -54,17 +54,25 @@ module.
 Copier gives `_copier_operation` to `_exclude` and to tasks, and not to a file's name or
 contents, so no render can tell that update from a copy.
 
-## The gate downloads actionlint, so it needs a network
+## A check fetches nothing
 
-`check_template.sh` fetches a pinned actionlint and verifies its hash before linting the
-workflows in both trees. A workflow cannot report its own breakage, so the gate is the only
-place that catches a malformed one before it is pushed.
+A check that downloads fails when a service is down, and the change under test is not the cause.
+So the gate fetches first, and then it cuts the network with `template/devtools/offline.env`. The
+rule is [adr/template/0045](../template/docs/adr/template/0045-a-check-fetches-nothing.md).
 
-The cost is that the pre-commit hook now fails with no network, where before it only needed one
-for the render and the installs. There is no cache: a hit that could be stale is worse here
-than a download, because the thing being verified is a binary. Bump the version and all four
-platform hashes together -- they are the same release, and a hash that belongs to another one
-fails closed.
+`check_template.sh` fetches in three places, all before the cut:
+
+- Before the render, actionlint and Copier. Each comes from its cache when the cache holds it.
+- The install, which resolves both halves against the registries of the day.
+- After the install, the container images of the database tiers and the dependency advisory report.
+  The report is a question to a live service, so it cannot run behind the cut.
+
+A step that you add after the cut and that needs a download fails on its first run. Fetch what it
+needs before the cut.
+
+`template/devtools/pinned.sh` fetches actionlint and gitleaks. It keeps each file in
+`~/.cache/pinned` under its hash, and it verifies the hash on each use. So a cached file cannot
+be stale. Bump a version and all four platform hashes together: a hash of another release fails.
 
 ## The second install runs behind a dead proxy, not without a network
 
@@ -73,6 +81,10 @@ proxy variable set to a closed port on loopback, so each download fails at once.
 is not a real network cut. A tool that ignores the proxy variables still reaches the network,
 and the run passes. So the gate first runs a canary for curl, pnpm and uv behind the same proxy,
 and fails when a canary does not fail on the connection.
+
+The cut uses the same closed port, with the offline switches of uv and pnpm. It has the same
+limit. A process that does not read proxy variables, such as the Docker daemon, is not cut. The
+database tiers hold that case with `docker run --pull never`.
 
 The gate runs the script a third time behind the same proxy, with the lockfile settings that
 `ci.yml` sets. This run proves that those settings accept the lockfiles that the first run
@@ -217,20 +229,19 @@ selection. Its temporary probes exercise root and nested slow directories, a sim
 ordinary directory, and the Node and DOM environments. The backend selection test also makes
 slow probes fail the full run while the commit run passes.
 
-## `openapi-typescript` runs through `pnpm dlx` at an exact pin
+## `openapi-typescript` is a package of its own in the frontend workspace
 
-It must not become a devDependency. It declares `peerDependencies: { typescript: "^5.x" }` and
-builds its AST with `ts.factory`, which TypeScript 7 — the native port — does not have. The
-frontend is on TypeScript 7, so installing the generator into that half crashes at run time, in
-`ts.mjs`, on a `createKeywordTypeNode` that no longer exists.
+It declares `peerDependencies: { typescript: "^5.x" }` and builds its AST with `ts.factory`,
+which TypeScript 7 does not have. The frontend is on TypeScript 7. So the generator lives in
+`frontend/devtools/openapi`, a second workspace package with TypeScript 5. pnpm resolves its peer
+there.
 
-pnpm only *warns* about the peer mismatch, so this fails when someone runs `make openapi`, not
-when they install. `pnpm dlx` gives it its own TypeScript in its own resolution.
+Do not add it to `frontend/package.json`. pnpm only warns about the peer mismatch, so that fails
+when someone runs `make openapi`, not at install. Do not run it through `pnpm dlx`: a dlx package
+is outside the lockfile, and pnpm can ask the registry for it in the middle of a check.
 
-The trade is that the version lives in a script string rather than the lockfile: **pin it
-exactly and bump it deliberately**, because a floating version would silently rewrite a
-committed contract artifact. When openapi-typescript supports TypeScript 7, collapse it back
-into a devDependency.
+The version is exact, because a floating version would rewrite a committed contract artifact. When
+openapi-typescript supports TypeScript 7, move it into the frontend and remove the package.
 
 ## `tsconfig.json` expresses the `@/` alias with `paths` alone
 

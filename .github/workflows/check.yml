@@ -79,6 +79,12 @@ jobs:
         with:
           version: ${{ steps.pins.outputs.uv }}
 
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/pinned
+          key: pinned-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('devtools/**', 'template/devtools/**') }}
+          restore-keys: pinned-${{ runner.os }}-${{ runner.arch }}-
+
       # A pull request runs the default variant. Anything landing on main, and the weekly
       # run, take every license variant -- the only place they all run.
       #

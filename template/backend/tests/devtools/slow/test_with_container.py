@@ -19,7 +19,9 @@ case "$1" in
       echo "Cannot connect to the Docker daemon. Is the docker daemon running?" >&2
       exit 1
     fi ;;
-  run) [ -e "$STATE/dies" ] || touch "$STATE/running" ;;
+  run)
+    [ ! -e "$STATE/no-image" ] || exit 125
+    [ -e "$STATE/dies" ] || touch "$STATE/running" ;;
   port) printf '%s\n' "3000/tcp -> 127.0.0.1:49153" "3000/tcp -> [::1]:49153" \
     "4318/tcp -> 127.0.0.1:49154" ;;
   ps) if [ -e "$STATE/running" ]; then echo id; fi ;;
@@ -84,6 +86,15 @@ def test_a_tier_fails_at_once_and_names_its_need_where_docker_does_not_answer(tm
         "daemon. Is the docker daemon running?\n"
     )
     assert calls(state) == ["info"]
+
+
+def test_a_tier_pulls_no_image_and_names_the_target_that_does(tmp_path: Path):
+    state = a_docker(tmp_path, "no-image")
+
+    result = run(state, 600, ["true"])
+
+    assert result.returncode == 1
+    assert "make db-images" in result.stderr
 
 
 def test_a_container_that_never_gets_ready_fails_at_its_bound_with_its_logs(tmp_path: Path):
@@ -167,9 +178,10 @@ def test_two_runners_nest_and_each_passes_its_docker_run_arguments_through(tmp_p
     outer_address, inner_address, inner_name = seen.read_text().split()
     assert (outer_address, inner_address) == ("127.0.0.1:49154", "127.0.0.1:49153")
     runs = [call for call in calls(state) if call.startswith("run ")]
+    outer_name = runs[0].split()[5]
     assert runs == [
-        f"run -d --name {runs[0].split()[3]} an-image",
-        f"run -d --name {inner_name} --platform linux/amd64 another-image",
+        f"run --pull never -d --name {outer_name} an-image",
+        f"run --pull never -d --name {inner_name} --platform linux/amd64 another-image",
     ]
     removed = [call for call in calls(state) if call.startswith("rm ")]
-    assert removed == [f"rm -f {inner_name}", f"rm -f {runs[0].split()[3]}"]
+    assert removed == [f"rm -f {inner_name}", f"rm -f {outer_name}"]

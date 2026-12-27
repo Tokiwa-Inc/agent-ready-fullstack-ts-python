@@ -35,10 +35,10 @@ deploy/               schema.sql and roles.sql -- generated from app/store/
   outside the project and does not read the pyproject.
 - **`make install` fetches what the gate and the browser tiers need.** It arms the hooks first,
   so a lost network costs a download and never leaves the clone without its gate. Then it runs
-  `devtools/install.sh`, which installs both halves and fetches gitleaks, the pinned
-  openapi-typescript and Chromium.{% if github_ci %} CI runs the same script.{% endif %} The gate
-  needs gitleaks and openapi-typescript. Without them, the first commit needs the network, and
-  fails without one on a check that is not about the network. Both browser tiers need Chromium.
+  `devtools/install.sh`, which installs both halves and fetches gitleaks and
+  Chromium.{% if github_ci %} CI runs the same script.{% endif %} The gate needs gitleaks, and it
+  fetches nothing: it runs with the network cut by `devtools/offline.env`
+  (`docs/adr/template/0045`). Both browser tiers need Chromium.
   Neither tier fetches it, so `make test-e2e` runs in a sandbox with no network. The cost is a
   browser download on the first `make install` and after each change to the Playwright version,
   even for a developer who never runs a browser tier. Run `make install` again after `make upgrade`, or the browser tiers find
@@ -215,6 +215,9 @@ tier to add to your CI first.
   without overwriting assets or the Vite cache. `make test-e2e` serves `frontend/dist-e2e/` on
   `/preview/`. Set `E2E_PREBUILT=1` to skip the rebuild when `frontend/dist-e2e/index.html`
   already exists; if that file is absent, Playwright builds it fresh.
+- **A tier pulls no container image.** With Docker, run `make db-images` once, and again after a
+  change of `DB_TEST_IMAGE` or `POOL_TEST_IMAGE`. `make observe-test` needs the image that
+  `make observe` pulls.
 - **`make pool-test` runs `tests/pooling` behind a transaction pooler.** It starts `DB_TEST_IMAGE`
   and `POOL_TEST_IMAGE` on a private Docker network through `devtools/pool-test.sh`, or uses
   `TEST_DATABASE_URL` and `TEST_PGBOUNCER_URL` when set.

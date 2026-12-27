@@ -30,6 +30,8 @@ HOLD = ROOT / "devtools" / "hold-the-gate.pl"
 CPUS = ROOT / "devtools" / "cpus.sh"
 WATCH_MEMORY = ROOT / "devtools" / "watch-memory.pl"
 WORKTREE_TREE = ROOT / "devtools" / "worktree-tree.sh"
+OFFLINE = ROOT / "devtools" / "offline.env"
+SECRETS = ROOT / "devtools" / "secrets.sh"
 INSTALL = ROOT / "devtools" / "install.sh"
 PYPROJECT = ROOT / "backend" / "pyproject.toml"
 E2E = ROOT / "frontend" / "e2e"
@@ -183,6 +185,21 @@ def detaches(arguments: str) -> bool:
         value = at + 1 < len(words) and not words[at + 1].startswith("-")
         at += 2 if value and TAKES_A_VALUE.fullmatch(words[at]) else 1
     return False
+
+
+def test_only_db_images_pulls_a_container_image():
+    """A tier is a check, and a check fetches nothing."""
+    targets = re.findall(r"^([\w-]+):(?!=)", MAKEFILE.read_text(encoding="utf-8"), re.MULTILINE)
+    pulling = [t for t in targets if any("docker pull" in line for line in recipe_of(t))]
+    assert pulling == ["db-images"]
+    for script in (WITH_CONTAINER, "devtools/pool-test.sh"):
+        text = (ROOT / script).read_text(encoding="utf-8").replace("\\\n", " ")
+        runs = [run.group(1) for run in DOCKER_RUN.finditer(text)]
+        assert runs, f"{script} no longer starts a container"
+        assert all("--pull never" in run for run in runs), (
+            f"{script} starts a container that Docker pulls when it has no copy of the image. "
+            f"Add `--pull never`, and pull the image in `make db-images`."
+        )
 
 
 def test_no_recipe_starts_a_container_it_waits_on_itself():
@@ -482,7 +499,7 @@ def a_clone_with_a_gate(
         f"MEMORY_BUDGET_BASE_MIB={memory_budget_mib}\nMEMORY_BUDGET_PER_CPU_MIB=0", runner
     )
     (clone / "devtools" / "gate.sh").write_text(runner, encoding="utf-8")
-    for helper in (WORKTREE_TREE, HOLD, CPUS, WATCH_MEMORY):
+    for helper in (WORKTREE_TREE, HOLD, CPUS, WATCH_MEMORY, OFFLINE):
         (clone / "devtools" / helper.name).write_text(helper.read_text(encoding="utf-8"))
     (clone / "frontend" / "node_modules").mkdir(parents=True)
     (clone / "backend" / ".venv").mkdir(parents=True)
@@ -513,6 +530,31 @@ def run_the_gate(clone: Path) -> subprocess.CompletedProcess[str]:
 def times_the_gate_ran(clone: Path) -> int:
     ran = clone / "ran.log"
     return len(ran.read_text().splitlines()) if ran.exists() else 0
+
+
+def test_the_gate_runs_its_checks_with_the_network_cut(tmp_path: Path):
+    """A check that fetches fails on each run, not only on the day the service is down."""
+    result = run_the_gate(a_clone_with_a_gate(tmp_path, "curl -sS http://fetch.invalid/"))
+
+    assert result.returncode != 0
+    assert "127.0.0.1 port 9" in result.stderr, result.stderr
+
+
+def test_the_secret_scan_fetches_no_scanner(tmp_path: Path):
+    (tmp_path / "devtools").mkdir()
+    (tmp_path / "devtools" / SECRETS.name).write_text(SECRETS.read_text(encoding="utf-8"))
+
+    result = subprocess.run(
+        ["sh", f"devtools/{SECRETS.name}"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode != 0
+    assert "make install" in result.stderr, result.stderr
+    assert not (tmp_path / "build").exists()
 
 
 def test_make_install_arms_the_hook():

@@ -53,10 +53,15 @@ jobs:
         working-directory: backend
         run: uv python install
 
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/pinned
+          key: pinned-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('devtools/secrets.sh', 'devtools/gitleaks.sums') }}
+
       # The script `make install` runs, without a browser, which the gate does not use.
       - run: sh devtools/install.sh
 
-      - run: make suite
+      - run: set -a && . devtools/offline.env && make suite
 
       # make suite fails unless both halves are installed, so the commit gate runs whole here.
       # It holds the gate's time and memory to their budgets on Linux, for a commit that skipped
@@ -84,5 +89,6 @@ jobs:
           uv python install
           uv sync --all-groups
 
-      - run: make db-test
-      - run: make pool-test
+      - run: make db-images
+      - run: set -a && . devtools/offline.env && make db-test
+      - run: set -a && . devtools/offline.env && make pool-test
