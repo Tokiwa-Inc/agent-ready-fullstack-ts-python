@@ -13,6 +13,7 @@ which is why this module imports no third-party package at the top and does each
 inside the test that needs it.
 """
 
+import ast
 import os
 import re
 import subprocess
@@ -323,6 +324,60 @@ def test_no_test_switches_itself_off():
         f"({', '.join(tier.path for tier in TIERS)}, or one of its own) and run that tier, "
         f"so what did not run is a folder nobody selected rather than a green result that "
         f"checked nothing."
+    )
+
+
+def expected_timeouts(source: str) -> list[int]:
+    """The line of each place in `source` that expects or catches `TimeoutExpired`: the argument
+    of `raises` or `suppress`, and the type of an `except`."""
+    caught: list[ast.expr] = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.ExceptHandler) and node.type is not None:
+            caught.append(node.type)
+        elif isinstance(node, ast.Call):
+            called = node.func.attr if isinstance(node.func, ast.Attribute) else node.func
+            name = called.id if isinstance(called, ast.Name) else called
+            if name in ("raises", "suppress"):
+                caught.extend(node.args)
+    return sorted(
+        {
+            named.lineno
+            for one in caught
+            for named in ast.walk(one)
+            if isinstance(named, ast.Attribute | ast.Name)
+            and (named.attr if isinstance(named, ast.Attribute) else named.id) == "TimeoutExpired"
+        }
+    )
+
+
+def test_each_way_to_expect_a_timeout_of_a_child_process_is_found():
+    source = """\
+with pytest.raises(subprocess.TimeoutExpired):
+    child.wait(timeout=2)
+with contextlib.suppress(ValueError, TimeoutExpired):
+    child.wait(timeout=2)
+try:
+    child.wait(timeout=2)
+except (OSError, subprocess.TimeoutExpired):
+    pass
+late = subprocess.TimeoutExpired("probe", 60)
+"""
+
+    assert expected_timeouts(source) == [1, 3, 7]
+
+
+def test_no_test_takes_a_timeout_for_a_signal():
+    """A child process that still runs after some seconds may not have started its work. A test
+    that acts then orders the two by the speed of the machine."""
+    found = [
+        f"{path.relative_to(ROOT)}:{line}"
+        for path in sorted(BACKEND_TESTS.rglob("*.py"))
+        for line in expected_timeouts(path.read_text(encoding="utf-8"))
+    ]
+
+    assert found == [], (
+        f"{found} expect a child process to outlast a timeout. Wait for a line that the process "
+        f"writes, then act. `line_from` in tests/test_gate_wait.py reads one."
     )
 
 

@@ -28,7 +28,7 @@ from tests.jobs_contract import ASKER, Finish, JobsContract, contract_kinds
 class TestTheMemorySubstrate(JobsContract):
     @pytest.fixture
     async def database(self) -> AsyncIterator[MemoryDatabase]:
-        memory = MemoryDatabase(seed_tenant=SENTINEL_TENANT, kinds=contract_kinds, hold_jobs=True)
+        memory = MemoryDatabase(seed_tenant=SENTINEL_TENANT, kinds=contract_kinds)
         yield memory
         await memory.close()
 
@@ -153,7 +153,6 @@ def _expected_outcome(n: int) -> JsonObject:
 
 async def _assert_chain_stops(kind: str, input: JsonObject) -> None:
     memory = MemoryDatabase(seed_tenant=SENTINEL_TENANT, kinds=_chaining_kinds)
-    memory.hold_jobs()
     try:
         with acting_as(ASKER):
             _ = await memory.jobs(SENTINEL_TENANT).ask(kind, input)
@@ -202,7 +201,9 @@ def _holding_kinds(release: asyncio.Event) -> Callable[[MemoryDatabase], Kinds]:
 
 
 async def _holding(release: asyncio.Event) -> MemoryDatabase:
-    memory = MemoryDatabase(seed_tenant=SENTINEL_TENANT, kinds=_holding_kinds(release))
+    memory = MemoryDatabase(
+        seed_tenant=SENTINEL_TENANT, kinds=_holding_kinds(release), hold_jobs=False
+    )
     with acting_as(ASKER):
         _ = await memory.jobs(SENTINEL_TENANT).ask("holds", {})
     await yield_now()
@@ -240,7 +241,7 @@ async def test_close_names_a_job_that_outlives_its_cancel(
 
 
 async def test_a_held_job_stays_pending_until_drained_and_takes_asks_once_per_its_key() -> None:
-    memory = MemoryDatabase(seed_tenant=SENTINEL_TENANT, kinds=contract_kinds, hold_jobs=True)
+    memory = MemoryDatabase(seed_tenant=SENTINEL_TENANT, kinds=contract_kinds)
     jobs = memory.jobs(SENTINEL_TENANT)
     try:
         with acting_as(ASKER):
@@ -263,7 +264,7 @@ async def test_a_held_job_stays_pending_until_drained_and_takes_asks_once_per_it
 
 
 async def test_held_jobs_drain_chained_jobs_and_stop_on_endless_chain() -> None:
-    memory = MemoryDatabase(seed_tenant=SENTINEL_TENANT, kinds=_chaining_kinds, hold_jobs=True)
+    memory = MemoryDatabase(seed_tenant=SENTINEL_TENANT, kinds=_chaining_kinds)
     jobs = memory.jobs(SENTINEL_TENANT)
     try:
         with acting_as(ASKER):
@@ -279,7 +280,7 @@ async def test_held_jobs_drain_chained_jobs_and_stop_on_endless_chain() -> None:
 
 
 async def test_closing_with_held_jobs_drops_them_and_clears_their_once_per_keys() -> None:
-    memory = MemoryDatabase(seed_tenant=SENTINEL_TENANT, kinds=contract_kinds, hold_jobs=True)
+    memory = MemoryDatabase(seed_tenant=SENTINEL_TENANT, kinds=contract_kinds)
     jobs = memory.jobs(SENTINEL_TENANT)
     try:
         with acting_as(ASKER):
@@ -301,7 +302,9 @@ async def test_closing_cancels_a_running_job_and_drops_a_held_job() -> None:
     release = asyncio.Event()
     cancelled: list[bool] = []
     memory = MemoryDatabase(
-        seed_tenant=SENTINEL_TENANT, kinds=_waiting_kinds(started, release, cancelled)
+        seed_tenant=SENTINEL_TENANT,
+        kinds=_waiting_kinds(started, release, cancelled),
+        hold_jobs=False,
     )
     jobs = memory.jobs(SENTINEL_TENANT)
     try:

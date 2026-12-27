@@ -267,7 +267,6 @@ ASKING: Final = _asking_router()
 
 def test_a_routed_app_with_held_jobs_keeps_a_job_pending_until_drained() -> None:
     database = MemoryDatabase(seed_tenant=SENTINEL_TENANT, kinds=_job_kinds)
-    database.hold_jobs()
     app = routed(ASKING, database=database)
     with TestClient(app) as client:
         try:

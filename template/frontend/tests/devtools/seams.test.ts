@@ -56,7 +56,45 @@ describe("the mock seams gate", () => {
     write("e2e/routed.live.spec.ts", 'await page.route("**/api/tasks", fulfil);');
     expect(run()).toMatchObject({ status: 1, reported: ["e2e/routed.spec.ts:1"] });
   });
+});
 
+describe("the seam for a decision at one instant", () => {
+  it("refuses a spec that decides on what the page holds at one instant", () => {
+    write(
+      "e2e/instant.spec.ts",
+      [
+        "expect(await rows.count()).toBe(1);",
+        "if (await dialog.isVisible()) await dialog.press('Escape');",
+        "expect(await tip.textContent()).toBe(name);",
+        "expect(await view.boundingBox()).toEqual(box);",
+        "expect(",
+        "  await link.getAttribute('href'),",
+        ").toBe('/about');",
+        "while (!(await rows.first().isEnabled())) await more.click();",
+      ].join("\n"),
+    );
+    expect(run()).toMatchObject({
+      status: 1,
+      reported: [1, 2, 3, 4, 5, 8].map((line) => `e2e/instant.spec.ts:${line}`),
+    });
+  });
+
+  it("keeps a spec that waits for what it decides on", () => {
+    write(
+      "e2e/waits.spec.ts",
+      [
+        "await expect(rows).toHaveCount(1);",
+        "await expect.poll(() => view.boundingBox()).toEqual(box);",
+        "const sizes = await view.boundingBox();",
+        "expect(await page.evaluate(() => window.innerWidth)).toBe(375);",
+        "if (browserName === 'webkit') await rows.count();",
+      ].join("\n"),
+    );
+    expect(run()).toMatchObject({ status: 0, reported: [] });
+  });
+});
+
+describe("the mock layer seams", () => {
   it("refuses a mock that reads or waits on the wall clock, outside the mock clock", () => {
     write(
       "src/mocks/jobs.ts",

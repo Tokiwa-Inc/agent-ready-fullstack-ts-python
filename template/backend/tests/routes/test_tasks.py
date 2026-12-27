@@ -26,8 +26,6 @@ from tests.routed import routed
 def client(database: Database) -> Iterator[TestClient]:
     """A fresh substrate per test, which is what replaced the store's `reset()`. That is why no
     production interface here carries a test-only method."""
-    if isinstance(database, MemoryDatabase):
-        database.hold_jobs()
     with TestClient(routed(tenant.router, database=database)) as fresh:
         try:
             yield fresh

@@ -93,9 +93,7 @@ def filled_tenant(client: TestClient, database: MemoryDatabase, rows: int) -> st
 def test_no_write_route_asks_more_jobs_past_a_page_than_at_one_row(
     app_state: dict[str, object],
 ) -> None:
-    database = MemoryDatabase(
-        seed_tenant=SENTINEL_TENANT, kinds=with_contract_kinds, hold_jobs=True
-    )
+    database = MemoryDatabase(seed_tenant=SENTINEL_TENANT, kinds=with_contract_kinds)
     with TestClient(routed(*ROUTERS, database=database, **app_state)) as client:
         try:
             one = filled_tenant(client, database, 1)
@@ -195,7 +193,7 @@ PLANTED: Final = (ASKS_ONE_TWICE, ASKS_IN_A_JOB)
 
 
 def test_a_job_for_each_row_two_jobs_away_and_an_ask_that_once_per_takes_are_counted() -> None:
-    database = MemoryDatabase(seed_tenant=SENTINEL_TENANT, kinds=planted_kinds, hold_jobs=True)
+    database = MemoryDatabase(seed_tenant=SENTINEL_TENANT, kinds=planted_kinds)
     routers = [asking(kind) for kind in PLANTED]
     sent = {f"POST {path_of(kind)}": Sent(path_of(kind)) for kind in PLANTED}
     with TestClient(assembled(*routers, database=database)) as client:
@@ -215,7 +213,7 @@ def test_a_job_for_each_row_two_jobs_away_and_an_ask_that_once_per_takes_are_cou
 
 
 def test_a_job_that_asks_itself_again_fails_the_count_and_does_not_hang() -> None:
-    database = MemoryDatabase(seed_tenant=SENTINEL_TENANT, kinds=planted_kinds, hold_jobs=True)
+    database = MemoryDatabase(seed_tenant=SENTINEL_TENANT, kinds=planted_kinds)
     with TestClient(assembled(asking(ASKS_AGAIN), database=database)) as client:
         try:
             tenant_id = filled_tenant(client, database, 1)
@@ -231,7 +229,7 @@ async def nothing() -> None:
 
 
 async def test_asks_of_counts_the_asks_of_the_work_through_each_chain_and_no_others() -> None:
-    database = MemoryDatabase(seed_tenant=SENTINEL_TENANT, kinds=planted_kinds)
+    database = MemoryDatabase(seed_tenant=SENTINEL_TENANT, kinds=planted_kinds, hold_jobs=False)
     jobs = database.jobs(SENTINEL_TENANT)
     asked: list[Job] = []
 

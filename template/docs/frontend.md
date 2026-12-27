@@ -49,8 +49,8 @@ the clock on time.
 `seam.worker.use(seam.http.get(...))`. The worker answers `/reads` from its own handlers, so the
 change reaches a read alone and a read inside a group. A change is sent to the page as text, so it
 uses only `seam` and the value it is given. `pnpm run seams` refuses a replacement of
-`window.fetch`, a sleep, a route in a mock spec, and a timer or a clock read in `src/mocks/`
-outside the clock. [adr/template/0041](adr/template/0041-a-test-holds-the-mock-clock-and-changes-a-mock-answer-through-msw.md)
+`window.fetch`, a sleep, a decision on what the page holds at one instant, a route in a mock
+spec, and a timer or a clock read in `src/mocks/` outside the clock. [adr/template/0041](adr/template/0041-a-test-holds-the-mock-clock-and-changes-a-mock-answer-through-msw.md)
 says why.
 
 **Every end-to-end spec runs through `e2e/browser.ts` or `e2e/signed-in.ts`.** `startClientEvents`

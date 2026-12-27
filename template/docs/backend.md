@@ -139,10 +139,11 @@ backend/
   `MemoryDatabase` binds `asked`, `drained`, `close`, and `on_its_loop` to one event loop. A
   call from a second event loop raises `UsedFromAnotherEventLoop`. A test driving a `TestClient`
   runs async calls against its database through `client.portal.call(...)`. Fixture teardown closes
-  `MemoryDatabase` through `client.portal.call(database.close)`. Route-test fixtures call
-  `database.hold_jobs()` or build `MemoryDatabase(..., hold_jobs=True)`. Held jobs then wait for
-  `client.portal.call(database.drained)` instead of racing with setup or later requests. A job
-  runs at least once, so a handler does on a second run what it did on the first. A handler that raises is
+  `MemoryDatabase` through `client.portal.call(database.close)`. In a test, `MemoryDatabase` holds
+  each job until the test runs it with `client.portal.call(database.drained)`, so no job races the
+  test's own steps. A test that needs a job to run while it acts, as a worker process does, builds
+  `MemoryDatabase(..., hold_jobs=False)` and waits for a signal of the job. A job runs at least
+  once, so a handler does on a second run what it did on the first. A handler that raises is
   tried again, and after `MAX_ATTEMPTS` attempts the job is `dead`. An input and an outcome are
   JSON that `jsonb` can hold: an input that cannot raises `UnstorableJson`, which the route
   answers with `UnstorableInput`, and an outcome that cannot fails its attempt.
