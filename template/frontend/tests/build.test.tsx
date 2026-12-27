@@ -14,6 +14,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { BuildNotLoaded, BuildUnknown, followTheDeployedBuild } from "@/build";
 import type { Session } from "@/missing-chunk";
 import { server } from "@/mocks/node";
+import { answersArrive } from "./answers.ts";
 
 const BUNDLE = "https://example.test/app/";
 const FILE = new URL("build.json", BUNDLE);
@@ -78,7 +79,7 @@ async function navigateTo(to: string): Promise<void> {
 
 async function checked(times: number): Promise<void> {
   await vi.waitFor(() => expect(answered).toBe(times));
-  await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
+  await act(() => answersArrive());
 }
 
 beforeEach(async () => {

@@ -1784,6 +1784,19 @@ What to expect, because it is not all free:
     `devtools/install.sh`.
   [adr/template/0045](adr/template/0045-a-check-fetches-nothing.md) says why.
 
+- **From 0.163.0 a component test gets each mock answer late, one at a time.** A mock that answered
+  at once let a test pass while its screen still loaded. `tests/answers.ts` now holds each answer,
+  and `tests/setup.ts` installs it. This is a major change, and it is a minor while the version
+  starts with `0.`. After the update:
+  - A test that clicks a control which is still disabled does nothing. Wait for
+    `toBeEnabled`, then click.
+  - A test that asserts before a read is back reads an old screen. Wait for the state that the
+    test needs.
+  - A test that renders a part without its router, or without another provider that it needs,
+    can now draw that part. Render it with the provider.
+  - Your own `setup` file needs the two lines: `answerOneAtATime()` after `server.listen`, and the
+    `answersOnTheWay()` assertion after each test.
+
 **If you deleted an entry from `ddl.py`, read this before updating.** Deleting one used to be
 silent. It is not any more: every database that applied that entry reports a key your build no
 longer carries. The `serving` log line names the key, and `make schema` refuses to forget it.
