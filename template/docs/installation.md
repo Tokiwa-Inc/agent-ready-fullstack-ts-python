@@ -1734,6 +1734,11 @@ What to expect, because it is not all free:
     do nothing now, and the source `cgroup` is gone.
   - If you merged `devtools/gate.sh` by hand, take the template's `report_the_memory`.
 
+- **From 0.157.0 an end-to-end spec is judged after each request it started has an answer.**
+  A spec that ends with a request that has no answer fails, and the failure names the request.
+  After the update, add `leaveUnanswered(page, ...)` from `e2e/browser.ts` to each spec or helper
+  that holds a request on purpose. `make test-e2e` finds them.
+
 **If you deleted an entry from `ddl.py`, read this before updating.** Deleting one used to be
 silent. It is not any more: every database that applied that entry reports a key your build no
 longer carries. The `serving` log line names the key, and `make schema` refuses to forget it.
