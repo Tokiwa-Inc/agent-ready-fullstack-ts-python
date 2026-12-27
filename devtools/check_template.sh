@@ -204,6 +204,32 @@ need_nothing_outlived() {
     fi
 }
 
+echo "==> fetch what the checks before the install need"
+ACTIONLINT_VERSION=1.7.12
+case "$(uname -s)/$(uname -m)" in
+    Darwin/arm64)
+        ACTIONLINT_PLATFORM=darwin_arm64
+        ACTIONLINT_SHA=aba9ced2dee8d27fecca3dc7feb1a7f9a52caefa1eb46f3271ea66b6e0e6953f ;;
+    Darwin/x86_64)
+        ACTIONLINT_PLATFORM=darwin_amd64
+        ACTIONLINT_SHA=5b44c3bc2255115c9b69e30efc0fecdf498fdb63c5d58e17084fd5f16324c644 ;;
+    Linux/aarch64 | Linux/arm64)
+        ACTIONLINT_PLATFORM=linux_arm64
+        ACTIONLINT_SHA=325e971b6ba9bfa504672e29be93c24981eeb1c07576d730e9f7c8805afff0c6 ;;
+    Linux/x86_64)
+        ACTIONLINT_PLATFORM=linux_amd64
+        ACTIONLINT_SHA=8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8 ;;
+    *)
+        fail "no actionlint pin for $(uname -s)/$(uname -m). Add one rather than skipping the workflow lint: a platform that cannot check its workflows is a platform that pushes them unchecked." ;;
+esac
+
+ACTIONLINT_ARCHIVE="$(sh "$REPO/template/devtools/pinned.sh" rhysd/actionlint "v$ACTIONLINT_VERSION" \
+    "actionlint_${ACTIONLINT_VERSION}_${ACTIONLINT_PLATFORM}.tar.gz" "$ACTIONLINT_SHA")" \
+    || fail "could not fetch actionlint $ACTIONLINT_VERSION for $ACTIONLINT_PLATFORM."
+copier_is_here() { uvx --exclude-newer "7 days" "$COPIER_SPEC" --version >/dev/null; }
+(export UV_OFFLINE=1 && copier_is_here) 2>/dev/null || copier_is_here || fail "could not fetch $COPIER_SPEC."
+export UV_OFFLINE=1
+
 echo "==> render ($VARIANT)"
 echo "    ports: backend :$BACKEND_PORT, frontend :$FRONTEND_PORT"
 OUT="$(sh "$RENDER" "$VARIANT" --into "$WORK/render")"
@@ -356,53 +382,9 @@ PY
 [ "$KEPT_STATUS" -eq 0 ] || fail "the check of the modules in _skip_if_exists could not read copier.yml or the render"
 
 echo "==> assert every workflow is valid, here and in what ships"
-ACTIONLINT_VERSION=1.7.12
-case "$(uname -s)/$(uname -m)" in
-    Darwin/arm64)
-        ACTIONLINT_PLATFORM=darwin_arm64
-        ACTIONLINT_SHA=aba9ced2dee8d27fecca3dc7feb1a7f9a52caefa1eb46f3271ea66b6e0e6953f ;;
-    Darwin/x86_64)
-        ACTIONLINT_PLATFORM=darwin_amd64
-        ACTIONLINT_SHA=5b44c3bc2255115c9b69e30efc0fecdf498fdb63c5d58e17084fd5f16324c644 ;;
-    Linux/aarch64 | Linux/arm64)
-        ACTIONLINT_PLATFORM=linux_arm64
-        ACTIONLINT_SHA=325e971b6ba9bfa504672e29be93c24981eeb1c07576d730e9f7c8805afff0c6 ;;
-    Linux/x86_64)
-        ACTIONLINT_PLATFORM=linux_amd64
-        ACTIONLINT_SHA=8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8 ;;
-    *)
-        fail "no actionlint pin for $(uname -s)/$(uname -m). Add one rather than skipping the workflow lint: a platform that cannot check its workflows is a platform that pushes them unchecked." ;;
-esac
-
-sha256_of() {
-    if command -v sha256sum >/dev/null 2>&1; then
-        sha256sum "$1" | cut -d' ' -f1
-    elif command -v shasum >/dev/null 2>&1; then
-        shasum -a 256 "$1" | cut -d' ' -f1
-    else
-        fail "neither sha256sum nor shasum is on PATH, so the actionlint download cannot be verified."
-    fi
-}
-
-released() {
-    curl -fsSL -o "$4" "https://github.com/$1/releases/download/$2/$3" && return 0
-    echo "check: the release link of $3 failed. Fetching it through the GitHub API." >&2
-    asset="$(curl -fsSL "https://api.github.com/repos/$1/releases/tags/$2" | awk -v name="\"$3\"," '
-        $1 == "\"url\":" && $2 ~ /\/releases\/assets\// { url = $2 }
-        $1 == "\"name\":" && $2 == name { gsub(/[",]/, "", url); print url; exit }')"
-    [ -n "$asset" ] || return 1
-    curl -fsSL -H "Accept: application/octet-stream" -o "$4" "$asset"
-}
-
 ACTIONLINT_DIR="$WORK/actionlint"
 mkdir -p "$ACTIONLINT_DIR"
-released rhysd/actionlint "v$ACTIONLINT_VERSION" \
-    "actionlint_${ACTIONLINT_VERSION}_${ACTIONLINT_PLATFORM}.tar.gz" "$ACTIONLINT_DIR/actionlint.tar.gz" \
-    || fail "could not download actionlint $ACTIONLINT_VERSION for $ACTIONLINT_PLATFORM, through the release link or the GitHub API."
-ACTIONLINT_GOT="$(sha256_of "$ACTIONLINT_DIR/actionlint.tar.gz")"
-[ "$ACTIONLINT_GOT" = "$ACTIONLINT_SHA" ] \
-    || fail "actionlint $ACTIONLINT_VERSION $ACTIONLINT_PLATFORM hashed $ACTIONLINT_GOT, and the pin says $ACTIONLINT_SHA."
-tar -xzf "$ACTIONLINT_DIR/actionlint.tar.gz" -C "$ACTIONLINT_DIR" actionlint \
+tar -xzf "$ACTIONLINT_ARCHIVE" -C "$ACTIONLINT_DIR" actionlint \
     || fail "the actionlint archive carried no actionlint binary."
 
 USES='^[[:space:]]*-?[[:space:]]*uses:[[:space:]]*'
@@ -649,7 +631,7 @@ done
 echo "==> assert the shape of both halves"
 need Makefile
 for target in install hooks pre-commit gate gate-commit suite test-commit secrets lint lint-check test test-fast test-contract \
-              test-e2e test-e2e-live db-test pool-test observe observe-test db db-demo migrate roles \
+              test-e2e test-e2e-live db-images db-test pool-test observe observe-test db db-demo migrate roles \
               schema dev \
               dev-frontend dev-backend \
               openapi openapi-check shapes-check conformance-debt build build-e2e upgrade clean; do
@@ -1179,7 +1161,8 @@ need_only f docs/adr/template \
     0041-a-test-holds-the-mock-clock-and-changes-a-mock-answer-through-msw.md \
     0042-a-part-answers-304-to-a-caller-that-holds-its-version.md \
     0043-the-release-step-runs-each-entry-once.md \
-    0044-every-end-to-end-spec-runs-through-the-runtime-error-fixture.md
+    0044-every-end-to-end-spec-runs-through-the-runtime-error-fixture.md \
+    0045-a-check-fetches-nothing.md
 
 echo "==> assert tenant isolation is wired, not just described"
 need_grep 'FORCE ROW LEVEL SECURITY' deploy/schema.sql "Under ENABLE alone, a table's owner bypasses its own policies and reads every row."
@@ -1267,7 +1250,11 @@ need_grep '"/tasks"' openapi.json "The proxy strips the /api prefix, so the spec
 need_grep 'rewrite' frontend/vite.config.ts
 need_grep 'redirect_slashes = False' backend/app/main.py
 need_grep 'separate_input_output_schemas=False' backend/app/main.py
-need_grep 'pnpm dlx openapi-typescript@' frontend/package.json "The generator needs a TypeScript of its own (docs/constraints.md)."
+need_grep '"openapi-typescript": "7\.13\.0"' frontend/devtools/openapi/package.json "The generator needs a TypeScript of its own (docs/constraints.md)."
+need_grep 'devtools/openapi' frontend/pnpm-workspace.yaml "Without the workspace entry, pnpm install does not install the generator."
+need_no_grep 'pnpm dlx' frontend/package.json "A dlx package is outside the lockfile, so a script that runs one can fetch it."
+need devtools/offline.env
+need devtools/pinned.sh
 need frontend/tests/api/contract.test.ts
 need_grep 'CONTRACT_TARGET' frontend/tests/api/target.ts
 need_grep 'againstLiveBackend' frontend/tests/api/contract.test.ts
@@ -1345,8 +1332,6 @@ done
 
 echo "==> assert the supply-chain policy"
 need_grep 'minimumReleaseAge: 10080' frontend/pnpm-workspace.yaml
-need_grep 'dlxCacheMaxAge' frontend/pnpm-workspace.yaml
-need_grep 'openapi-typescript@7\.13\.0' frontend/package.json "The dlx cache is held for a month, which is safe only while every dlx call names an exact version."
 need_grep 'trustPolicy: no-downgrade' frontend/pnpm-workspace.yaml
 need_grep 'semver@6.3.1' frontend/pnpm-workspace.yaml
 need_grep 'exclude-newer = "7 days"' backend/pyproject.toml
@@ -1489,6 +1474,7 @@ git add -A
 git -c core.hooksPath=/dev/null commit -qm "Initial commit"
 
 echo "==> install with devtools/install.sh, then again behind a dead proxy, then again with the lockfile settings ci.yml sets"
+unset UV_OFFLINE
 run "devtools/install.sh" sh devtools/install.sh
 need frontend/pnpm-lock.yaml "docs/installation.md says to commit the lockfiles that the first install writes."
 need backend/uv.lock "docs/installation.md says to commit the lockfiles that the first install writes."
@@ -1503,13 +1489,18 @@ behind_dead_proxy() {
         ALL_PROXY="$DEAD_PROXY" all_proxy="$DEAD_PROXY" \
         pnpm_config_fetch_retries=0 UV_HTTP_RETRIES=0 "$@"
 }
+cannot_connect() {
+    downloader="$1" refusal="$2"
+    shift 2
+    if "$@" >"$WORK/step.log" 2>&1 || ! grep -q "$refusal" "$WORK/step.log"; then
+        cat "$WORK/step.log" >&2
+        fail "$downloader did not fail on the connection to the closed port, so a step that passes behind it does not prove that it downloads nothing."
+    fi
+}
 cut_holds() {
     downloader="$1" refusal="$2"
     shift 2
-    if behind_dead_proxy "$@" >"$WORK/step.log" 2>&1 || ! grep -q "$refusal" "$WORK/step.log"; then
-        cat "$WORK/step.log" >&2
-        fail "$downloader did not fail on the connection behind the dead proxy at $DEAD_PROXY, so a second install that passes behind it does not prove that it downloads nothing."
-    fi
+    cannot_connect "$downloader" "$refusal" behind_dead_proxy "$@"
 }
 printf 'idna\n' >"$WORK/canary.in"
 cut_holds curl "Failed to connect" curl -fsS -o /dev/null https://github.com
@@ -1536,6 +1527,56 @@ if (cd "$LOCKLESS/backend" && behind_dead_proxy env $CI_LOCKS uv sync --all-grou
     cat "$WORK/step.log" >&2
     fail "uv did not refuse a backend with no uv.lock under the settings ci.yml sets. CI would resolve against the registry of the day."
 fi
+
+need_grep 'openapi-typescript@7\.13\.0' frontend/pnpm-lock.yaml "The lockfile pins the contract generator, so no check resolves it."
+
+echo "==> fetch the container images that the database tiers run"
+if docker info >/dev/null 2>&1; then
+    run "make db-images" make db-images
+fi
+
+echo "==> assert a fresh install ships no known high-severity vulnerability"
+pnpm -C frontend audit --prod --json >"$WORK/audit.json" || true
+python3 - "$WORK/audit.json" <<'PY'
+import json
+import sys
+
+try:
+    with open(sys.argv[1], encoding="utf-8") as handle:
+        report = json.load(handle)
+except (OSError, ValueError):
+    print("check: pnpm audit returned no report; skipping (registry unreachable?). An unreachable registry is not a vulnerability.")
+    raise SystemExit(0)
+
+serious = [
+    advisory
+    for advisory in (report.get("advisories") or {}).values()
+    if advisory.get("severity") in ("high", "critical")
+]
+for advisory in serious:
+    print(
+        f"check: {advisory['severity']} {advisory['module_name']} "
+        f"{advisory.get('vulnerable_versions')} -- {advisory.get('github_advisory_id')}\n"
+        f"       patched in {advisory.get('patched_versions')}: {advisory.get('url')}",
+        file=sys.stderr,
+    )
+if serious:
+    print(
+        "check: pin the patched version in template/frontend/pnpm-workspace.yaml, with\n"
+        "       an exact minimumReleaseAgeExclude entry if it has not aged past the\n"
+        "       cool-off yet.",
+        file=sys.stderr,
+    )
+    raise SystemExit(1)
+PY
+
+echo "==> cut the network: no check from here on can fetch"
+set -a
+. devtools/offline.env
+set +a
+cannot_connect curl "Trying 127.0.0.1:9" curl -fsSv -o /dev/null https://github.com
+cannot_connect node "127.0.0.1:9" node -e 'fetch("https://github.com").catch((error) => { console.error(error.cause); process.exit(1) })'
+cannot_connect uv "offline\|disabled" sh -c "cd backend && uv pip compile --no-cache '$WORK/canary.in'"
 
 echo "==> backend: lint, test"
 run "backend lint" sh -c 'cd backend && uv run python devtools/lint.py --check --cpus 2'
@@ -1636,41 +1677,6 @@ printf '%s\n' "$gathered" | grep -q 'asyncio.TaskGroup' || { printf '%s\n' "$gat
 printf '%s\n' "$unbounded" | grep -q 'within' || { printf '%s\n' "$unbounded" >&2; fail "basedpyright refused the planted module, but not for the missing within="; }
 
 echo "==> frontend: lint, test, build"
-
-echo "==> assert a fresh install ships no known high-severity vulnerability"
-pnpm -C frontend audit --prod --json >"$WORK/audit.json" || true
-python3 - "$WORK/audit.json" <<'PY'
-import json
-import sys
-
-try:
-    with open(sys.argv[1], encoding="utf-8") as handle:
-        report = json.load(handle)
-except (OSError, ValueError):
-    print("check: pnpm audit returned no report; skipping (registry unreachable?). An unreachable registry is not a vulnerability.")
-    raise SystemExit(0)
-
-serious = [
-    advisory
-    for advisory in (report.get("advisories") or {}).values()
-    if advisory.get("severity") in ("high", "critical")
-]
-for advisory in serious:
-    print(
-        f"check: {advisory['severity']} {advisory['module_name']} "
-        f"{advisory.get('vulnerable_versions')} -- {advisory.get('github_advisory_id')}\n"
-        f"       patched in {advisory.get('patched_versions')}: {advisory.get('url')}",
-        file=sys.stderr,
-    )
-if serious:
-    print(
-        "check: pin the patched version in template/frontend/pnpm-workspace.yaml, with\n"
-        "       an exact minimumReleaseAgeExclude entry if it has not aged past the\n"
-        "       cool-off yet.",
-        file=sys.stderr,
-    )
-    raise SystemExit(1)
-PY
 
 run "frontend lint" pnpm -C frontend lint:check
 run "vitest" pnpm -C frontend test

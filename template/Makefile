@@ -11,7 +11,7 @@ GATE_CPUS ?= $(or $(shell sh devtools/cpus.sh),$(error devtools/cpus.sh printed 
 
 .PHONY: default install hooks pre-commit gate gate-commit suite test-commit \
         test-commit-frontend test-commit-backend secrets lint lint-check test test-fast test-contract \
-        test-e2e test-e2e-live db-test pool-test test-contract-db db db-demo migrate roles schema \
+        test-e2e test-e2e-live db-images db-test pool-test test-contract-db db db-demo migrate roles schema \
         dev dev-frontend observe observe-test \
         dev-backend openapi \
         openapi-check shapes-check conformance-debt build build-e2e upgrade clean
@@ -73,6 +73,10 @@ DB_TEST_IMAGE ?= postgres:17-alpine
 DB_TEST_SUITE = tests/integration
 POOL_TEST_IMAGE ?= edoburu/pgbouncer:v1.26.1-p0
 POOL_TEST_SUITE = tests/pooling
+
+db-images:
+	docker image inspect $(DB_TEST_IMAGE) >/dev/null 2>&1 || docker pull $(DB_TEST_IMAGE)
+	docker image inspect $(POOL_TEST_IMAGE) >/dev/null 2>&1 || docker pull $(POOL_TEST_IMAGE)
 
 db-test:
 ifdef TEST_DATABASE_URL

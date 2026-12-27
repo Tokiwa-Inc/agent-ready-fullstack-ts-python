@@ -1,6 +1,12 @@
 # Supply-chain policy applied to every install in this project. Each setting below
 # carries its own reasoning.
 
+ignoreWorkspaceRootCheck: true
+
+packages:
+  - .
+  - devtools/openapi
+
 # Cool-off period, in minutes (7 days). A release younger than this is not
 # considered during resolution; most malicious publishes are caught within days.
 minimumReleaseAge: 10080
@@ -49,17 +55,6 @@ overrides:
   source-map-js: '^1.2.2'
   seroval: '1.7.1 || ^1.7.3'
   seroval-plugins: '1.7.1 || ^1.7.3'
-
-# How long a `pnpm dlx` package stays usable from the store without re-resolving,
-# in minutes (30 days). The default is a day, which would mean `make openapi` --
-# and therefore `make pre-commit`, which every commit runs -- reaching the registry
-# on the first commit of each day, and failing outright with no network.
-#
-# Safe here only because there is exactly one dlx call and it names an exact version:
-# `openapi-typescript@7.13.0` in package.json. A floating spec cached for a month
-# would be a floating spec that silently stopped floating. If you add a dlx call
-# without a pinned version, this line is wrong for it.
-dlxCacheMaxAge: 43200
 
 # pnpm blocks dependency install scripts by default, which is the right default
 # and the reason this list is short. msw is the one exception: its postinstall

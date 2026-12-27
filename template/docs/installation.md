@@ -25,8 +25,8 @@ the application's Python — the one uv installs is. `devtools/dev.sh` and
 only way they can stop what they started. `devtools/gate.sh` uses `perl` to take the lock that
 keeps two gates of one project from running at once, because macOS ships no `flock`.
 `make install` uses `curl` to fetch a pinned gitleaks, checked against `devtools/gitleaks.sums`,
-for the secret scan in the gate. When the release link fails, it fetches the same file through
-the GitHub API.
+for the secret scan in the gate. It keeps the archive in `~/.cache/pinned`, so a second clone
+downloads nothing. When the release link fails, it fetches the same file through the GitHub API.
 
 ## Install
 
@@ -42,10 +42,11 @@ make install
 `pnpm install` in `frontend/` and `uv sync --all-groups` in `backend/` (which installs the Python
 version pinned in `backend/.python-version`), and fetches what the gate and the browser tiers
 need. Each step downloads only what is absent. Run it again with nothing changed, and it
-downloads nothing for the two halves, gitleaks or openapi-typescript. The template's own gate
-checks this before each release. pnpm fetches openapi-typescript again once its copy is older
-than `dlxCacheMaxAge` in `frontend/pnpm-workspace.yaml`. Nothing checks that Playwright skips a
-browser that it already holds.
+downloads nothing for the two halves or gitleaks. The template's own gate checks this before
+each release. Nothing checks that Playwright skips a browser that it already holds.
+
+A check fetches nothing ([adr/template/0045](adr/template/0045-a-check-fetches-nothing.md)).
+The secret scan fails in a clone with no gitleaks, and names `make install`.
 
 It also writes `frontend/pnpm-lock.yaml` and `backend/uv.lock`, which do not ship with the
 template: a project generated today should resolve against today's registry rather than against
@@ -1769,6 +1770,19 @@ What to expect, because it is not all free:
     `toHaveText` or `toBeEnabled`, or `expect.poll`.
   [adr/template/0027](adr/template/0027-work-that-outlives-its-request-is-a-job-that-a-worker-process-claims.md)
   says why.
+
+- **From 0.161.0 a check fetches nothing.** `devtools/offline.env` cuts the network for the
+  commit gate, and the CI workflow reads it for each check after the install. `openapi-typescript` is
+  in `frontend/devtools/openapi`, a workspace package in the lockfile. After the update:
+  - Run `make install`. Commit `frontend/pnpm-lock.yaml`. When `CI` sets a frozen lockfile,
+    CI fails until you do.
+  - If `frontend/pnpm-workspace.yaml` has `packages` of your own, keep them and add
+    `devtools/openapi`.
+  - Run `make db-images` before `make db-test` or `make pool-test` with Docker. Add that step to
+    each pipeline that runs a database tier.
+  - A step of your own that downloads in the commit gate now fails. Move the download into
+    `devtools/install.sh`.
+  [adr/template/0045](adr/template/0045-a-check-fetches-nothing.md) says why.
 
 **If you deleted an entry from `ddl.py`, read this before updating.** Deleting one used to be
 silent. It is not any more: every database that applied that entry reports a key your build no

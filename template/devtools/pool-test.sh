@@ -58,18 +58,25 @@ wait_ready() {
 
 docker network create "$net" >/dev/null
 
-docker run -d \
+start() {
+    docker run --pull never -d "$@" >/dev/null || {
+        echo "pool-test: a check pulls no image. If Docker says above that it has no such image, run \`make db-images\`." >&2
+        exit 1
+    }
+}
+
+start \
     --name "$pg_name" \
     --network "$net" \
     --network-alias postgres \
     -p 127.0.0.1::5432 \
     -e POSTGRES_PASSWORD=test \
     -e POSTGRES_INITDB_ARGS=--no-sync \
-    "$pg_image" "${server_settings[@]}" >/dev/null
+    "$pg_image" "${server_settings[@]}"
 
 wait_ready "$pg_name" 60 postgres docker exec "$pg_name" pg_isready -h 127.0.0.1 -q
 
-docker run -d \
+start \
     --name "$pgb_name" \
     --network "$net" \
     --network-alias pgbouncer \
@@ -88,7 +95,7 @@ docker run -d \
     -e IGNORE_STARTUP_PARAMETERS=extra_float_digits \
     -e LISTEN_PORT=6432 \
     -e ADMIN_USERS=postgres \
-    "$pgbouncer_image" >/dev/null
+    "$pgbouncer_image"
 
 wait_ready "$pgb_name" 30 pgbouncer docker exec "$pg_name" pg_isready -h pgbouncer -p 6432 -q
 

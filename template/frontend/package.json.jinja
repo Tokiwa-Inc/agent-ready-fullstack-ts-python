@@ -72,7 +72,7 @@
     "build:mock": "vite build --mode mock",
     "build:e2e": "VITE_MOCK_MOVES=held vite build --mode mock",
     "preview": "vite preview",
-    "openapi:types": "pnpm dlx openapi-typescript@7.13.0 ../openapi.json -o src/api/schema.ts && node devtools/parts.mjs ../openapi.json src/api/parts.ts",
+    "openapi:types": "pnpm --dir devtools/openapi exec openapi-typescript ../../../openapi.json -o ../../src/api/schema.ts && node devtools/parts.mjs ../openapi.json src/api/parts.ts",
     "lint": "biome check --write src tests e2e devtools && tsc --noEmit && pnpm run comments && pnpm run conformance --tighten && pnpm run file-length && pnpm run seams && pnpm run complexity",
     "lint:check": "biome ci src tests e2e devtools && tsc --noEmit && pnpm run comments && pnpm run conformance && pnpm run file-length && pnpm run seams && pnpm run complexity",
     "comments": "node devtools/comments.mjs src tests e2e devtools",

@@ -31,7 +31,10 @@ name=$target-$$
 trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-docker run -d --name "$name" "${docker_args[@]}" >/dev/null
+docker run --pull never -d --name "$name" "${docker_args[@]}" >/dev/null || {
+    echo "$target: a check pulls no image. If Docker says above that it has no such image, run \`make db-images\`, or \`docker pull\` that image." >&2
+    exit 1
+}
 
 export "${prefix}_CONTAINER=$name"
 ports=$(docker port "$name")
