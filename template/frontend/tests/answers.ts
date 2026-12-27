@@ -2,6 +2,11 @@ import { vi } from "vitest";
 
 const TURNS_AN_ANSWER_WAITS = 8;
 
+const nextTurn = globalThis.setTimeout.bind(globalThis);
+
+export type Asked = { method: string; url: string };
+
+const asked = new Map<Promise<unknown>, Asked>();
 const waiting: (() => void)[] = [];
 let delivering = false;
 let atOnce = false;
@@ -39,6 +44,11 @@ export function answersOnTheWay(): number {
   return waiting.length;
 }
 
+export async function answersArrive(of: (request: Asked) => boolean = () => true): Promise<void> {
+  await Promise.all([...asked].filter(([, request]) => of(request)).map(([arrival]) => arrival));
+  await new Promise<void>((resolve) => nextTurn(resolve, 0));
+}
+
 export async function answeringAtOnce<T>(run: () => Promise<T>): Promise<T> {
   atOnce = true;
   try {
@@ -55,11 +65,19 @@ export function answerOneAtATime(): void {
     const signal = init?.signal ?? request?.signal ?? null;
     const answer = sent(input, init);
     if (atOnce) return answer;
-    return answer
+    const delivered = answer
       .then(
         () => itsTurn(signal),
         () => itsTurn(signal),
       )
       .then(() => answer);
+    const arrival: Promise<unknown> = delivered
+      .catch(() => undefined)
+      .finally(() => asked.delete(arrival));
+    asked.set(arrival, {
+      method: (init?.method ?? request?.method ?? "GET").toUpperCase(),
+      url: new URL(request?.url ?? String(input), window.location.href).href,
+    });
+    return delivered;
   };
 }
