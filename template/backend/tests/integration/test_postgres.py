@@ -33,7 +33,7 @@ from app.store.migrate import (
     known_keys,
     known_version,
 )
-from app.store.timeouts import milliseconds
+from app.store.timeouts import SMALLEST_BOUND, milliseconds
 from tests.clock import elapse
 from tests.integration.conftest import (
     ONE_PROCESS,
@@ -69,7 +69,7 @@ async def forget(dsn: str, schema: str, key: str) -> None:
         await conn.close()
 
 
-SHORT_BOUNDS = MigrationBounds(attempt=0.05, longest_pause=0.1, lock_wait=1.0)
+GIVES_UP_AT_ONCE = MigrationBounds(attempt=0.05, lock_wait=SMALLEST_BOUND)
 """Bounds a test outlasts in about a second."""
 
 WITHIN = 30.0
@@ -256,7 +256,7 @@ async def test_a_migration_stops_and_names_a_reader_of_another_role_that_keeps_i
 
         async with asyncio.timeout(WITHIN):
             with pytest.raises(LockNotGrantedError, match="_tasks_") as stopped:
-                await apply_schema(provisioned.admin_dsn, provisioned.schema, SHORT_BOUNDS)
+                await apply_schema(provisioned.admin_dsn, provisioned.schema, GIVES_UP_AT_ONCE)
 
         message = str(stopped.value)
         assert f"pid {reader.get_server_pid()}, role {provisioned.app}," in message
@@ -300,7 +300,7 @@ async def test_a_migration_stops_and_names_another_migration_that_keeps_the_lock
 
         async with asyncio.timeout(WITHIN):
             with pytest.raises(LockNotGrantedError, match="the migration lock") as stopped:
-                await apply_schema(postgres_dsn(), schema, SHORT_BOUNDS)
+                await apply_schema(postgres_dsn(), schema, GIVES_UP_AT_ONCE)
 
         assert f"pid {other.get_server_pid()}," in str(stopped.value)
         assert "idle, transaction since none" in str(stopped.value)

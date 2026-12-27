@@ -200,6 +200,10 @@ fans out to both. Each half works without the other's toolchain.
   says why.
 - Never wait on rows this system writes with a sleep: wait on a wake. Wait on time only through
   `app/pacing.py`.
+- A test never shortens a bound of the app. Work that must succeed runs under it too, and a
+  loaded machine does not finish that work in time. End the one wait under test, as
+  `tests/bounds.py` says.
+  [adr/template/0046](docs/adr/template/0046-a-test-ends-a-bound-and-never-shortens-it.md) says why.
 - The lifespan runs at each start of the process, and in each test that starts the app. Keep it
   cheap: build setup that is pure and costly once per process, and cache it. A route test mounts
   its routers with `tests.routed.routed`, and hands it each value the lifespan puts on

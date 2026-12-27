@@ -22,7 +22,7 @@ from tests.integration.conftest import ONE_PROCESS, Provisioned
 from tests.jobs_contract import Finish, JobsContract, contract_kinds
 from tests.pages import every_task
 
-QUICK = Leases(lease=5.0, renewal=1.0, retry=0.01)
+QUICK = Leases(retry=0.01)
 """A retry that waits a hundredth of a second, so a dead job is dead in a test's time."""
 
 _LEFT = "SELECT count(*) FROM job_claims WHERE state <> 'ended'"

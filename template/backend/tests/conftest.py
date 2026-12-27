@@ -24,6 +24,10 @@ check is made when the lifespan starts, so an app built at import is checked too
 lives for one test: the test that stops it must be the test that started it. A route test mounts its routers with `tests.routed.routed` instead.
 `docs/adr/template/0018`.
 
+**A test shortens no bound of the app.** A bound under the shipped one raises `ShortenedBound`,
+where it is built or, for a `*_WITHIN_SECONDS` or `*_BUDGET_SECONDS` constant, when the test
+ends. `tests/bounds.py` says how a test ends a wait instead.
+
 **A share of an app lasts for one test.** After every fixture of a test is torn down,
 `take_back` ends each share that `tests.routed.routed` made with it, and raises
 `SharedAppChanged` when the test changed what a shared app serves.
@@ -69,6 +73,12 @@ from app.migrate import OWNER_URL_ENV
 from app.store import Database
 from app.store.conn import SCHEMA_ENV
 from app.store.memory import MemoryDatabase
+from tests.bounds import (
+    ShortenedBound,
+    bound_constants,
+    changed_constants,
+    refuse_shortened_bounds,
+)
 from tests.event_loop import (
     Reported,
     StepLimit,
@@ -88,6 +98,9 @@ STARTED: Final = "started"
 STEP_LIMIT = step_limit_on_this_machine()
 measure_every_step(STEP_LIMIT)
 refuse_blocking_subprocess()
+refuse_shortened_bounds()
+
+SHIPPED_CONSTANTS: Final = bound_constants()
 
 pytest_plugins = ["pytester"]
 
@@ -227,10 +240,23 @@ _GUARD.setattr(main, "lifespan", _started_where_it_may)
 def pytest_runtest_protocol(item: pytest.Item) -> Generator[None, object, object]:
     """Names the test that is running, for the lifespan to check where it is."""
     _RUNNING.append(item)
+    for constant, value in bound_constants().items():
+        _ = SHIPPED_CONSTANTS.setdefault(constant, value)
     try:
         return (yield)
     finally:
         _RUNNING.pop()
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_call() -> Generator[None, object, object]:
+    """Fails a test that made a constant bound of the app shorter."""
+    result = yield
+    if shorter := changed_constants(SHIPPED_CONSTANTS):
+        raise ShortenedBound(
+            f"{'; '.join(shorter)}. End the wait under test with tests.bounds.watched_bounds."
+        )
+    return result
 
 
 @pytest.hookimpl(wrapper=True)

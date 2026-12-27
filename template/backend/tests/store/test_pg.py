@@ -5,7 +5,6 @@ import contextlib
 import inspect
 import math
 import socket
-import time
 from collections.abc import AsyncGenerator, Callable, Generator
 from contextlib import asynccontextmanager
 from typing import Any, Never, final
@@ -34,8 +33,9 @@ from app.store.pg import (
     Pool,
     PostgresDatabase,
 )
-from app.store.timeouts import SMALLEST_BOUND, TIMEOUTS, Timeouts
+from app.store.timeouts import TIMEOUTS, Timeouts
 from app.units import BlockInsideABlock, unit
+from tests.bounds import watched_bounds
 from tests.event_loop import Reported
 from tests.integration.reading import is_bookkeeping
 
@@ -115,15 +115,14 @@ async def test_cancelling_a_connection_accounts_for_its_authentication_failure(
 
 
 async def test_a_dedicated_connection_waits_its_own_bound_and_not_the_wait_for_one_in_use() -> None:
-    with a_server_that_never_answers() as port:
-        database = a_database_on(port, Timeouts(acquire=SMALLEST_BOUND, connect=0.1))
-        started = time.monotonic()
+    with a_server_that_never_answers() as port, watched_bounds() as bounds:
+        database = a_database_on(port, Timeouts(acquire=60.0, connect=7.0))
+        bounds.at_once(7.0)
 
         with pytest.raises(ConnectionRefused, match="TimeoutError"):
-            async with asyncio.timeout(TIMEOUTS.connect):
-                await database.dedicated()
+            await database.dedicated()
 
-    assert time.monotonic() - started >= 0.1
+    assert bounds.ran_out == [7.0]
 
 
 @final
@@ -162,12 +161,13 @@ async def test_a_pool_whose_first_connections_do_not_open_within_the_bound_is_re
 
     monkeypatch.setattr(asyncpg, "connect", connected)
     monkeypatch.setattr(asyncpg, "create_pool", created)
-    database = a_database_on(a_port_nothing_answers(), Timeouts(connect=0.1))
+    database = a_database_on(a_port_nothing_answers(), Timeouts(connect=7.0))
 
-    with pytest.raises(ConnectionRefused, match="TimeoutError"):
-        async with asyncio.timeout(TIMEOUTS.connect):
-            await database.check()
+    with watched_bounds() as bounds, pytest.raises(ConnectionRefused, match="TimeoutError"):
+        bounds.at_once(7.0)
+        await database.check()
 
+    assert bounds.ran_out == [7.0]
     assert half_built.terminated
 
 
@@ -200,8 +200,8 @@ class _Lends:
         _ = timeout
         return self._session
 
-    async def release(self, session: _Session) -> None:
-        _ = session
+    async def release(self, session: _Session, *, timeout: float) -> None:
+        _ = session, timeout
 
 
 def lending(monkeypatch: pytest.MonkeyPatch, session: _Session) -> PostgresDatabase:
@@ -332,8 +332,8 @@ class _FakePool:
         _ = timeout
         return self._conn
 
-    async def release(self, conn: _TxConn) -> None:
-        _ = conn
+    async def release(self, conn: _TxConn, *, timeout: float) -> None:
+        _ = conn, timeout
 
     async def close(self) -> None:
         pass

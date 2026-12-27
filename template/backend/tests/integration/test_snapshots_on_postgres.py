@@ -14,15 +14,16 @@ from fastapi import APIRouter
 
 from app import units
 from app.audit_events import acting_as
-from app.deployment import READS_PART_BOUND_SECONDS_ENV
 from app.jobs import kinds
 from app.models.tasks import CreateTaskBody
+from app.pacing import yield_now
+from app.read_limits import LIMITS
 from app.reads import PART
 from app.routes import public
 from app.store import Database
 from app.store.acting import acting, local_tenant_and_acting_sql
 from app.store.pg import PostgresDatabase
-from app.store.timeouts import Timeouts
+from tests.bounds import watched_bounds
 from tests.event_loop import Reported
 from tests.integration.conftest import ONE_PROCESS, THE_SUITE, Provisioned
 from tests.routed import assembled
@@ -35,11 +36,10 @@ COUNT_AGAIN: Final = "SELECT count(*) FROM tasks WHERE true"
 
 INSERT: Final = "INSERT INTO tasks (id, tenant_id, title) VALUES (gen_random_uuid(), $1, $2)"
 
-PART_BOUND_SECONDS: Final = 0.2
 
 GROUPS: Final = 5
 
-OVERRUNS: Final = "SELECT pg_sleep(1)"
+OVERRUNS: Final = "SELECT pg_sleep(60)"
 
 
 def a_get() -> AbstractAsyncContextManager[units.Unit]:
@@ -131,7 +131,6 @@ async def test_a_request_reads_each_tenant_on_its_one_connection_under_that_tena
         schema=provisioned.schema,
         draws=replace(ONE_PROCESS, pool=1),
         kinds=kinds,
-        timeouts=Timeouts(acquire=1.0),
     )
     try:
         await created(database, "of acme")
@@ -148,22 +147,26 @@ async def test_a_request_reads_each_tenant_on_its_one_connection_under_that_tena
 
 
 async def test_a_part_past_its_bound_ends_its_snapshot_before_its_connection_goes_back(
-    database: Any, asyncio_reports: Reported, monkeypatch: pytest.MonkeyPatch
+    database: Any, asyncio_reports: Reported
 ) -> None:
-    monkeypatch.setenv(READS_PART_BOUND_SECONDS_ENV, str(PART_BOUND_SECONDS))
     router = APIRouter()
 
     @router.get("/overruns", openapi_extra=PART)
     async def overruns() -> dict[str, str]:
-        async with database.reading(TENANT) as conn:
-            await conn.fetchval(OVERRUNS)
+        async with database.reading(TENANT) as conn, asyncio.TaskGroup() as group:
+            _ = group.create_task(conn.execute(OVERRUNS))
+            await yield_now()
+            _ = bounds.end(LIMITS.part_bound_seconds)
         return {"overruns": "answered"}
 
     app = await asyncio.to_thread(assembled, public.router, router, database=database)
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://testserver"
     ) as client:
-        groups = [await client.get("/reads", params={"part": "/overruns"}) for _ in range(GROUPS)]
+        with watched_bounds() as bounds:
+            groups = [
+                await client.get("/reads", params={"part": "/overruns"}) for _ in range(GROUPS)
+            ]
 
     assert [group.json()["parts"][0]["reason"] for group in groups] == ["timed out"] * GROUPS
     assert asyncio_reports.failures() == []

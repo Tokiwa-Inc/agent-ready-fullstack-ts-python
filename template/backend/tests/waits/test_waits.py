@@ -32,6 +32,7 @@ from app.waits import (
     cancelled_within,
     waiting,
 )
+from tests.bounds import watched_bounds
 from tests.conftest import Logged
 from tests.routed import routed
 from tests.source import APP, Module, modules
@@ -174,9 +175,7 @@ async def test_shutdown_cancels_the_tasks_beside_the_requests_and_names_each(
     assert line["work"] == WORK
 
 
-async def test_shutdown_names_a_task_that_outlives_its_cancel(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+async def test_shutdown_names_a_task_that_outlives_its_cancel() -> None:
     released = asyncio.Event()
 
     async def ends_only_when_released() -> None:
@@ -185,11 +184,11 @@ async def test_shutdown_names_a_task_that_outlives_its_cancel(
         except asyncio.CancelledError:
             await released.wait()
 
-    monkeypatch.setattr(waits, "CANCELLED_WITHIN_SECONDS", 0.01)
     task = beside(ends_only_when_released(), name=WORK, within=UNDER_THE_BUDGET)
     await asyncio.sleep(0)
 
-    with pytest.raises(BesideOutlivedItsCancel, match=WORK):
+    with watched_bounds() as bounds, pytest.raises(BesideOutlivedItsCancel, match=WORK):
+        bounds.at_once(waits.CANCELLED_WITHIN_SECONDS)
         async with asyncio.timeout(1):
             await cancel_beside()
 

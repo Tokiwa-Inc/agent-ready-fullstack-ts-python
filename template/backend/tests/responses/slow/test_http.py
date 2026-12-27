@@ -8,10 +8,11 @@ import uvicorn
 from fastapi import APIRouter, Request
 from fastapi.responses import StreamingResponse
 
-from app import response_bound, response_limits, serve
+from app import response_limits, serve
 from app.pacing import yield_now
 from app.store import Database
-from tests.clock import elapse
+from app.waits import REQUEST_BUDGET_SECONDS
+from tests.bounds import Bounds, watched_bounds
 from tests.responses.doubles import finite_router
 from tests.routed import assembled
 
@@ -33,7 +34,7 @@ def open_stream(go: asyncio.Event) -> APIRouter:
     return router
 
 
-async def exercise_http(base: str, go: asyncio.Event) -> None:
+async def exercise_http(base: str, go: asyncio.Event, bounds: Bounds) -> None:
     async with httpx.AsyncClient(trust_env=False) as client:
         assert (await client.get(f"{base}/larger/2048")).content == b"y" * 2048
         assert (await client.get(f"{base}/body/1025")).content == b"x" * 1025
@@ -41,7 +42,7 @@ async def exercise_http(base: str, go: asyncio.Event) -> None:
         async with client.stream("GET", f"{base}/stream") as response:
             chunks = response.aiter_bytes()
             assert await anext(chunks) == b"first"
-            await elapse(1.1)
+            assert bounds.end(REQUEST_BUDGET_SECONDS) == 0
             go.set()
             assert await anext(chunks) == b"last"
             with pytest.raises(StopAsyncIteration):
@@ -54,7 +55,6 @@ async def test_limits_exceptions_and_incremental_delivery_over_http(
 ) -> None:
     monkeypatch.setenv("RESPONSE_MAX_BYTES", "1024")
     monkeypatch.setenv("RESPONSE_CEILING_BYTES", "2048")
-    monkeypatch.setattr(response_bound, "REQUEST_BUDGET_SECONDS", 1.0)
     go = asyncio.Event()
     api = await asyncio.to_thread(assembled, finite_router(), open_stream(go), database=database)
     (tmp_path / "index.html").write_text("shell")
@@ -62,14 +62,15 @@ async def test_limits_exceptions_and_incremental_delivery_over_http(
     server = uvicorn.Server(
         uvicorn.Config(app, host="127.0.0.1", port=0, lifespan="off", log_config=None)
     )
-    async with asyncio.timeout(5), asyncio.TaskGroup() as group:
-        group.create_task(server.serve())
-        try:
-            while not server.started:
-                await yield_now()
-            port = server.servers[0].sockets[0].getsockname()[1]
-            prefix = "/api" if one_origin else ""
-            await exercise_http(f"http://127.0.0.1:{port}{prefix}", go)
-        finally:
-            go.set()
-            server.should_exit = True
+    with watched_bounds() as bounds:
+        async with asyncio.timeout(15), asyncio.TaskGroup() as group:
+            group.create_task(server.serve())
+            try:
+                while not server.started:
+                    await yield_now()
+                port = server.servers[0].sockets[0].getsockname()[1]
+                prefix = "/api" if one_origin else ""
+                await exercise_http(f"http://127.0.0.1:{port}{prefix}", go, bounds)
+            finally:
+                go.set()
+                server.should_exit = True

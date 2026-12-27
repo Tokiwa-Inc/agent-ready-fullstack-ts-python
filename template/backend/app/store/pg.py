@@ -748,7 +748,7 @@ class Pool:
             if _ended_but_still_lent(conn):
                 conn.terminate()
             else:
-                await lent_by.release(conn)
+                await lent_by.release(conn, timeout=self._timeouts.answer)
         finally:
             holder.releasing = False
             holder.released = time.monotonic()

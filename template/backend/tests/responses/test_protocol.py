@@ -10,6 +10,8 @@ from starlette.types import Message, Receive, Scope, Send
 from app import response_bound, response_limits
 from app.refusal import SOMETHING_WENT_WRONG, ResponseTimedOut, ResponseTooLarge
 from app.store import Database
+from app.waits import REQUEST_BUDGET_SECONDS
+from tests.bounds import watched_bounds
 from tests.conftest import Logged
 from tests.responses.doubles import Chunked
 from tests.routed import assembled
@@ -28,9 +30,8 @@ def test_a_producer_that_swallows_overflow_still_gets_a_refusal(database: Databa
 
 
 def test_a_finite_response_that_never_finishes_fails_within_the_request_budget(
-    database: Database, monkeypatch: pytest.MonkeyPatch
+    database: Database,
 ) -> None:
-    monkeypatch.setattr(response_bound, "REQUEST_BUDGET_SECONDS", 0.05)
     router = APIRouter()
 
     @router.get("/never")
@@ -41,8 +42,12 @@ def test_a_finite_response_that_never_finishes_fails_within_the_request_budget(
 
         return StreamingResponse(chunks())
 
-    response = TestClient(assembled(router, database=database)).get("/never")
+    client = TestClient(assembled(router, database=database))
+    with watched_bounds() as bounds:
+        bounds.at_once(REQUEST_BUDGET_SECONDS)
+        response = client.get("/never")
 
+    assert bounds.ran_out == [REQUEST_BUDGET_SECONDS]
     assert response.status_code == 500
     assert response.json() == {"detail": ResponseTimedOut.description}
 
@@ -247,20 +252,19 @@ def test_unhandled_failures_keep_the_declared_error_shape(database: Database) ->
     assert response.json() == {"detail": SOMETHING_WENT_WRONG}
 
 
-def test_the_buffer_deadline_does_not_cancel_handler_work(
-    database: Database, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from tests.clock import elapse
-
-    monkeypatch.setattr(response_bound, "REQUEST_BUDGET_SECONDS", 0.01)
+def test_the_buffer_deadline_does_not_cancel_handler_work(database: Database) -> None:
     router = APIRouter()
+    ran_out: list[int] = []
 
     @router.get("/delayed")
     async def delayed() -> Response:
-        await elapse(0.05)
+        ran_out.append(bounds.end(REQUEST_BUDGET_SECONDS))
         return Response(b"finished")
 
-    response = TestClient(assembled(router, database=database)).get("/delayed")
+    client = TestClient(assembled(router, database=database))
+    with watched_bounds() as bounds:
+        response = client.get("/delayed")
 
+    assert ran_out == [0]
     assert response.status_code == 200
     assert response.content == b"finished"
