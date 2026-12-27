@@ -81,6 +81,14 @@ in `beforeAll` and comes off after the file's last test, or it accumulates once 
 After each file, `tests/setup.ts` puts back the shared state that tests commonly change. A file
 that changes other shared state puts it back after its last test.
 
+**A component test gets each mock answer late, one at a time.** `tests/answers.ts` holds each answer for
+8 turns of the event loop, each after the modules that still load. A mock that answers at once
+lets a test pass while its screen still loads: it clicks a control that is disabled, or it
+asserts before a read is back. The click does nothing, and the assertion reads an old screen.
+So a test waits for the state it needs, such as an enabled control or a text. The delay counts
+turns and not time, so it does not change with the load on the machine. Only a harness that
+schedules the answers itself runs under `answeringAtOnce`.
+
 ## Reading server state
 
 The rules are in [AGENTS.md](../AGENTS.md). This is how the project meets them today.

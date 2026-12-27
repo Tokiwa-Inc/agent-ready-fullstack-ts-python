@@ -15,6 +15,7 @@ import { server } from "@/mocks/node";
 import { pageAtMost } from "@/mocks/pages";
 import { createQueryClient, followNavigations } from "@/query-client";
 import { router } from "@/router";
+import { answeringAtOnce } from "./answers.ts";
 
 export type ReadBudget =
   | { visit: string; reads: 1; rounds?: never; notBoundedParts?: never; lands?: string }
@@ -277,7 +278,11 @@ function recordRequests(streams: readonly RegExp[], failures: unknown[]): Record
   };
 }
 
-export async function readsOf(visit: string, streams: readonly RegExp[]): Promise<Reads> {
+export function readsOf(visit: string, streams: readonly RegExp[]): Promise<Reads> {
+  return answeringAtOnce(() => readsAsDrawn(visit, streams));
+}
+
+async function readsAsDrawn(visit: string, streams: readonly RegExp[]): Promise<Reads> {
   pageAtMost(1);
   const failures: unknown[] = [];
   const queryClient = createQueryClient((_kind, error) => failures.push(error));

@@ -4,6 +4,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, vi } from "vitest";
 import { resetMockState } from "@/mocks/handlers";
 import { holdMockMoves, runMockMovesOnTime } from "@/mocks/mock-clock";
 import { server } from "@/mocks/node";
+import { answerOneAtATime, answersOnTheWay } from "./answers.ts";
 import { releaseEveryHeldRequest } from "./held.ts";
 
 const againstLiveBackend = process.env.CONTRACT_TARGET === "live";
@@ -31,6 +32,7 @@ beforeAll(() => {
     server.events.on("request:unhandled", settled);
     server.events.on("unhandledException", settled);
     server.listen({ onUnhandledRequest: "error" });
+    answerOneAtATime();
   }
 });
 
@@ -44,11 +46,13 @@ afterEach(async () => {
     releaseEveryHeldRequest();
     try {
       await vi.waitFor(
-        () =>
+        () => {
           expect(
             [...inFlight.values()],
             "a request this test started is still unanswered; hold one on purpose with heldUntilTheTestEnds",
-          ).toEqual([]),
+          ).toEqual([]);
+          expect(answersOnTheWay(), "an answer this test asked for has not arrived").toBe(0);
+        },
         { timeout: PATIENCE_MS },
       );
     } finally {
