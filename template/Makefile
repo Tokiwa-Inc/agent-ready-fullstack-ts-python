@@ -5,6 +5,8 @@ export UV_EXCLUDE_NEWER
 
 E2E_BROWSERS ?= chromium
 
+TEST_BOUND_SECONDS ?= 600
+
 GATE_CPUS ?= $(or $(shell sh devtools/cpus.sh),$(error devtools/cpus.sh printed no CPU count. Run it to see why))
 
 .DEFAULT_GOAL := default
@@ -80,9 +82,9 @@ db-images:
 
 db-test:
 ifdef TEST_DATABASE_URL
-	cd backend && uv run --no-sync pytest $(DB_TEST_SUITE)
+	cd backend && uv run --no-sync pytest --timeout $(TEST_BOUND_SECONDS) $(DB_TEST_SUITE)
 else
-	@devtools/db-test.sh $(DB_TEST_IMAGE) $(DB_TEST_SUITE)
+	@devtools/db-test.sh $(DB_TEST_IMAGE) --timeout $(TEST_BOUND_SECONDS) $(DB_TEST_SUITE)
 endif
 
 pool-test:

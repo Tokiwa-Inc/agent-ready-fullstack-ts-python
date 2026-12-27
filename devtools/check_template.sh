@@ -655,6 +655,7 @@ need_grep 'POSTGRES_INITDB_ARGS=--no-sync' devtools/pool-test.sh "container init
 need_grep 'DATABASE_URL="postgres://app_app@' devtools/contract-test-db.sh "The contract suite on Postgres serves as the application role, with its password in PGPASSWORD rather than in the URL. A superuser bypasses every policy. A password in a URL with a variable host fails pre-push secret scans."
 need_grep 'initdb.*--no-sync' devtools/db-test.sh "initdb without --no-sync spends seconds syncing a throwaway cluster."
 need_grep 'POSTGRES_INITDB_ARGS=--no-sync' devtools/db-test.sh "container initdb without --no-sync spends seconds syncing a throwaway cluster."
+need_grep 'db-test.sh \$(DB_TEST_IMAGE) --timeout' Makefile "A database test with no bound hangs the tier and names no test."
 need_grep 'pytest "\$@"' devtools/db-test.sh "db-test.sh must forward all pytest arguments so multi-file DB_TEST_SUITE runs."
 need_grep 'server_settings\[@\]' devtools/db-test.sh "the Docker path must pass the shared throwaway Postgres tuning."
 need_grep 'server_settings\[\*\]' devtools/db-test.sh "the local initdb path must pass the shared throwaway Postgres tuning."
