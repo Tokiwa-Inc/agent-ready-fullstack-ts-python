@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from app import lifespan, main, waits
 from app.deployment import ADMISSION_MODE_ENV
 from app.waits import REQUEST_BUDGET_SECONDS, BesideOutlivedItsCancel, WaitTimedOut, beside
+from tests.bounds import watched_bounds
 from tests.clock import elapse
 from tests.conftest import Logged
 
@@ -70,11 +71,13 @@ def test_a_task_that_outlives_its_cancel_fails_the_shutdown_and_the_database_sti
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     closed: list[bool] = []
+    ran_out: list[int] = []
 
     async def ends_a_second_after_its_cancel() -> None:
         try:
             _ = await asyncio.Event().wait()
         except asyncio.CancelledError:
+            ran_out.append(bounds.end(waits.CANCELLED_WITHIN_SECONDS))
             await elapse(1)
 
     async def starts_the_work() -> None:
@@ -82,9 +85,9 @@ def test_a_task_that_outlives_its_cancel_fails_the_shutdown_and_the_database_sti
             ends_a_second_after_its_cancel(), name="ignores its cancel", within=UNDER_THE_BUDGET
         )
 
-    monkeypatch.setattr(waits, "CANCELLED_WITHIN_SECONDS", 0.01)
     app = main.create_app()
     with (
+        watched_bounds() as bounds,
         pytest.raises(BesideOutlivedItsCancel, match="ignores its cancel"),
         TestClient(app) as serving,
     ):
@@ -99,18 +102,27 @@ def test_a_task_that_outlives_its_cancel_fails_the_shutdown_and_the_database_sti
         serving.portal.call(starts_the_work)
 
     assert closed == [True]
+    assert ran_out == [1]
 
 
 def test_a_database_that_does_not_close_in_time_fails_the_shutdown_within_its_bound(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    ran_out: list[int] = []
+
     async def closes_after_a_second() -> None:
+        ran_out.append(bounds.end(lifespan.CLOSED_WITHIN_SECONDS))
         await elapse(1)
 
-    monkeypatch.setattr(lifespan, "CLOSED_WITHIN_SECONDS", 0.01)
     app = main.create_app()
-    with pytest.raises(WaitTimedOut, match="database.close"), TestClient(app):
+    with (
+        watched_bounds() as bounds,
+        pytest.raises(WaitTimedOut, match="database.close"),
+        TestClient(app),
+    ):
         monkeypatch.setattr(app.state.database, "close", closes_after_a_second)
+
+    assert ran_out == [1]
 
 
 def test_the_process_says_what_it_admits_and_warns_when_it_only_reports(

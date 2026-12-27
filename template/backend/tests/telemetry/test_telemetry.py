@@ -28,6 +28,8 @@ from app.jobs import kinds
 from app.main import ROUTERS
 from app.store import Connections, Database
 from app.store.memory import MemoryDatabase
+from app.waits import REQUEST_BUDGET_SECONDS
+from tests.bounds import watched_bounds
 from tests.conftest import Logged
 from tests.doubles import CANARY, telemetry_settings
 from tests.responses.doubles import finite_router, unfinished_router
@@ -482,11 +484,9 @@ def test_a_response_refusal_has_the_final_status_in_the_span_and_metric(
     path: str,
     logged: Logged,
 ) -> None:
-    from app import response_bound
 
     monkeypatch.setenv("RESPONSE_MAX_BYTES", "1024")
     monkeypatch.setenv("RESPONSE_CEILING_BYTES", "1024")
-    monkeypatch.setattr(response_bound, "REQUEST_BUDGET_SECONDS", 0.05)
     app = assembled(finite_router(), unfinished_router(), database=database)
     spans = InMemorySpanExporter()
     metrics = InMemoryMetricReader()
@@ -494,7 +494,10 @@ def test_a_response_refusal_has_the_final_status_in_the_span_and_metric(
     (tmp_path / "index.html").write_text("shell")
     server = serve.create_server(tmp_path, app) if one_origin else app
     with TestClient(server) as client:
-        response = client.get(f"/api{path}" if one_origin else path)
+        with watched_bounds() as bounds:
+            if path == "/unfinished":
+                bounds.at_once(REQUEST_BUDGET_SECONDS)
+            response = client.get(f"/api{path}" if one_origin else path)
         observed = Instrumented(client, app, spans, metrics, instruments)
         assert response.status_code == 500
         lines = logged()

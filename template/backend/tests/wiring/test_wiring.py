@@ -209,12 +209,12 @@ def test_each_timeout_a_deployment_sets_is_read_in_seconds(
 ) -> None:
     monkeypatch.setenv(STATEMENT_TIMEOUT_ENV, "8")
     monkeypatch.setenv(IDLE_IN_TRANSACTION_TIMEOUT_ENV, " 600.5 ")
-    monkeypatch.setenv(ACQUIRE_TIMEOUT_ENV, "0.25")
-    monkeypatch.setenv(CONNECT_TIMEOUT_ENV, "3")
+    monkeypatch.setenv(ACQUIRE_TIMEOUT_ENV, "7.25")
+    monkeypatch.setenv(CONNECT_TIMEOUT_ENV, "8")
     monkeypatch.setenv(HELD_REPORTED_AFTER_ENV, "30")
 
     assert build_timeouts() == Timeouts(
-        statement=8.0, idle_in_transaction=600.5, acquire=0.25, connect=3.0, held=30.0
+        statement=8.0, idle_in_transaction=600.5, acquire=7.25, connect=8.0, held=30.0
     )
 
 
@@ -380,12 +380,12 @@ def test_no_read_variable_is_the_project_s_limits() -> None:
 def test_each_read_number_a_deployment_sets_replaces_its_field(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv(READS_PART_BOUND_SECONDS_ENV, " 0.25 ")
+    monkeypatch.setenv(READS_PART_BOUND_SECONDS_ENV, " 0.75 ")
     monkeypatch.setenv(READS_MAX_PARTS_ENV, "8")
     monkeypatch.setenv(READS_PART_CONCURRENCY_ENV, "2")
 
     assert build_reads(admission_limits.LIMITS) == reads.Limits(
-        part_bound_seconds=0.25, max_parts=8, part_concurrency=2
+        part_bound_seconds=0.75, max_parts=8, part_concurrency=2
     )
 
 
@@ -414,7 +414,7 @@ def test_a_group_larger_than_the_burst_of_admission_refuses_to_start(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv(READS_MAX_PARTS_ENV, "41")
-    monkeypatch.setenv(READS_PART_BOUND_SECONDS_ENV, "0.01")
+    monkeypatch.setenv(READS_PART_BOUND_SECONDS_ENV, "0.6")
 
     with pytest.raises(ReadsMisconfigured, match="burst of 40"):
         build_reads(Limits(in_flight=8, per_second=5.0, burst=40, streams=4))

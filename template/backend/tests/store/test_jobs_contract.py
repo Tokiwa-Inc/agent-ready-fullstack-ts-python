@@ -21,7 +21,8 @@ from app.store.memory import (
     MemoryDatabase,
     UsedFromAnotherEventLoop,
 )
-from app.waits import OutlivedItsCancel
+from app.waits import CANCELLED_WITHIN_SECONDS, OutlivedItsCancel
+from tests.bounds import watched_bounds
 from tests.jobs_contract import ASKER, Finish, JobsContract, contract_kinds
 
 
@@ -210,14 +211,15 @@ async def _holding(release: asyncio.Event) -> MemoryDatabase:
     return memory
 
 
-async def test_drained_names_a_job_that_does_not_end_within_its_bound(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(memory_substrate, "DRAINED_WITHIN_SECONDS", 0.01)
+async def test_drained_names_a_job_that_does_not_end_within_its_bound() -> None:
     release = asyncio.Event()
     memory = await _holding(release)
     try:
-        with pytest.raises(JobsStillRunning, match="^job holds did not end"):
+        with (
+            watched_bounds() as bounds,
+            pytest.raises(JobsStillRunning, match="^job holds did not end"),
+        ):
+            bounds.at_once(memory_substrate.DRAINED_WITHIN_SECONDS)
             async with asyncio.timeout(2):
                 await memory.drained()
     finally:
@@ -225,14 +227,15 @@ async def test_drained_names_a_job_that_does_not_end_within_its_bound(
         await memory.close()
 
 
-async def test_close_names_a_job_that_outlives_its_cancel(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(memory_substrate, "CANCELLED_WITHIN_SECONDS", 0.01)
+async def test_close_names_a_job_that_outlives_its_cancel() -> None:
     release = asyncio.Event()
     memory = await _holding(release)
     try:
-        with pytest.raises(OutlivedItsCancel, match="^job holds did not end"):
+        with (
+            watched_bounds() as bounds,
+            pytest.raises(OutlivedItsCancel, match="^job holds did not end"),
+        ):
+            bounds.at_once(CANCELLED_WITHIN_SECONDS)
             async with asyncio.timeout(2):
                 await memory.close()
     finally:

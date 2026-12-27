@@ -36,7 +36,7 @@ from app.store.migrate import (
     known_version,
 )
 from app.store.roles import APPEND_ONLY_TABLE, app_role, emit_roles_sql, owner_role
-from app.store.timeouts import TIMEOUTS
+from app.store.timeouts import SMALLEST_BOUND, TIMEOUTS
 from devtools.schema import SCHEMA_BASELINE
 
 SCHEMA_SQL = Path(__file__).resolve().parents[3] / "deploy" / "schema.sql"
@@ -46,7 +46,8 @@ ADD_COLUMN = "ADD COLUMN IF NOT EXISTS"
 CREATE_TABLE = "CREATE TABLE IF NOT EXISTS"
 
 
-SHORT_BOUNDS = MigrationBounds(attempt=0.001, longest_pause=0.004, lock_wait=0.05)
+SHORT_PAUSES = MigrationBounds(attempt=0.001, longest_pause=0.004)
+GIVES_UP_AT_ONCE = MigrationBounds(attempt=0.001, lock_wait=SMALLEST_BOUND)
 """Bounds a test outlasts in well under a second."""
 
 A_HOLDER = "pid 4242, role someone, application 'psql', idle in transaction, transaction since then: SELECT 1"
@@ -449,7 +450,7 @@ async def test_apply_runs_an_entry_again_after_its_lock_wait_ends() -> None:
     _, sql = statements("app")[3]
     conn = FakeConn(NEVER_MIGRATED, refusals={sql: 2})
 
-    assert await apply(conn, "app", SHORT_BOUNDS) == known_version()
+    assert await apply(conn, "app", SHORT_PAUSES) == known_version()
 
     assert conn.recorded == known_keys()
     assert conn.executed.count(sql) == 1
@@ -460,7 +461,7 @@ async def test_apply_stops_and_names_the_holders_when_a_lock_stays_held() -> Non
     conn = FakeConn(NEVER_MIGRATED, refusals={sql: 10**6})
 
     with pytest.raises(LockNotGrantedError, match=key) as stopped:
-        await apply(conn, "app", SHORT_BOUNDS)
+        await apply(conn, "app", GIVES_UP_AT_ONCE)
 
     assert A_HOLDER in str(stopped.value)
     assert conn.recorded == known_keys()[:3]
@@ -471,7 +472,7 @@ async def test_apply_stops_when_another_migration_holds_the_lock_and_runs_nothin
     conn = FakeConn(NEVER_MIGRATED, migration_lock_held=True)
 
     with pytest.raises(LockNotGrantedError, match="the migration lock") as stopped:
-        await apply(conn, "app", SHORT_BOUNDS)
+        await apply(conn, "app", GIVES_UP_AT_ONCE)
 
     assert A_HOLDER in str(stopped.value)
     assert conn.recorded == []

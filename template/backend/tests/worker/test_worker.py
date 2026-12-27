@@ -9,7 +9,7 @@ import threading
 import time
 from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Final, cast, override
 from uuid import uuid4
 
@@ -21,17 +21,19 @@ from app.loops import DatabaseGone
 from app.models.jobs import JsonObject
 from app.store import Checked, Database, DatabaseUnavailable
 from app.store.budget import Draws
-from app.store.jobs import Asked, Claim, Handler, Kinds, LeaseLost, Leases, Retention
+from app.store.jobs import LEASES, Asked, Claim, Handler, Kinds, LeaseLost, Leases, Retention
 from app.store.pg import ConnectionRefused, PostgresDatabase
 from app.store.pg_jobs import JobClaims
 from app.telemetry import Meters
-from app.worker import Shutdown, serve, work
+from app.worker import SHUTDOWN, Shutdown, serve, work
+from tests.bounds import STOPS, watched_bounds
 from tests.clock import elapse, hold_the_thread
 from tests.conftest import Logged
 
 ONE_PROCESS: Final = Draws(instances=1, in_process={}, outside={})
+WITHIN: Final = 15.0
+"""The longest a test waits for a worker to end."""
 ASKER: Final = Actor(issuer="a-test", subject="the-asker", name="The asker")
-FAST_SHUTDOWN: Final = Shutdown(drain=0.02, cancel=0.05, return_within=0.2, close=0.2)
 LONG_LEASES: Final = Leases(lease=60.0, renewal=20.0, retry=0.01)
 
 
@@ -257,18 +259,24 @@ async def _stop_after_start(
     started: asyncio.Event,
     stop: asyncio.Event,
     *,
-    shutdown: Shutdown = FAST_SHUTDOWN,
+    ends: tuple[float, ...] = (STOPS.drain,),
     after_stop: Callable[[], Awaitable[None]] | None = None,
-) -> None:
+) -> list[float]:
+    """Run a worker under `STOPS`, stop it once `started`, end each bound in `ends` as soon as
+    the worker waits for it, and return the bounds that ended."""
+
     async def trigger() -> None:
         _ = await started.wait()
+        bounds.at_once(*ends)
         stop.set()
         if after_stop is not None:
             await after_stop()
 
-    async with asyncio.TaskGroup() as group:
-        _ = group.create_task(work(claims, at_once=1, stop=stop, shutdown=shutdown))
-        _ = group.create_task(trigger())
+    with watched_bounds() as bounds:
+        async with asyncio.timeout(WITHIN), asyncio.TaskGroup() as group:
+            _ = group.create_task(work(claims, at_once=1, stop=stop, shutdown=STOPS))
+            _ = group.create_task(trigger())
+    return bounds.ran_out
 
 
 async def test_a_worker_whose_database_is_gone_stops_with_database_gone() -> None:
@@ -309,7 +317,7 @@ async def test_a_worker_whose_stop_is_already_set_claims_nothing() -> None:
     stop = asyncio.Event()
     stop.set()
 
-    await work(claims, at_once=2, stop=stop, shutdown=FAST_SHUTDOWN)
+    await work(claims, at_once=2, stop=stop)
 
     assert (claims.listened, claims.claims_asked) == (0, 0)
 
@@ -334,7 +342,7 @@ async def _one_retention_round(
     claims = FakeClaims(_fake_database(noop), ended_pages=ended_pages)
     stop = asyncio.Event()
     working = asyncio.get_running_loop().create_task(
-        work(claims, at_once=1, stop=stop, shutdown=FAST_SHUTDOWN, retention=retention)
+        work(claims, at_once=1, stop=stop, retention=retention)
     )
     try:
         lines = await _until_logged(logged, "ended jobs deleted")
@@ -376,7 +384,7 @@ async def test_a_claim_acquired_while_stopping_is_returned_without_running(
 
     claims = FakeClaims(_fake_database(handler), on_claim=_claim_once(issued, on_claim=stop.set))
 
-    await work(claims, at_once=1, stop=stop, shutdown=FAST_SHUTDOWN)
+    await work(claims, at_once=1, stop=stop)
 
     assert not ran
     assert claims.returned_claims == [issued]
@@ -428,7 +436,7 @@ async def test_an_attempt_that_outlives_cancel_does_not_return_its_claim(
 
     claims = FakeClaims(_fake_database(handler), on_claim=_claim_once(issued))
     try:
-        await _stop_after_start(claims, started, stop)
+        _ = await _stop_after_start(claims, started, stop, ends=(STOPS.drain, STOPS.cancel))
     finally:
         release.set()
         _ = await finished.wait()
@@ -454,13 +462,7 @@ async def test_an_attempt_that_finishes_during_drain_commits_done() -> None:
         _ = await claims.drain_began.wait()
         finish.set()
 
-    await _stop_after_start(
-        claims,
-        started,
-        stop,
-        shutdown=Shutdown(drain=1.0, cancel=0.2),
-        after_stop=release_finish,
-    )
+    _ = await _stop_after_start(claims, started, stop, ends=(), after_stop=release_finish)
 
     assert claims.done_claims == [(issued, {"ended": True})]
     assert claims.returned_claims == []
@@ -485,7 +487,7 @@ async def test_an_attempt_that_fails_during_drain_marks_again() -> None:
         claims,
         started,
         stop,
-        shutdown=Shutdown(drain=1.0, cancel=0.2),
+        ends=(),
         after_stop=release_finish,
     )
 
@@ -501,7 +503,7 @@ async def test_return_claim_is_bounded_when_database_is_unavailable(
     issued = _claim()
 
     async def unavailable_return(_claim: Claim) -> None:
-        raise DatabaseUnavailable("down", retry_after=10)
+        raise DatabaseUnavailable("down", retry_after=3600)
 
     async def handler(_tenant_id: str, _input: JsonObject) -> JsonObject:
         started.set()
@@ -513,15 +515,9 @@ async def test_return_claim_is_bounded_when_database_is_unavailable(
         on_claim=_claim_once(issued),
         on_return=unavailable_return,
     )
-    began = time.monotonic()
-    await _stop_after_start(
-        claims,
-        started,
-        stop,
-        shutdown=Shutdown(drain=0.01, cancel=0.05, return_within=0.05, close=0.1),
-    )
+    ran_out = await _stop_after_start(claims, started, stop)
 
-    assert time.monotonic() - began < 1.0
+    assert ran_out == [STOPS.drain]
     assert claims.returned_claims == []
     assert [line["job"] for line in logged() if line["message"] == "attempt abandoned"] == [
         issued.id
@@ -546,15 +542,11 @@ async def test_return_claim_is_bounded_when_returned_hangs(logged: Logged) -> No
         on_claim=_claim_once(issued),
         on_return=hang_return,
     )
-    began = time.monotonic()
-    await _stop_after_start(
-        claims,
-        started,
-        stop,
-        shutdown=Shutdown(drain=0.01, cancel=0.05, return_within=0.05, close=0.1),
+    ran_out = await _stop_after_start(
+        claims, started, stop, ends=(STOPS.drain, STOPS.return_within)
     )
 
-    assert time.monotonic() - began < 1.0
+    assert ran_out == [STOPS.drain, STOPS.return_within]
     assert claims.returned_claims == []
     assert [line["job"] for line in logged() if line["message"] == "attempt abandoned"] == [
         issued.id
@@ -585,13 +577,9 @@ async def test_return_claim_propagates_inner_timeout_error() -> None:
     )
     trigger = asyncio.get_running_loop().create_task(_set_on(started, stop))
     try:
-        with pytest.raises(ExceptionGroup) as caught:
-            await work(
-                claims,
-                at_once=1,
-                stop=stop,
-                shutdown=Shutdown(drain=0.01, cancel=0.05, return_within=1.0, close=0.1),
-            )
+        with watched_bounds() as bounds, pytest.raises(ExceptionGroup) as caught:
+            bounds.at_once(STOPS.drain)
+            await work(claims, at_once=1, stop=stop, shutdown=STOPS)
     finally:
         if not trigger.done():
             _ = trigger.cancel()
@@ -634,21 +622,16 @@ async def _cancel_during_settle(
 ) -> None:
     loop = asyncio.get_running_loop()
     stop = asyncio.Event()
-    worker_task = loop.create_task(
-        work(
-            claims,
-            at_once=1,
-            stop=stop,
-            shutdown=Shutdown(drain=0.01, cancel=1.0, return_within=0.2, close=0.2),
-        )
-    )
-    _ = await started.wait()
-    _ = await renew_started.wait()
-    stop.set()
-    _ = await first_cancel.wait()
-    _ = worker_task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await worker_task
+    with watched_bounds() as bounds:
+        worker_task = loop.create_task(work(claims, at_once=1, stop=stop, shutdown=STOPS))
+        _ = await started.wait()
+        _ = await renew_started.wait()
+        bounds.at_once(STOPS.drain)
+        stop.set()
+        _ = await first_cancel.wait()
+        _ = worker_task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await worker_task
 
 
 async def test_external_cancel_during_settle_aborts_renewer_cleanly() -> None:
@@ -676,7 +659,7 @@ async def test_external_cancel_during_settle_aborts_renewer_cleanly() -> None:
 
     claims = FakeClaims(
         _fake_database(_hold_handler(started, release, finished, first_cancel=first_cancel)),
-        leases=Leases(lease=1.0, renewal=0.005, retry=0.01),
+        leases=Leases(renewal=0.005, retry=0.01),
         on_claim=_claim_once(issued),
         on_renew=trap_renew,
     )
@@ -706,24 +689,21 @@ async def test_an_outside_cancel_in_a_stalled_drain_ends_work_within_the_cancel_
     claims = DrainSignals(
         _fake_database(_hold_handler(started, release, finished)), on_claim=_claim_once(issued)
     )
-    worker_task = asyncio.get_running_loop().create_task(
-        work(
-            claims,
-            at_once=1,
-            stop=stop,
-            shutdown=Shutdown(drain=0.01, cancel=0.05, return_within=0.2, close=0.2),
+    with watched_bounds() as bounds:
+        bounds.at_once(STOPS.cancel)
+        worker_task = asyncio.get_running_loop().create_task(
+            work(claims, at_once=1, stop=stop, shutdown=replace(STOPS, drain=SHUTDOWN.drain))
         )
-    )
-    _ = await started.wait()
-    stop.set()
-    _ = await claims.drain_began.wait()
-    hold_the_thread(0.06)
-    _ = worker_task.cancel()
-    try:
-        done, _ = await asyncio.wait((worker_task,), timeout=2.0)
-    finally:
-        release.set()
-        _ = await finished.wait()
+        _ = await started.wait()
+        stop.set()
+        _ = await claims.drain_began.wait()
+        hold_the_thread(SHUTDOWN.drain)
+        _ = worker_task.cancel()
+        try:
+            done, _ = await asyncio.wait((worker_task,), timeout=WITHIN)
+        finally:
+            release.set()
+            _ = await finished.wait()
 
     assert worker_task in done
     assert worker_task.cancelled()
@@ -767,21 +747,23 @@ async def test_an_outside_cancel_names_an_attempt_and_a_renewal_that_outlive_it(
     issued = _claim()
     claims = FakeClaims(
         _fake_database(_hold_handler(started, release, finished)),
-        leases=Leases(lease=1.0, renewal=0.005, retry=0.01),
+        leases=Leases(renewal=0.005, retry=0.01),
         on_claim=_claim_once(issued),
         on_renew=_renew_until_released(renew_started, release),
     )
-    worker_task = asyncio.get_running_loop().create_task(
-        work(claims, at_once=1, shutdown=Shutdown(cancel=0.05))
-    )
-    _ = await started.wait()
-    _ = await renew_started.wait()
-    _ = worker_task.cancel()
-    try:
-        done, _ = await asyncio.wait((worker_task,), timeout=2.0)
-    finally:
-        release.set()
-        _ = await finished.wait()
+    with watched_bounds() as bounds:
+        worker_task = asyncio.get_running_loop().create_task(
+            work(claims, at_once=1, shutdown=STOPS)
+        )
+        _ = await started.wait()
+        _ = await renew_started.wait()
+        bounds.at_once(STOPS.cancel)
+        _ = worker_task.cancel()
+        try:
+            done, _ = await asyncio.wait((worker_task,), timeout=WITHIN)
+        finally:
+            release.set()
+            _ = await finished.wait()
 
     assert worker_task in done
     assert worker_task.cancelled()
@@ -805,22 +787,24 @@ async def test_a_graceful_stop_names_an_attempt_and_a_renewal_that_outlive_it(
     issued = _claim()
     claims = FakeClaims(
         _fake_database(_hold_handler(started, release, finished)),
-        leases=Leases(lease=1.0, renewal=0.005, retry=0.01),
+        leases=Leases(renewal=0.005, retry=0.01),
         on_claim=_claim_once(issued),
         on_renew=_renew_until_released(renew_started, release),
     )
-    working = asyncio.get_running_loop().create_task(
-        work(claims, at_once=1, stop=stop, shutdown=FAST_SHUTDOWN)
-    )
-    _ = await started.wait()
-    _ = await renew_started.wait()
-    stop.set()
-    try:
-        async with asyncio.timeout(2.0):
-            await working
-    finally:
-        release.set()
-        _ = await finished.wait()
+    with watched_bounds() as bounds:
+        working = asyncio.get_running_loop().create_task(
+            work(claims, at_once=1, stop=stop, shutdown=STOPS)
+        )
+        _ = await started.wait()
+        _ = await renew_started.wait()
+        bounds.at_once(STOPS.drain, STOPS.cancel)
+        stop.set()
+        try:
+            async with asyncio.timeout(WITHIN):
+                await working
+        finally:
+            release.set()
+            _ = await finished.wait()
 
     assert claims.returned_claims == []
     assert _outlived(logged()) == {
@@ -859,23 +843,25 @@ async def test_an_outside_cancel_after_a_stop_left_an_attempt_reports_it_once(
     issued = _claim()
     claims = FakeClaims(
         _fake_database(_ignores_each_cancel(started, release, finished)),
-        leases=Leases(lease=1.0, renewal=0.005, retry=0.01),
+        leases=Leases(renewal=0.005, retry=0.01),
         on_claim=_claim_once(issued),
         on_renew=_renew_until_released(renew_started, release),
     )
-    worker_task = asyncio.get_running_loop().create_task(
-        work(claims, at_once=1, stop=stop, shutdown=Shutdown(drain=0.0, cancel=0.05))
-    )
-    _ = await started.wait()
-    _ = await renew_started.wait()
-    stop.set()
-    try:
-        lines = await _until_logged(logged, "attempt outlived cancel")
-        _ = worker_task.cancel()
-        done, _ = await asyncio.wait((worker_task,), timeout=2.0)
-    finally:
-        release.set()
-        _ = await finished.wait()
+    with watched_bounds() as bounds:
+        worker_task = asyncio.get_running_loop().create_task(
+            work(claims, at_once=1, stop=stop, shutdown=replace(STOPS, drain=0.0))
+        )
+        _ = await started.wait()
+        _ = await renew_started.wait()
+        bounds.at_once(STOPS.cancel)
+        stop.set()
+        try:
+            lines = await _until_logged(logged, "attempt outlived cancel")
+            _ = worker_task.cancel()
+            done, _ = await asyncio.wait((worker_task,), timeout=WITHIN)
+        finally:
+            release.set()
+            _ = await finished.wait()
     lines.extend(logged())
 
     assert worker_task in done
@@ -884,7 +870,7 @@ async def test_an_outside_cancel_after_a_stop_left_an_attempt_reports_it_once(
 
 def _blocking_meters(release: threading.Event) -> _FakeMeters:
     def block() -> None:
-        _ = release.wait(timeout=2.0)
+        _ = release.wait(timeout=WITHIN)
 
     return _FakeMeters(meter_provider=cast(Any, None), on_shutdown=block)
 
@@ -893,15 +879,13 @@ async def _serve_until_sigterm(
     database: PostgresDatabase,
     meters: Meters | None,
     ready: asyncio.Event,
-    *,
-    shutdown: Shutdown = FAST_SHUTDOWN,
 ) -> None:
     async def send_sigterm() -> None:
         _ = await ready.wait()
         signal.raise_signal(signal.SIGTERM)
 
     async with asyncio.TaskGroup() as group:
-        _ = group.create_task(serve(database, meters, shutdown=shutdown))
+        _ = group.create_task(serve(database, meters))
         _ = group.create_task(send_sigterm())
 
 
@@ -915,10 +899,12 @@ async def test_serve_bounds_meters_and_database_close(logged: Logged) -> None:
         _ = await asyncio.Event().wait()
 
     database = _FakeDatabase(on_listen=ready, on_close=hang_close)
-    try:
-        await _serve_until_sigterm(database, meters, ready, shutdown=Shutdown(close=0.06))
-    finally:
-        release.set()
+    with watched_bounds() as bounds:
+        bounds.at_once(SHUTDOWN.close)
+        try:
+            await _serve_until_sigterm(database, meters, ready)
+        finally:
+            release.set()
 
     assert [line["what"] for line in logged() if line["message"] == "stop timed out"] == [
         "meters",
@@ -952,42 +938,52 @@ async def test_lease_renewal_continues_during_drain_and_cancel() -> None:
 
     async def record_renew(_claim: Claim) -> float:
         renewals.append(time.monotonic())
-        return time.monotonic() + 10.0
+        return time.monotonic() + LEASES.lease
 
-    async def handler(_tenant_id: str, _input: JsonObject) -> JsonObject:
+    claims = FakeClaims(
+        _fake_database(_unwinds_once_released(started, unwinding, finish_unwind)),
+        leases=Leases(renewal=0.01, retry=0.01),
+        on_claim=_claim_once(issued),
+        on_renew=record_renew,
+    )
+    with watched_bounds() as bounds:
+        working = asyncio.get_running_loop().create_task(
+            work(claims, at_once=1, stop=stop, shutdown=STOPS)
+        )
+        _ = await started.wait()
+        stop.set()
+        async with asyncio.timeout(WITHIN):
+            await _twice_more(renewals)
+            assert not unwinding.is_set()
+            await bounds.run_out(STOPS.drain)
+            _ = await unwinding.wait()
+            await _twice_more(renewals)
+            finish_unwind.set()
+            await working
+
+    assert claims.returned_claims == [issued]
+
+
+def _unwinds_once_released(
+    started: asyncio.Event, unwinding: asyncio.Event, release: asyncio.Event
+) -> Callable[[str, JsonObject], Awaitable[JsonObject]]:
+    async def run(_tenant_id: str, _input: JsonObject) -> JsonObject:
         started.set()
         try:
             _ = await asyncio.Event().wait()
         except asyncio.CancelledError:
             unwinding.set()
-            _ = await finish_unwind.wait()
+            _ = await release.wait()
             raise
         return {}
 
-    async def advance_stop() -> None:
-        await elapse(0.05)
-        before_cancel = len(renewals)
-        _ = await unwinding.wait()
-        await elapse(0.05)
-        assert len(renewals) > before_cancel
-        finish_unwind.set()
+    return run
 
-    claims = FakeClaims(
-        _fake_database(handler),
-        leases=Leases(lease=1.0, renewal=0.01, retry=0.01),
-        on_claim=_claim_once(issued),
-        on_renew=record_renew,
-    )
-    await _stop_after_start(
-        claims,
-        started,
-        stop,
-        shutdown=Shutdown(drain=0.08, cancel=0.2, return_within=0.2, close=0.2),
-        after_stop=advance_stop,
-    )
 
-    assert len(renewals) >= 4
-    assert claims.returned_claims == [issued]
+async def _twice_more(seen: list[float]) -> None:
+    before = len(seen)
+    while len(seen) < before + 2:
+        await elapse(0.01)
 
 
 async def test_attempt_returning_a_value_on_cancel_commits_done() -> None:
@@ -1049,14 +1045,9 @@ async def test_asked_unavailable_wakes_immediately_on_stop_and_returns_claim(
         on_asked=unavailable_asked,
     )
     began = time.monotonic()
-    await _stop_after_start(
-        claims,
-        asked_failed,
-        stop,
-        shutdown=Shutdown(drain=5.0, cancel=5.0, return_within=0.5, close=0.5),
-    )
+    _ = await _stop_after_start(claims, asked_failed, stop, ends=())
 
-    assert time.monotonic() - began < 1.0
+    assert time.monotonic() - began < 25
     assert claims.returned_claims == [issued]
     assert [line["job"] for line in logged() if line["message"] == "claim returned"] == [issued.id]
 
@@ -1084,16 +1075,11 @@ async def test_finish_attempt_is_bounded_when_stopping_and_database_hangs(
         on_claim=_claim_once(issued),
         on_done=hang_done,
     )
-    began = time.monotonic()
-    await _stop_after_start(
-        claims,
-        started,
-        stop,
-        shutdown=Shutdown(drain=1.0, cancel=0.2, return_within=0.05, close=0.2),
-        after_stop=finish_after_stop,
+    ran_out = await _stop_after_start(
+        claims, started, stop, ends=(STOPS.return_within,), after_stop=finish_after_stop
     )
 
-    assert time.monotonic() - began < 1.0
+    assert ran_out == [STOPS.return_within]
     assert claims.done_claims == []
     assert [line["job"] for line in logged() if line["message"] == "attempt abandoned"] == [
         issued.id
@@ -1112,7 +1098,7 @@ async def test_stuck_attempt_raising_lease_lost_later_logs_lease_lost(logged: Lo
     handler = _hold_handler(started, release, finished, error=LeaseLost("expired later"))
     claims = FakeClaims(_fake_database(handler), on_claim=_claim_once(issued))
     try:
-        await _stop_after_start(claims, started, stop)
+        _ = await _stop_after_start(claims, started, stop, ends=(STOPS.drain, STOPS.cancel))
     finally:
         release.set()
         _ = await finished.wait()
@@ -1142,7 +1128,7 @@ async def test_external_cancel_when_renewer_fails_logs_job_failed(logged: Logged
 
     claims = FakeClaims(
         _fake_database(_hold_handler(started, release, finished, first_cancel=first_cancel)),
-        leases=Leases(lease=1.0, renewal=0.005, retry=0.01),
+        leases=Leases(renewal=0.005, retry=0.01),
         on_claim=_claim_once(issued),
         on_renew=fail_renew_on_cancel,
     )

@@ -37,7 +37,9 @@ class Timeouts:
     @property
     def answer(self) -> float:
         """How long asyncpg waits for any answer before it raises `TimeoutError`. A second
-        longer than `statement`, so Postgres reports a slow statement first."""
+        longer than `statement`, so Postgres reports a slow statement first. A connection that
+        goes back to the pool has as long. asyncpg would give it `acquire`, which bounds a wait
+        for a connection and not the answers of one."""
         return self.statement + 1.0
 
 

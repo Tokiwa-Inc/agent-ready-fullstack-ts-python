@@ -165,7 +165,7 @@ async def test_per_transaction_search_path_and_timeouts_apply_without_startup_pa
         schema=pooled_env.schema,
         draws=Draws(instances=1, in_process={}, outside={}, pool=4),
         kinds=lambda _: {},
-        timeouts=Timeouts(statement=0.25, idle_in_transaction=1.5),
+        timeouts=Timeouts(statement=7.0, idle_in_transaction=11.0),
         pooling="transaction",
         listen_dsn=pooled_env.direct_app_dsn,
     )
@@ -173,17 +173,17 @@ async def test_per_transaction_search_path_and_timeouts_apply_without_startup_pa
         async with db.unscoped() as conn:
             assert await conn.fetchval("SELECT current_schema()") == pooled_env.schema
             assert await conn.fetchval("SHOW search_path") == pooled_env.schema
-            assert await conn.fetchval("SHOW statement_timeout") == "250ms"
-            assert await conn.fetchval("SHOW idle_in_transaction_session_timeout") == "1500ms"
+            assert await conn.fetchval("SHOW statement_timeout") == "7s"
+            assert await conn.fetchval("SHOW idle_in_transaction_session_timeout") == "11s"
 
         async with db.scoped("acme") as conn:
             assert await conn.fetchval("SELECT current_schema()") == pooled_env.schema
             with pytest.raises(asyncpg.QueryCanceledError, match="statement timeout"):
-                await conn.execute("SELECT pg_sleep(2)")
+                await conn.execute("SELECT pg_sleep(60)")
 
         async with db.lent() as conn, conn.transaction():
-            assert await conn.fetchval("SHOW statement_timeout") != "250ms"
-            assert await conn.fetchval("SHOW idle_in_transaction_session_timeout") != "1500ms"
+            assert await conn.fetchval("SHOW statement_timeout") != "7s"
+            assert await conn.fetchval("SHOW idle_in_transaction_session_timeout") != "11s"
             await conn.execute("SET LOCAL search_path TO public")
             assert await conn.fetchval("SELECT current_schema()") == "public"
 
