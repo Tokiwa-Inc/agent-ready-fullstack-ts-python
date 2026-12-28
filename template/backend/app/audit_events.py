@@ -4,8 +4,9 @@ Two kinds of audit event, and nothing a project writes records either one:
 
 - A **row event** names one statement's writes to one tenant's rows. Postgres records it, in the
   transaction that wrote the rows, with a trigger on every table in `TENANT_TABLES` but
-  `UNAUDITED_TABLES`. It names the actor this module names as acting. The trigger refuses a write
-  when no actor is acting.
+  `UNAUDITED_TABLES`. An insert or update of a table in `ACTOR_CHECKED_TABLES` records none. It
+  names the actor this module names as acting. A write of a tenant table is refused when no actor
+  is acting.
 - A **request event** names one request a principal made: its method, its route, the values of
   its path parameters and its status. `app/request_events.py` records it before the response
   leaves.
