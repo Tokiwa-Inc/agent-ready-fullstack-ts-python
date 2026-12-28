@@ -19,6 +19,8 @@ from app.store import Database
 from app.store.acting import MIGRATION_ACTOR
 from app.store.budget import Draws
 from app.store.ddl import (
+    ACTOR_CHECKED_TABLES,
+    ACTOR_CHECKED_WRITES,
     AUDITED_WRITES,
     TENANT_GUC,
     TENANT_TABLES,
@@ -238,6 +240,11 @@ async def test_each_table_carries_its_audit_and_version_triggers_and_no_other(ad
         for table in TENANT_TABLES
         if table not in UNAUDITED_TABLES
         for write, _ in AUDITED_WRITES
+        if not (table in ACTOR_CHECKED_TABLES and write in ACTOR_CHECKED_WRITES)
+    } | {
+        (table, f"{table}_actor_{write}")
+        for table in ACTOR_CHECKED_TABLES
+        for write in ACTOR_CHECKED_WRITES
     } | {
         (table, f"{table}_version_{write}")
         for table in VERSIONED_TABLES
@@ -439,3 +446,31 @@ async def test_a_version_names_only_the_tenant_whose_rows_were_written(
 
     assert await in_tenant(admin, GLOBEX, _VERSION) == []
     assert len(await in_tenant(admin, ACME, _VERSION)) == 1
+
+
+async def test_a_job_insert_records_no_event(app_conn: Any, admin: Any) -> None:
+    await acting_on(app_conn)
+
+    await in_tenant(
+        app_conn,
+        ACME,
+        "INSERT INTO job_claims (id, tenant_id, kind) VALUES ($1, $2, 'a-kind')",
+        FIRST,
+        ACME,
+    )
+    await in_tenant(
+        app_conn,
+        ACME,
+        "INSERT INTO jobs (id, tenant_id, kind, input, actor_issuer, actor_subject, actor_name) "
+        "VALUES ($1, $2, 'a-kind', '{}', 'a-test', 'a-person', 'A person')",
+        FIRST,
+        ACME,
+    )
+
+    assert await admin.fetchval("SELECT count(*) FROM jobs") == 1
+    assert await admin.fetch(_EVENTS) == []
+
+
+async def test_a_job_write_with_no_actor_is_refused(app_conn: Any) -> None:
+    with pytest.raises(asyncpg.RaiseError, match="jobs names no actor"):
+        await in_tenant(app_conn, ACME, "UPDATE jobs SET kind = kind")

@@ -102,6 +102,20 @@ END
 $app$;
 INSERT INTO applied_once(key, changes) VALUES('0032_audit_events_append_only', '{}') ON CONFLICT (key) DO UPDATE SET changes = '{}';
 
+-- 0032_require_actor
+CREATE OR REPLACE FUNCTION require_actor() RETURNS trigger
+LANGUAGE plpgsql SET search_path FROM CURRENT AS $actor$
+BEGIN
+  IF nullif(current_setting('app.actor_issuer', true), '') IS NULL
+     OR nullif(current_setting('app.actor_subject', true), '') IS NULL THEN
+    RAISE EXCEPTION 'a write to % names no actor', TG_TABLE_NAME
+      USING HINT = 'Run the work inside app.audit_events.acting_as(actor).';
+  END IF;
+  RETURN NULL;
+END
+$actor$;
+INSERT INTO applied_once(key, changes) VALUES('0032_require_actor', '{}') ON CONFLICT (key) DO UPDATE SET changes = '{}';
+
 -- 0033_audit_row_change
 CREATE OR REPLACE FUNCTION audit_row_change() RETURNS trigger
 LANGUAGE plpgsql SET search_path FROM CURRENT AS $audit$
@@ -361,28 +375,28 @@ $app$;
 INSERT INTO applied_once(key, changes) VALUES('0140_tasks_audit', '{}') ON CONFLICT (key) DO UPDATE SET changes = '{}';
 
 -- 0142_jobs_audit
-DO $app$
+DO $once$ BEGIN IF NOT EXISTS (SELECT 1 FROM applied_once WHERE key = '0142_jobs_audit') THEN EXECUTE 'DO $app$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_trigger
-                 WHERE tgrelid = 'jobs'::regclass
-                   AND tgname = 'jobs_audit_insert') THEN
+                 WHERE tgrelid = ''jobs''::regclass
+                   AND tgname = ''jobs_audit_insert'') THEN
     CREATE TRIGGER jobs_audit_insert AFTER INSERT ON jobs
       REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION audit_row_change();
   END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_trigger
-                 WHERE tgrelid = 'jobs'::regclass
-                   AND tgname = 'jobs_audit_update') THEN
+                 WHERE tgrelid = ''jobs''::regclass
+                   AND tgname = ''jobs_audit_update'') THEN
     CREATE TRIGGER jobs_audit_update AFTER UPDATE ON jobs
       REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION audit_row_change();
   END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_trigger
-                 WHERE tgrelid = 'jobs'::regclass
-                   AND tgname = 'jobs_audit_delete') THEN
+                 WHERE tgrelid = ''jobs''::regclass
+                   AND tgname = ''jobs_audit_delete'') THEN
     CREATE TRIGGER jobs_audit_delete AFTER DELETE ON jobs
       REFERENCING OLD TABLE AS old_rows FOR EACH STATEMENT EXECUTE FUNCTION audit_row_change();
   END IF;
 END
-$app$;
+$app$'; END IF; END $once$;
 INSERT INTO applied_once(key, changes) VALUES('0142_jobs_audit', '{}') ON CONFLICT (key) DO UPDATE SET changes = '{}';
 
 -- 0160_tasks_version
@@ -467,6 +481,35 @@ INSERT INTO applied_once(key, changes) VALUES('0209_job_claims_digest', '{}') ON
 -- 0210_job_claims_once_per
 CREATE UNIQUE INDEX IF NOT EXISTS job_claims_once_per_key ON job_claims (tenant_id, kind, key_digest) WHERE state = 'ready' AND key_digest IS NOT NULL;
 INSERT INTO applied_once(key, changes) VALUES('0210_job_claims_once_per', '{}') ON CONFLICT (key) DO UPDATE SET changes = '{}';
+
+-- 0250_jobs_actor_check
+DO $app$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_trigger
+                 WHERE tgrelid = 'jobs'::regclass
+                   AND tgname = 'jobs_actor_insert') THEN
+    CREATE TRIGGER jobs_actor_insert AFTER INSERT ON jobs
+      FOR EACH STATEMENT EXECUTE FUNCTION require_actor();
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_trigger
+             WHERE tgrelid = 'jobs'::regclass
+               AND tgname = 'jobs_audit_insert') THEN
+    DROP TRIGGER jobs_audit_insert ON jobs;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_trigger
+                 WHERE tgrelid = 'jobs'::regclass
+                   AND tgname = 'jobs_actor_update') THEN
+    CREATE TRIGGER jobs_actor_update AFTER UPDATE ON jobs
+      FOR EACH STATEMENT EXECUTE FUNCTION require_actor();
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_trigger
+             WHERE tgrelid = 'jobs'::regclass
+               AND tgname = 'jobs_audit_update') THEN
+    DROP TRIGGER jobs_audit_update ON jobs;
+  END IF;
+END
+$app$;
+INSERT INTO applied_once(key, changes) VALUES('0250_jobs_actor_check', '{}') ON CONFLICT (key) DO UPDATE SET changes = '{}';
 
 -- The writes the application role is never granted.
 
