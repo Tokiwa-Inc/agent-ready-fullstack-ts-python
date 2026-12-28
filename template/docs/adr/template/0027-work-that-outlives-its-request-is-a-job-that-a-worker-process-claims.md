@@ -68,7 +68,8 @@ More CPU for the same process does not help. One event loop uses one core.
   The application role can read every tenant id, every job kind and the SHA-256 digest of each
   key, never the key. It cannot read an input or
   an outcome. `job_claims` has no audit trigger, because it is not a tenant table. The writes
-  of a job to `jobs` and to every other tenant table are audited.
+  of a job to every other tenant table are audited. An insert or update of `jobs` records no
+  event ([0017](0017-the-database-records-every-write-and-the-request-layer-every-request.md)).
 - **A claim takes one row with `FOR UPDATE SKIP LOCKED`, and sets a new lease token.** It takes a
   job that is ready, or a job whose lease has ended. So a job that a dead worker held runs again.
   Each claim counts one attempt. The worker renews the lease while the handler runs. An attempt is

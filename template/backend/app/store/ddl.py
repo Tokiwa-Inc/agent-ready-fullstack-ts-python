@@ -162,6 +162,20 @@ SCHEMA: list[tuple[str, str]] = [
         "  END IF;\nEND\n$app$",
     ),
     (
+        "0032_require_actor",
+        """CREATE OR REPLACE FUNCTION require_actor() RETURNS trigger
+LANGUAGE plpgsql SET search_path FROM CURRENT AS $actor$
+BEGIN
+  IF nullif(current_setting('app.actor_issuer', true), '') IS NULL
+     OR nullif(current_setting('app.actor_subject', true), '') IS NULL THEN
+    RAISE EXCEPTION 'a write to % names no actor', TG_TABLE_NAME
+      USING HINT = 'Run the work inside app.audit_events.acting_as(actor).';
+  END IF;
+  RETURN NULL;
+END
+$actor$""",
+    ),
+    (
         AUDIT_FUNCTION_ENTRY_KEY,
         """CREATE OR REPLACE FUNCTION audit_row_change() RETURNS trigger
 LANGUAGE plpgsql SET search_path FROM CURRENT AS $audit$
@@ -336,7 +350,26 @@ def statements(schema: str | None = None) -> list[tuple[str, str]]:
             "app_role_name": f"'{app_role(name)}'",
         },
     }
-    return sorted((key, sql.format(**filled[key]) if key in filled else sql) for key, sql in SCHEMA)
+    return sorted(
+        (
+            key,
+            _once(key, sql)
+            if key in AUDIT_HANDED_TO_ACTOR_CHECK
+            else sql.format(**filled[key])
+            if key in filled
+            else sql,
+        )
+        for key, sql in SCHEMA
+    )
+
+
+def _once(key: str, sql: str) -> str:
+    """`sql`, run only on a database whose ledger does not hold `key`."""
+    quoted = "'" + sql.replace("'", "''") + "'"
+    return (
+        f"DO $once$ BEGIN IF NOT EXISTS (SELECT 1 FROM applied_once WHERE key = '{key}') "
+        f"THEN EXECUTE {quoted}; END IF; END $once$"
+    )
 
 
 TENANT_GUC = "app.tenant_id"
@@ -470,6 +503,41 @@ SCHEMA.extend(
 SCHEMA.extend(
     (f"{FORCE_BAND + i:04d}_{t}_force", _force_sql(t)) for i, t in enumerate(TENANT_TABLES)
 )
+ACTOR_CHECKED_TABLES: tuple[str, ...] = ("jobs",)
+"""The tenant tables whose inserts and updates record no audit event and still need an actor: the
+queue of work, which no person owns. A delete is recorded, because it destroys what the row held.
+The request and the rows the work writes are recorded too."""
+
+ACTOR_CHECKED_WRITES: tuple[str, ...] = ("insert", "update")
+"""Each write of a table of `ACTOR_CHECKED_TABLES` that records no audit event."""
+
+AUDIT_HANDED_TO_ACTOR_CHECK = frozenset(
+    f"{AUDIT_BAND + TENANT_TABLES.index(table):04d}_{table}_audit" for table in ACTOR_CHECKED_TABLES
+)
+"""The entries that gave each table of `ACTOR_CHECKED_TABLES` its audit triggers. Each runs once,
+so that no later migrate gives a table back the triggers that its actor entry removed."""
+
+
+def actor_check_sql(table: str) -> str:
+    """Replace the audit triggers of `ACTOR_CHECKED_WRITES` on `table` with triggers that run
+    `require_actor`."""
+    switches = "".join(
+        "  IF NOT EXISTS (SELECT 1 FROM pg_trigger\n"
+        f"                 WHERE tgrelid = '{table}'::regclass\n"
+        f"                   AND tgname = '{table}_actor_{write}') THEN\n"
+        f"    CREATE TRIGGER {table}_actor_{write} AFTER {write.upper()} ON {table}\n"
+        "      FOR EACH STATEMENT EXECUTE FUNCTION require_actor();\n"
+        "  END IF;\n"
+        "  IF EXISTS (SELECT 1 FROM pg_trigger\n"
+        f"             WHERE tgrelid = '{table}'::regclass\n"
+        f"               AND tgname = '{table}_audit_{write}') THEN\n"
+        f"    DROP TRIGGER {table}_audit_{write} ON {table};\n"
+        "  END IF;\n"
+        for write in ACTOR_CHECKED_WRITES
+    )
+    return f"DO $app$\nBEGIN\n{switches}END\n$app$"
+
+
 SCHEMA.extend(
     (f"{AUDIT_BAND + i:04d}_{t}_audit", audit_sql(t))
     for i, t in enumerate(TENANT_TABLES)
@@ -545,3 +613,5 @@ SCHEMA.extend(
     ]
 )
 """The repairs, keyed above the policies so the list stays in the order it is applied."""
+
+SCHEMA.extend((f"0250_{t}_actor_check", actor_check_sql(t)) for t in ACTOR_CHECKED_TABLES)

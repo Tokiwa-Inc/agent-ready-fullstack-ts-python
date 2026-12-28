@@ -31,6 +31,13 @@ each store method records its own event holds only for the stores that remember 
   `make migrate`. `test_every_tenant_table_but_the_audit_events_carries_its_triggers` holds this
   on Postgres, and `test_every_tenant_table_but_the_audit_events_is_audited_once_it_is_forced`
   holds the order without one.
+- **An insert or update of the job queue records no row event.** `jobs` is in
+  `ACTOR_CHECKED_TABLES`: `require_actor` refuses the write with no actor and records nothing. No
+  person owns a row of the queue, and these events hid the changes that a reviewer looks for. A
+  delete is recorded, because it destroys what the row held. The request that asks for a job is recorded,
+  and so is each row the job writes. A project adds a table there only when no person and no
+  customer owns its rows. `test_each_table_carries_its_audit_and_version_triggers_and_no_other`
+  and `test_a_job_write_with_no_actor_is_refused` hold this.
 - **A row event is recorded in the transaction that wrote the rows.** When it cannot be recorded,
   the write fails and changes nothing.
   `test_a_write_whose_event_cannot_be_recorded_changes_nothing` holds this.

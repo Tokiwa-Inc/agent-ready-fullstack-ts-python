@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from app.audit_events import acting_as
 from app.identity.shared import Actor
 from app.main import create_app
+from app.models.tasks import CreateTaskBody
 from app.store import Checked
 from app.store.budget import Draws
 from app.store.ddl import ACTING_GUCS, TENANT_GUC
@@ -94,7 +95,7 @@ async def _assert_tenant_jobs(
         assert {str(row["id"]) for row in rows} == expected_ids
         assert {str(row["tenant_id"]) for row in rows} == {tenant}
     events = await every_event(pooled_database.audit_events(tenant))
-    assert len(events) == 3
+    assert [event.resource_type for event in events] == ["tasks"] * 3
 
 
 async def _assert_unscoped_session_clean(pooled_database: PostgresDatabase, schema: str) -> None:
@@ -117,6 +118,7 @@ async def test_concurrent_multiplexed_store_operations_keep_tenants_isolated(
         tenant = TENANTS[idx % len(TENANTS)]
         with acting_as(SUITE_ACTOR):
             job = await pooled_database.jobs(tenant).ask("work", {"task": idx})
+            _ = await pooled_database.store(tenant).create(CreateTaskBody(title=f"task {idx}"))
         created_by_tenant[tenant].add(job.id)
         async with pooled_database.reading(tenant) as conn:
             info = await conn.fetchrow("SELECT pg_backend_pid() AS pid, current_user AS role")
