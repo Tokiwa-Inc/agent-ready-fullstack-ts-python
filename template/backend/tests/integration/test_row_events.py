@@ -1,4 +1,5 @@
-"""The row event: every write to a tenant table records one, in the transaction that wrote it.
+"""The row event: a write to a tenant table records one, in the transaction that wrote it, unless
+`ACTOR_CHECKED_TABLES` names the table and the write.
 
 Postgres keeps this with `audit_row_change` and a trigger on every table in `TENANT_TABLES` but
 `UNAUDITED_TABLES`. The in-memory substrate keeps none of it. Every test here writes `tasks` as
