@@ -1796,7 +1796,7 @@ What to expect, because it is not all free:
     can now draw that part. Render it with the provider.
   - Your own `setup` file needs the two lines: `answerOneAtATime()` after `server.listen`, and the
     `answersOnTheWay()` assertion after each test.
-- **From 0.167.0 a test gives no deadline to work that must succeed.** A loaded machine passed
+- **From 0.168.0 a test gives no deadline to work that must succeed.** A loaded machine passed
   such a deadline while the work still moved. `timeout` in `backend/pyproject.toml` is the one
   hang guard. This is a major change, and it is a minor while the version starts with `0.`. After
   the update:
