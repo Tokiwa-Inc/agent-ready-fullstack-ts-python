@@ -1,14 +1,27 @@
 #!/usr/bin/env node
 import { existsSync, readFileSync } from "node:fs";
+import { CLOCK_READS } from "./clock-reads.mjs";
 import { count, fail, ordering, sourceFiles } from "./gate.mjs";
 import { lineOf, regions, withoutStringsAndComments } from "./scan.mjs";
 import * as debt from "./seams.debt.mjs";
 
 const SOURCE = /\.(?:ts|tsx|mts|cts|mjs|js|jsx)$/;
 const SPECS = "e2e";
+const TESTS = "tests";
 const MOCKS = "src/mocks";
 const CLOCK = "src/mocks/mock-clock.ts";
 const DEBT_MODULE = "devtools/seams.debt.mjs";
+const CLOCK_READS_MODULE = "devtools/clock-reads.mjs";
+const TEMPLATE_CLOCK_READS = [
+  "e2e/browser-frames.ts",
+  "e2e/browser.spec.ts",
+  "tests/api/read-budget.test.ts",
+  "tests/api/read-cancellation.test.ts",
+  "tests/event-reads.ts",
+  "tests/first-draw.tsx",
+  "tests/first-draws.test.tsx",
+];
+const ELAPSED = /\b(?:performance\.now|process\.(?:hrtime|cpuUsage))\b/g;
 const SPEC_FILE = /\.spec\.[cm]?[jt]sx?$/;
 const DIRECT_PLAYWRIGHT =
   /(?:^|[;\n])[ \t]*(?:import|export)\b((?:\{[^}]*\}|[^;"'`{}])+)\bfrom\s*(["'])@playwright\/test\2/g;
@@ -29,7 +42,9 @@ function argumentOf(rest) {
 
 const USAGE = `usage: node devtools/seams.mjs
 
-Reads ${SPECS}/ and ${MOCKS}/ under the working directory. A spec imports test
+Reads ${SPECS}/, ${TESTS}/ and ${MOCKS}/ under the working directory. A spec or a
+test reads performance.now, process.hrtime or process.cpuUsage only in a file
+that the gate or ${CLOCK_READS_MODULE} names. A spec imports test
 and expect from e2e/browser.ts or e2e/signed-in.ts, changes a mock answer and
 moves mock time through e2e/mock.ts, and records pending direct Playwright test
 debt in ${DEBT_MODULE}. The mock layer reads and waits on time only
@@ -63,6 +78,26 @@ const RULES = [
     said: "reads or waits on the wall clock, which no test holds",
   },
 ];
+
+function projectClockReads() {
+  if (!(Array.isArray(CLOCK_READS) && CLOCK_READS.every((entry) => typeof entry === "string"))) {
+    fail(`${CLOCK_READS_MODULE} must export CLOCK_READS as an array of strings.`);
+  }
+  return CLOCK_READS;
+}
+
+function clockReadHits(file, code, named) {
+  const holds = file.startsWith(`${SPECS}/`) || file.startsWith(`${TESTS}/`);
+  const hits = holds ? [...code.matchAll(ELAPSED)] : [];
+  if (hits.length === 0) return [];
+  named.add(file);
+  if (TEMPLATE_CLOCK_READS.includes(file) || projectClockReads().includes(file)) return [];
+  return hits.map((match) => ({
+    file,
+    line: lineOf(code, match.index),
+    said: "times a step on a clock, so a verdict on it moves with the machine and its load",
+  }));
+}
 
 function directPlaywrightSpecs() {
   const specs = debt.DIRECT_PLAYWRIGHT_SPECS;
@@ -188,7 +223,16 @@ function reportFindings(found) {
       "with an assertion such as toHaveText or with expect.poll, changes a mock answer with\n" +
       "mockChanges or mockChangesFromTheStart from e2e/mock.ts, and moves mock time\n" +
       `with mockTimePasses. The mock layer reads time with mockNow and waits with\n` +
-      `mockAfter from ${CLOCK}, which every test holds.\n`,
+      `mockAfter from ${CLOCK}, which every test holds. A spec or a test asserts\n` +
+      "what happened and not how long it took. A read of a clock that decides no\n" +
+      `verdict is named in ${CLOCK_READS_MODULE}.\n`,
+  );
+}
+
+function reportStaleClockReads(stale) {
+  process.stderr.write(
+    `\nFAIL: remove these from CLOCK_READS in ${CLOCK_READS_MODULE}: ${stale.join(", ")}.\n` +
+      "Each one reads no clock, or is gone.\n",
   );
 }
 
@@ -207,12 +251,12 @@ if (process.argv.length > 2) {
   }
   fail(`seams takes no arguments\n\n${USAGE}`);
 }
-for (const folder of [SPECS, MOCKS]) {
+for (const folder of [SPECS, TESTS, MOCKS]) {
   if (!existsSync(folder)) fail(`${folder}/ does not exist under ${process.cwd()}`);
 }
 
 const allowedDirectSpecs = directPlaywrightSpecs();
-const files = sourceFiles([SPECS, MOCKS], {
+const files = sourceFiles([SPECS, TESTS, MOCKS], {
   matches: (name) => SOURCE.test(name),
   skipped: () => false,
 }).map((file) => file.replaceAll("\\", "/"));
@@ -220,6 +264,7 @@ const scannedSpecs = new Set(
   files.filter((file) => file.startsWith(`${SPECS}/`) && SPEC_FILE.test(file)),
 );
 const directSpecFiles = new Set();
+const clockReadFiles = new Set();
 
 const found = files.flatMap((file) => {
   const text = readFileSync(file, "utf8");
@@ -229,6 +274,7 @@ const found = files.flatMap((file) => {
       .filter((match) => inCode(text, rule, match))
       .map((match) => ({ file, line: lineOf(code, match.index), said: rule.said })),
   );
+  ruleHits.push(...clockReadHits(file, code, clockReadFiles));
   if (!scannedSpecs.has(file)) return ruleHits;
   const directHits = directPlaywrightTestImports(file, text, code);
   if (directHits.length === 0) return ruleHits;
@@ -237,8 +283,10 @@ const found = files.flatMap((file) => {
 });
 
 const stale = staleDebt(allowedDirectSpecs, scannedSpecs, directSpecFiles);
+const staleReads = projectClockReads().filter((entry) => !clockReadFiles.has(entry));
 if (found.length > 0) reportFindings(found);
 if (stale.length > 0) reportStaleDebt(stale);
-if (found.length > 0 || stale.length > 0) process.exit(1);
+if (staleReads.length > 0) reportStaleClockReads(staleReads);
+if (found.length > 0 || stale.length > 0 || staleReads.length > 0) process.exit(1);
 
 process.stdout.write(`seams: ${count(files.length, "file")}, none past the seams.\n`);

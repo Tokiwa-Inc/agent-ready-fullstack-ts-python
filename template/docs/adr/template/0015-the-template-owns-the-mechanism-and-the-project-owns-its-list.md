@@ -41,6 +41,8 @@ and the bullet on `identity_stub` below says why.
 | `app/log_lines.py`: its own log lines | `app/log.py`: the format, the request line, the template's lines |
 | `app/jobs.py`: its kinds of job, and the handler of each | `app/store/jobs.py`, `app/store/pg_jobs.py`, `app/worker.py` |
 | `app/job_retention.py`: how long the jobs that ended stay | `app/store/jobs.py`: `Retention`; `app/worker.py` |
+| `devtools/clock_reads.py`: the functions of its tests that read a clock | `tests/test_clock_reads.py` |
+| `frontend/devtools/clock-reads.mjs`: the specs and tests that read a clock | `frontend/devtools/seams.mjs` |
 | `frontend/e2e/signed-in.ts`: how its live specs sign in | `frontend/e2e/browser.ts`: the runtime-error fixture and `allowClientErrors`; `frontend/e2e/runtime-errors.ts`: the matcher and count rules |
 | `frontend/devtools/seams.debt.mjs`: specs that still import `test` from `@playwright/test` | `frontend/devtools/seams.mjs`: the seams check and stale-debt check ([0044](0044-every-end-to-end-spec-runs-through-the-runtime-error-fixture.md)) |
 | `frontend/tests/read-budgets.ts`: its screens' read budgets, and its streams | `frontend/tests/first-draw.tsx`: `ReadBudget`, `readsOf`, `screens` |

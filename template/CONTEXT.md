@@ -536,9 +536,17 @@ Every committer runs it, an agent that commits through an API included.
 `make test-contract` runs it. The same suite against the mock handlers is a frontend test.
 
 **Reference core**: one core of a Cloud Build `E2_HIGHCPU_32` machine.
-`backend/devtools/reference_core.py` names it. The time limit of a commit-gate test and
-`HELD_SECONDS` in `backend/tests/event_loop.py` are on the reference core.
+`backend/devtools/reference_core.py` names it. The time limit of a commit-gate test is on the
+reference core.
 _Avoid_: reference machine.
+
+**Step work**: the calls and loop turns that one step of an event loop runs. The tests fail a step
+past `HELD_WORK` in `backend/tests/event_loop.py`. It does not depend on the machine or its load.
+_Avoid_: step cost, step budget.
+
+**Gross hold**: a step that uses more than `HELD_SECONDS` of CPU. It is far past what load or a
+slow machine makes of a step that passes, so the tests fail it.
+_Avoid_: slow step (a step that waits is slow and holds nothing).
 
 **Full suite**: `make suite`, run by CI or a release caller.
 It runs the full default gate and the frontend build. It does not include opt-in tiers.

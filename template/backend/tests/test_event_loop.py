@@ -1,4 +1,4 @@
-"""The limit on this machine is `HELD_SECONDS` scaled by how fast it runs a fixed workload, and
+"""A garbage collection that runs while a thread first reads what it ran raises nothing, and
 blocking subprocess calls on a running event loop are refused."""
 
 import asyncio
@@ -11,25 +11,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from devtools.reference_core import REFERENCE_WORKLOAD_SECONDS
-from tests.event_loop import (
-    HELD_SECONDS,
-    BlockingSubprocessOnEventLoop,
-    StepLimit,
-    refuse_blocking_subprocess,
-)
-
-
-def test_the_limit_on_the_reference_core_is_held_seconds() -> None:
-    assert StepLimit(REFERENCE_WORKLOAD_SECONDS).seconds == HELD_SECONDS
-
-
-def test_the_limit_on_a_faster_machine_comes_to_held_seconds_on_the_reference_core() -> None:
-    faster = StepLimit(REFERENCE_WORKLOAD_SECONDS / 4)
-
-    assert faster.seconds == pytest.approx(HELD_SECONDS / 4)
-    assert faster.on_the_reference_core(faster.seconds) == pytest.approx(HELD_SECONDS)
-
+from tests.event_loop import BlockingSubprocessOnEventLoop, refuse_blocking_subprocess
 
 COLLECTION_DURING_A_FIRST_READ = """
 import gc
@@ -38,7 +20,7 @@ import threading
 
 from tests.event_loop import StepLimit, _cpu_seconds_without_collections, measure_every_step
 
-measure_every_step(StepLimit(0.05))
+measure_every_step(StepLimit())
 raised = []
 sys.unraisablehook = lambda unraisable: raised.append(repr(unraisable.exc_value))
 
