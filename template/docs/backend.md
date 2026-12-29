@@ -109,7 +109,7 @@ backend/
   that `create_subprocess_exec` still spawns via `Popen` on the loop thread, so it yields between
   spawns and avoids waiting synchronously rather than eliminating `fork()`).
 - **A deployment reports a held event loop too.** While the app serves, the lifespan runs
-  `app/loop_watch.py`. A tick every `TICK_SECONDS` adds how late it ran to the
+  `app/loop_watch.py`. A tick every `TICK_EVERY_SECONDS` adds how late it ran to the
   `asyncio.event_loop.delay` histogram, in seconds, when telemetry is on. When the loop's
   thread uses more than `REPORTED_CPU_SECONDS` of CPU between two ticks, the WARNING line
   `event loop held` names `cpu_ms`, `late_ms`, `code.function.name` and `code.line.number`.

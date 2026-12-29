@@ -25,8 +25,8 @@ lives for one test: the test that stops it must be the test that started it. A r
 `docs/adr/template/0018`.
 
 **A test shortens no bound of the app.** A bound under the shipped one raises `ShortenedBound`,
-where it is built or, for a `*_WITHIN_SECONDS` or `*_BUDGET_SECONDS` constant, when the test
-ends. `tests/bounds.py` says how a test ends a wait instead.
+where it is built or, for a constant, when the test ends. `tests/bounds.py` says which constants
+bound a wait, and how a test ends a wait instead.
 
 **A share of an app lasts for one test.** After every fixture of a test is torn down,
 `take_back` ends each share that `tests.routed.routed` made with it, and raises
@@ -254,7 +254,8 @@ def pytest_runtest_call() -> Generator[None, object, object]:
     result = yield
     if shorter := changed_constants(SHIPPED_CONSTANTS):
         raise ShortenedBound(
-            f"{'; '.join(shorter)}. End the wait under test with tests.bounds.watched_bounds."
+            f"{'; '.join(shorter)}. End the wait under test with tests.bounds.watched_bounds. A "
+            f"period says EVERY in its name, and a delay before the next try says PAUSE."
         )
     return result
 

@@ -1,11 +1,11 @@
 """A held event loop, reported in every deployment.
 
-A tick on the event loop every `TICK_SECONDS` hands how late it ran to the recorder it was given.
-When the loop's thread used more than `REPORTED_CPU_SECONDS` of CPU between two ticks,
+A tick on the event loop every `TICK_EVERY_SECONDS` hands how late it ran to the recorder it was
+given. When the loop's thread used more than `REPORTED_CPU_SECONDS` of CPU between two ticks,
 `log.loop_held` names that CPU time, how late the tick ran, and where the loop was: the innermost
 frame of this project's own code, or the innermost frame when none is. A thread beside the loop
-looks every `LOOK_SECONDS` once a tick is overdue by `TICK_SECONDS`. A hold it did not see, and
-a hold in code that keeps the interpreter lock, names no frame.
+looks every `LOOK_EVERY_SECONDS` once a tick is overdue by `TICK_EVERY_SECONDS`. A hold it did not
+see, and a hold in code that keeps the interpreter lock, names no frame.
 
 A step that waits uses no CPU and is not reported, as in `tests/event_loop.py`. A process that its
 platform throttles between requests runs the tick late while nothing holds the loop: the delay
@@ -24,13 +24,13 @@ from typing import Final, Self, final
 
 from app import log
 
-TICK_SECONDS: Final = 0.1
+TICK_EVERY_SECONDS: Final = 0.1
 """How often the tick runs, and how often the thread beside the loop looks at it."""
 
 REPORTED_CPU_SECONDS: Final = 0.25
 """The CPU time the loop's thread may use between two ticks before `log.loop_held` names it."""
 
-LOOK_SECONDS: Final = TICK_SECONDS / 4
+LOOK_EVERY_SECONDS: Final = TICK_EVERY_SECONDS / 4
 """How often the thread beside the loop looks whether a tick is overdue."""
 
 OWN_CODE: Final = f"{Path(__file__).resolve().parents[1]}{os.sep}"
@@ -73,8 +73,8 @@ class LoopWatch:
         self._beside.join()
 
     def _next(self, now: float, cpu: float) -> None:
-        self._due, self._cpu = now + TICK_SECONDS, cpu
-        self._tick = self._loop.call_later(TICK_SECONDS, self._ticked)
+        self._due, self._cpu = now + TICK_EVERY_SECONDS, cpu
+        self._tick = self._loop.call_later(TICK_EVERY_SECONDS, self._ticked)
 
     def _ticked(self) -> None:
         now, cpu = time.monotonic(), time.thread_time()
@@ -89,10 +89,10 @@ class LoopWatch:
         self._next(now, cpu)
 
     def _look(self) -> None:
-        while not self._stopped.wait(LOOK_SECONDS):
+        while not self._stopped.wait(LOOK_EVERY_SECONDS):
             due = self._due
             seen = self._seen
-            if time.monotonic() - due > TICK_SECONDS and (seen is None or seen[0] != due):
+            if time.monotonic() - due > TICK_EVERY_SECONDS and (seen is None or seen[0] != due):
                 frame = _own(sys._current_frames()[self._thread])
                 self._seen = (due, qualified(frame), frame.f_lineno)
 
