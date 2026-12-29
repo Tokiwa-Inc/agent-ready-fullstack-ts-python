@@ -13,6 +13,7 @@ from typing import Any, Final
 from uuid import uuid4
 
 import pytest
+from anyio import CancelScope
 
 from app import log, units
 from app.audit_events import acting_as
@@ -743,3 +744,44 @@ async def test_each_query_of_a_block_reaches_postgres_commented_with_its_holder(
         query.startswith(("BEGIN", "SELECT set_config(", "COMMIT", "SELECT array_remove("))
         for query in bookkeeping
     ), sent
+
+
+@asynccontextmanager
+async def a_savepoint(database: PostgresDatabase) -> AsyncGenerator[Any]:
+    async with database.scoped(TENANT) as conn, conn.transaction():
+        yield conn
+
+
+@asynccontextmanager
+async def a_request_snapshot(database: PostgresDatabase) -> AsyncGenerator[Any]:
+    async with a_unit("GET /events"), database.reading(TENANT) as conn:
+        yield conn
+
+
+async def left_during_a_statement(block: AbstractAsyncContextManager[Any]) -> bool:
+    """Whether a cancel scope that is cancelled while a statement of `block` waits for its answer
+    catches the cancel, as Starlette cancels the stream of a client that leaves."""
+    with CancelScope() as leaving:
+        async with block as conn:
+            _ = asyncio.get_running_loop().call_soon(leaving.cancel)
+            await conn.fetchval("SELECT 1")
+    return leaving.cancelled_caught
+
+
+BLOCKS: dict[str, Callable[[PostgresDatabase], AbstractAsyncContextManager[Any]]] = {
+    "write": lambda database: database.scoped(TENANT),
+    "read": lambda database: database.reading(TENANT),
+    "unscoped": lambda database: database.unscoped(),
+    "savepoint": a_savepoint,
+    "request_snapshot": a_request_snapshot,
+}
+
+
+@pytest.mark.parametrize("block", BLOCKS.values(), ids=BLOCKS)
+async def test_a_cancelled_block_ends_its_transaction_before_its_connection_goes_back(
+    one_connection: PostgresDatabase,
+    block: Callable[[PostgresDatabase], AbstractAsyncContextManager[Any]],
+) -> None:
+    left = await left_during_a_statement(block(one_connection))
+
+    assert (left, one_connection.connections().used) == (True, 0)
