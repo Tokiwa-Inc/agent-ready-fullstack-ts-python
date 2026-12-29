@@ -61,7 +61,6 @@ RENEWED: Final = Leases(renewal=0.2, retry=0.01)
 LONG: Final = Leases(lease=60.0, renewal=20.0, retry=0.01)
 """A lease that outlasts any test."""
 
-WITHIN: Final = 15.0
 """The longest a test waits for a job to end."""
 
 STARTED: Final[dict[str, asyncio.Event]] = {}
@@ -151,20 +150,18 @@ async def end_lease(provisioned: Provisioned, id: str) -> None:
 
 
 async def ended(database: PostgresDatabase, id: str) -> Job:
-    """The job `id` once it is not pending. Fails the test after `WITHIN`."""
-    async with asyncio.timeout(WITHIN):
-        while True:
-            job = await database.jobs(SENTINEL_TENANT).read(id)
-            assert job is not None
-            if job.state != "pending":
-                return job
-            await elapse(0.05)
+    """The job `id` once it is not pending."""
+    while True:
+        job = await database.jobs(SENTINEL_TENANT).read(id)
+        assert job is not None
+        if job.state != "pending":
+            return job
+        await elapse(0.05)
 
 
 async def until(condition: Callable[[], Awaitable[bool]]) -> None:
-    async with asyncio.timeout(WITHIN):
-        while not await condition():
-            await elapse(0.02)
+    while not await condition():
+        await elapse(0.02)
 
 
 async def test_an_attempt_whose_lease_ended_writes_nothing_after_another_worker_claims_the_job(
@@ -447,7 +444,7 @@ async def test_a_job_that_failed_is_tried_again_once_its_delay_has_passed(
         await _stopped(working)
 
     assert job.state == "done"
-    assert delayed.retry_in(1) <= waited < WITHIN
+    assert delayed.retry_in(1) <= waited
 
 
 async def test_a_job_that_is_ready_again_after_its_claim_takes_no_ask_once_per_its_key(
@@ -963,7 +960,7 @@ async def _run_and_stop(
         with watched_bounds() as bounds:
             bounds.at_once(STOPS.drain)
             stop.set()
-            await asyncio.wait_for(worker, timeout=WITHIN)
+            await worker
     finally:
         if not worker.done():
             _ = worker.cancel()
@@ -1070,7 +1067,7 @@ async def test_a_worker_stopped_by_sigterm_returns_its_in_flight_claim(
         asked = await database.jobs(SENTINEL_TENANT).ask(A_KIND, {})
         await until(claimed)
         worker.send_signal(signal.SIGTERM)
-        returncode = await asyncio.wait_for(worker.wait(), timeout=WITHIN)
+        returncode = await worker.wait()
         row = await _claim_row(provisioned, asked.id)
     finally:
         if worker.returncode is None:

@@ -178,6 +178,7 @@ _skip_if_exists:
   - backend/app/job_retention.py
   - backend/app/jobs.py
   - backend/app/locations.py
+  - backend/devtools/deadlines.py
   - devtools/contract-test.env
   - frontend/src/app-providers.tsx
   - frontend/devtools/conformance.rules.mjs

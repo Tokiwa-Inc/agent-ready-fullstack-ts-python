@@ -223,13 +223,12 @@ async def _terminate_template_backends(conn: Any, database: str) -> None:
         "WHERE datname = $1 AND pid <> pg_backend_pid()",
         database,
     )
-    async with asyncio.timeout(5):
-        while await conn.fetchval(
-            "SELECT EXISTS (SELECT 1 FROM pg_stat_activity "
-            "WHERE datname = $1 AND pid <> pg_backend_pid())",
-            database,
-        ):
-            await elapse(0.01)
+    while await conn.fetchval(
+        "SELECT EXISTS (SELECT 1 FROM pg_stat_activity "
+        "WHERE datname = $1 AND pid <> pg_backend_pid())",
+        database,
+    ):
+        await elapse(0.01)
 
 
 async def _seed_template(admin_dsn: str, database: str, schema: str) -> Provisioned:

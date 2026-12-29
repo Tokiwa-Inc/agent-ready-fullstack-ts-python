@@ -12,10 +12,10 @@ def test_a_passed_tree_does_not_wait_for_another_gate(tmp_path: Path) -> None:
     with running(command, clone, subprocess.PIPE) as holder:
         assert line_from(holder.stdout) == "held\n"
         with running(["sh", "devtools/gate.sh"], clone) as repeated:
-            _, error = repeated.communicate(timeout=10)
+            _, error = repeated.communicate()
             assert repeated.returncode == 0, error
             assert "already passed the commit gate" in error
-        holder.communicate(input="continue\n", timeout=30)
+        holder.communicate(input="continue\n")
     assert times_the_gate_ran(clone) == 1
 
 
@@ -25,8 +25,8 @@ def test_a_waiter_reuses_the_pass_written_by_the_holder(tmp_path: Path) -> None:
         assert line_from(first.stdout) == "running\n"
         with running(["sh", "devtools/gate.sh"], clone) as second:
             assert "waiting for the gate" in line_from(second.stderr)
-            _, first_error = first.communicate(input="continue\n", timeout=30)
-            _, second_error = second.communicate(timeout=30)
+            _, first_error = first.communicate(input="continue\n")
+            _, second_error = second.communicate()
     assert first.returncode == 0, first_error
     assert second.returncode == 0, second_error
     assert "already passed the commit gate" in second_error
@@ -41,8 +41,8 @@ def test_the_pass_names_the_tree_read_after_the_wait(tmp_path: Path) -> None:
         with running(["sh", "devtools/gate.sh"], clone) as waiter:
             assert "waiting for the gate" in line_from(waiter.stderr)
             (clone / "kept.txt").write_text("edited while waiting\n", encoding="utf-8")
-            holder.communicate(input="continue\n", timeout=30)
-            _, error = waiter.communicate(timeout=30)
+            holder.communicate(input="continue\n")
+            _, error = waiter.communicate()
     assert waiter.returncode == 0, error
     again = run_the_gate(clone)
     assert again.returncode == 0, again.stderr

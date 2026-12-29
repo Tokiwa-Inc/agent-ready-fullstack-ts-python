@@ -78,7 +78,7 @@ async def sized(provisioned: Provisioned) -> AsyncIterator[Sized]:
     finally:
         async with asyncio.TaskGroup() as group:
             for one in opened:
-                _ = group.create_task(asyncio.wait_for(one.close(), timeout=5))
+                _ = group.create_task(one.close())
 
 
 @pytest.fixture
@@ -139,7 +139,7 @@ async def test_a_transaction_ended_by_postgres_while_the_loop_was_busy_gives_its
                 await conn.execute("SELECT 1")
 
     async def busy() -> None:
-        await asyncio.wait_for(begun.wait(), timeout=5)
+        await begun.wait()
         hold_the_event_loop(1)
 
     async with asyncio.TaskGroup() as group:

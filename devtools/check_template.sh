@@ -1164,7 +1164,8 @@ need_only f docs/adr/template \
     0043-the-release-step-runs-each-entry-once.md \
     0044-every-end-to-end-spec-runs-through-the-runtime-error-fixture.md \
     0045-a-check-fetches-nothing.md \
-    0046-a-test-ends-a-bound-and-never-shortens-it.md
+    0046-a-test-ends-a-bound-and-never-shortens-it.md \
+    0048-a-test-gives-no-deadline-to-work-that-must-succeed.md
 
 echo "==> assert tenant isolation is wired, not just described"
 need_grep 'FORCE ROW LEVEL SECURITY' deploy/schema.sql "Under ENABLE alone, a table's owner bypasses its own policies and reads every row."

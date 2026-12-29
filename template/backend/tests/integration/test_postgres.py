@@ -72,9 +72,6 @@ async def forget(dsn: str, schema: str, key: str) -> None:
 GIVES_UP_AT_ONCE = MigrationBounds(attempt=0.05, lock_wait=SMALLEST_BOUND)
 """Bounds a test outlasts in about a second."""
 
-WITHIN = 30.0
-"""How long a test of a lock wait may take before it fails rather than hangs."""
-
 
 def a_database(schema: str) -> Any:
     from app.store.pg import PostgresDatabase
@@ -254,9 +251,8 @@ async def test_a_migration_stops_and_names_a_reader_of_another_role_that_keeps_i
         await reader.execute("BEGIN")
         await reader.execute(f'SELECT count(*) FROM "{provisioned.schema}".tasks')
 
-        async with asyncio.timeout(WITHIN):
-            with pytest.raises(LockNotGrantedError, match="_tasks_") as stopped:
-                await apply_schema(provisioned.admin_dsn, provisioned.schema, GIVES_UP_AT_ONCE)
+        with pytest.raises(LockNotGrantedError, match="_tasks_") as stopped:
+            await apply_schema(provisioned.admin_dsn, provisioned.schema, GIVES_UP_AT_ONCE)
 
         message = str(stopped.value)
         assert f"pid {reader.get_server_pid()}, role {provisioned.app}," in message
@@ -276,7 +272,7 @@ async def test_a_migration_waits_out_a_reader_that_ends_inside_the_bound() -> No
     try:
         await reader.execute("BEGIN")
         await reader.execute(f'SELECT count(*) FROM "{schema}".tasks')
-        async with asyncio.timeout(WITHIN), asyncio.TaskGroup() as group:
+        async with asyncio.TaskGroup() as group:
             migration = group.create_task(
                 apply_schema(
                     postgres_dsn(), schema, MigrationBounds(attempt=0.05, longest_pause=0.1)
@@ -298,9 +294,8 @@ async def test_a_migration_stops_and_names_another_migration_that_keeps_the_lock
     try:
         await other.execute("SELECT pg_advisory_lock($1)", migration_lock(schema))
 
-        async with asyncio.timeout(WITHIN):
-            with pytest.raises(LockNotGrantedError, match="the migration lock") as stopped:
-                await apply_schema(postgres_dsn(), schema, GIVES_UP_AT_ONCE)
+        with pytest.raises(LockNotGrantedError, match="the migration lock") as stopped:
+            await apply_schema(postgres_dsn(), schema, GIVES_UP_AT_ONCE)
 
         assert f"pid {other.get_server_pid()}," in str(stopped.value)
         assert "idle, transaction since none" in str(stopped.value)

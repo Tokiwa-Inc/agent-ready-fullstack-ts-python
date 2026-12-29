@@ -1796,6 +1796,15 @@ What to expect, because it is not all free:
     can now draw that part. Render it with the provider.
   - Your own `setup` file needs the two lines: `answerOneAtATime()` after `server.listen`, and the
     `answersOnTheWay()` assertion after each test.
+- **From 0.167.0 a test gives no deadline to work that must succeed.** A loaded machine passed
+  such a deadline while the work still moved. `timeout` in `backend/pyproject.toml` is the one
+  hang guard. This is a major change, and it is a minor while the version starts with `0.`. After
+  the update:
+  - `tests/test_deadlines.py` names each deadline of a test of yours. Delete it, and wait for
+    what the test needs. Name one that must stay in `backend/devtools/deadlines.py`.
+  - A test of yours that runs longer than 600 s now fails. Set `--timeout` for that run.
+  [adr/template/0048](adr/template/0048-a-test-gives-no-deadline-to-work-that-must-succeed.md)
+  says why.
 
 **If you deleted an entry from `ddl.py`, read this before updating.** Deleting one used to be
 silent. It is not any more: every database that applied that entry reports a key your build no

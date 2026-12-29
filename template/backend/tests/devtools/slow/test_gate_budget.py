@@ -70,7 +70,7 @@ def watched(tmp_path: Path, command: str, path: str = "/usr/bin:/bin") -> str:
         start_new_session=True,
     )
     try:
-        assert watcher.wait(timeout=60) == 0
+        assert watcher.wait() == 0
     finally:
         if watcher.poll() is None:
             os.killpg(watcher.pid, signal.SIGKILL)
