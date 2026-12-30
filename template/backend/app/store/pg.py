@@ -45,6 +45,8 @@ from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from typing import Any, Final, Literal
 from uuid import UUID, uuid4
 
+from anyio import CancelScope
+
 from app import log, units
 from app.audit_events import (
     AuditEventPage,
@@ -620,9 +622,12 @@ class Pool:
         pooled: bool,
         for_pool: bool = False,
     ) -> dict[str, Any]:
+        from app.store.finishing import FinishingConnection
+
         options: dict[str, Any] = {
             "timeout": self._timeouts.connect,
             "command_timeout": self._timeouts.answer,
+            "connection_class": FinishingConnection,
         }
         if password is not None:
             options["password"] = password
@@ -748,7 +753,8 @@ class Pool:
             if _ended_but_still_lent(conn):
                 conn.terminate()
             else:
-                await lent_by.release(conn, timeout=self._timeouts.answer)
+                with CancelScope(shield=True):
+                    await lent_by.release(conn, timeout=self._timeouts.answer)
         finally:
             holder.releasing = False
             holder.released = time.monotonic()
