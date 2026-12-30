@@ -106,13 +106,13 @@ ordinary invalidation in an ordinary callback. Only the running cycle shows it.
 - **A wait the server asks for holds every request.** `request` reads `Retry-After` on each
   refusal, as a number of seconds or as an HTTP date in any of the three forms RFC 9110 names:
   IMF-fixdate, RFC 850 and asctime. `src/api/http-date.ts` refuses a date that names no moment,
-  such as 32 January. The server's clock writes such a date, so `request` counts the wait from
-  the response's own `Date`, never from the browser's clock. After a `429` or a `503`, until the
-  wait ends, `request` refuses every request to the API itself with `Held`, an `ApiError` that carries the server's status and no
-  request id. It sends nothing. A later refusal with a shorter wait keeps the longer one. A
-  `Retry-After` in any other form, or a dated one in a response with no HTTP `Date`, fails as an
-  `ApiError` with the refusal's own sentence and status, and holds nothing. A client event is sent during the wait, because
-  `POST /client-events` is not admitted.
+  such as 32 January. The server's clock writes such a date, so `request` counts the wait from the
+  response's own `Date`, never from the browser's clock. After a `429` or a `503`, until the wait
+  ends, `request` refuses every request to the API itself with `Held`, an `ApiError` that carries
+  the server's status and no request id. It sends nothing. A later refusal with a shorter wait
+  keeps the longer one. A `Retry-After` in any other form, or a dated one in a response with no
+  HTTP `Date`, fails as an `ApiError` with the refusal's own sentence and status, and holds
+  nothing. A client event is sent during the wait, because `POST /client-events` is not admitted.
 - **`devtools/check_template.sh` holds the stop to its purpose.** It adds two cycles to
   `TaskList`: a read that starts again each time its own answer arrives, and a mutation that
   starts each time the answer arrives and invalidates it. It expects the read-budget test to
