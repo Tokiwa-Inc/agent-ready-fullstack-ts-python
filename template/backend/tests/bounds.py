@@ -9,15 +9,23 @@ shipped bound, or a longer one, and ends the one wait that it tests:
   end, or end the lease with a write.
 
 `refuse_shortened_bounds` raises `ShortenedBound` where a bound under the shipped one is built.
-`changed_constants` names each `*_WITHIN_SECONDS` and `*_BUDGET_SECONDS` constant that a test
-made shorter."""
+`changed_constants` names each constant bound that a test made shorter.
+
+A constant of the app bounds a wait when its name says a time (`SECONDS`, `S`, `MS`,
+`MILLISECONDS`, `WITHIN`, `TIMEOUT`, `AFTER` or `FOR`) and its value is a number, a
+`timedelta` or an `httpx.Timeout`. A name that says `EVERY` is a period, and a name that says
+`PAUSE` is a delay before the next try. No work fails when one of them ends, so a test can
+shorten it. A test can also set a bound to zero or less: no work ends within it, at any load."""
 
 import asyncio
+import re
 import sys
 from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager
+from datetime import timedelta
 from typing import Any, Final, final
 
+import httpx
 import pytest
 
 from app.read_limits import LIMITS
@@ -147,20 +155,19 @@ _BOUND_FIELDS: Final[tuple[tuple[type, object, tuple[str, ...]], ...]] = (
 )
 
 _NOTHING_ENDS_WITHIN: Final[Mapping[tuple[type, str], float]] = {
-    (Shutdown, "drain"): 0.0,
     (MigrationBounds, "lock_wait"): SMALLEST_BOUND,
 }
-"""The one shorter value a field can take: no work can end within it, so none must."""
+"""A field whose shortest value is above zero. No work ends within it, so none must."""
 
 
-def _refusing(built: type, shipped: object, fields: tuple[str, ...]) -> Callable[[object], None]:
-    checked: Callable[[object], None] = vars(built)["__post_init__"]
+def _refusing(built: type, shipped: object, fields: tuple[str, ...]) -> Callable[..., None]:
+    made: Callable[..., None] = vars(built)["__init__"]
 
-    def __post_init__(self: object) -> None:
-        checked(self)
+    def __init__(self: object, *args: Any, **kwargs: Any) -> None:
+        made(self, *args, **kwargs)
         for field in fields:
             value, least = getattr(self, field), getattr(shipped, field)
-            if value < least and value != _NOTHING_ENDS_WITHIN.get((built, field)):
+            if 0 < value < least and value != _NOTHING_ENDS_WITHIN.get((built, field)):
                 raise ShortenedBound(
                     f"{built.__name__}.{field} is {value} s here and ships as {least} s. Work "
                     f"that must succeed runs under it too, and a loaded machine does not finish "
@@ -168,7 +175,7 @@ def _refusing(built: type, shipped: object, fields: tuple[str, ...]) -> Callable
                     f"tests.bounds.watched_bounds."
                 )
 
-    return __post_init__
+    return __init__
 
 
 _REFUSAL: Final = pytest.MonkeyPatch()
@@ -178,28 +185,45 @@ def refuse_shortened_bounds() -> None:
     """Make each bound type of the product raise `ShortenedBound` for a value under the shipped
     one, for the rest of this process."""
     for built, shipped, fields in _BOUND_FIELDS:
-        _REFUSAL.setattr(built, "__post_init__", _refusing(built, shipped, fields))
+        _REFUSAL.setattr(built, "__init__", _refusing(built, shipped, fields))
 
 
-_CONSTANT_SUFFIXES: Final = ("_WITHIN_SECONDS", "_BUDGET_SECONDS")
+_SAYS_A_TIME: Final = re.compile(r"(^|_)(SECONDS|S|MS|MILLISECONDS|WITHIN|TIMEOUT|AFTER|FOR)(_|$)")
+_SAYS_NO_BOUND: Final = re.compile(r"(^|_)(EVERY|PAUSE)(_|$)")
+
+
+def _length(value: object) -> float | None:
+    """How long `value` is, in the unit that the name of its constant says, or `None` where it
+    is no length of time."""
+    if isinstance(value, timedelta):
+        return value.total_seconds()
+    if isinstance(value, httpx.Timeout):
+        phases = [seconds for seconds in value.as_dict().values() if seconds is not None]
+        return min(phases, default=None)
+    if isinstance(value, int | float) and not isinstance(value, bool):
+        return value
+    return None
 
 
 def bound_constants() -> dict[tuple[str, str], float]:
     """Each constant of a loaded module of the app that bounds a wait, by module and name."""
     return {
-        (name, constant): value
+        (name, constant): length
         for name, module in list(sys.modules.items())
         if name.split(".")[0] == "app"
-        for constant, value in vars(module).items()
-        if constant.endswith(_CONSTANT_SUFFIXES)
+        for constant, value in list(vars(module).items())
+        if constant.isupper()
+        and _SAYS_A_TIME.search(constant)
+        and not _SAYS_NO_BOUND.search(constant)
+        and (length := _length(value)) is not None
     }
 
 
 def changed_constants(shipped: Mapping[tuple[str, str], float]) -> list[str]:
-    """Each constant in `shipped` that is shorter now."""
+    """Each constant in `shipped` that is shorter now, and above zero."""
     now = bound_constants()
     return [
-        f"{module}.{constant} is {now[module, constant]} s here and ships as {value} s"
-        for (module, constant), value in shipped.items()
-        if now.get((module, constant), value) < value
+        f"{module}.{constant} is {now[module, constant]} here and ships as {length}"
+        for (module, constant), length in shipped.items()
+        if 0 < now.get((module, constant), length) < length
     ]

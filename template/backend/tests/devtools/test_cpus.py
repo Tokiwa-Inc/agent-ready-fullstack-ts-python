@@ -49,7 +49,6 @@ def test_a_cgroup_path_that_is_not_absolute_is_refused(tmp_path: Path):
         ["sh", str(CPUS), str(own_cgroup), str(tmp_path)],
         capture_output=True,
         text=True,
-        timeout=10,
     )
 
     assert counted.returncode != 0

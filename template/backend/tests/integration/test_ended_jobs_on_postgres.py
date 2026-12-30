@@ -23,7 +23,6 @@ A_KIND: Final = "a kind"
 ANOTHER_TENANT: Final = "another-tenant"
 LONG: Final = Leases(lease=60.0, renewal=20.0, retry=0.01)
 DAY: Final = 24 * 3600.0
-WITHIN: Final = 15.0
 
 
 async def ends_at_once(_tenant_id: str, _input: JsonObject) -> JsonObject:
@@ -229,9 +228,8 @@ async def test_a_worker_deletes_a_job_once_it_ended_past_keep(
         )
     )
     try:
-        async with asyncio.timeout(WITHIN):
-            while await database.jobs(SENTINEL_TENANT).read(asked.id) is not None:
-                await elapse(0.05)
+        while await database.jobs(SENTINEL_TENANT).read(asked.id) is not None:
+            await elapse(0.05)
     finally:
         _ = working.cancel()
         _ = await asyncio.wait([working])

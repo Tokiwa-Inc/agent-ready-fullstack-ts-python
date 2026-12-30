@@ -36,7 +36,7 @@ def running(
         finally:
             if process.poll() is None:
                 os.killpg(process.pid, signal.SIGKILL)
-            process.communicate(timeout=30)
+            process.communicate()
 
 
 def line_from(stream: IO[str] | None) -> str:

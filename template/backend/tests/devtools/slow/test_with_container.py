@@ -67,7 +67,6 @@ def run(
         capture_output=True,
         text=True,
         check=False,
-        timeout=60,
     )
 
 
@@ -161,7 +160,7 @@ def test_term_while_waiting_stops_the_runner_and_removes_the_container(tmp_path:
 
     waiting.send_signal(signal.SIGTERM)
 
-    assert waiting.wait(timeout=30) == 143
+    assert waiting.wait() == 143
     assert calls(state)[-1].startswith("rm -f observe-test-")
 
 

@@ -242,8 +242,7 @@ async def test_a_group_runs_its_concurrency_of_parts_at_once(
         most = max(most, running)
         if running == 2:
             two_at_once.set()
-        async with asyncio.timeout(5.0):
-            _ = await two_at_once.wait()
+        _ = await two_at_once.wait()
         await yield_now()
         running -= 1
         return {"most": most}

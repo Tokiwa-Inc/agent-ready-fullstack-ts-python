@@ -190,8 +190,7 @@ async def test_a_set_read_that_asks_a_loader_is_refused() -> None:
             return {key: await loader.load(doubled, key) for key in keys}
 
         with pytest.raises(RuntimeError, match="reads on the connection it is handed"):
-            async with asyncio.timeout(1):
-                _ = await loader.load(asks_again, 1)
+            _ = await loader.load(asks_again, 1)
 
 
 def test_a_loader_outside_a_scope_is_refused() -> None:

@@ -75,18 +75,24 @@ backend/
 - **A step that holds the event loop is reported.** `make dev` runs asyncio's debug mode, which
   logs a WARNING on the `asyncio` logger for each step longer than 0.1 s. The line names the
   task, not the route; the request line beside it names the route. One such line at each start
-  is uvicorn importing the app. In the tests, a step that uses more than `HELD_SECONDS` of CPU
-  on the reference core, in `tests/event_loop.py`, is an error at teardown of the test that held
-  it. The CPU time of a garbage collection that runs during the step does not count. A fixture
-  wider than one test puts the error on the next test. A test that holds the event
-  loop on purpose says so with `asyncio_reports.held_on_purpose()`.
-- **The limit is in seconds on the reference core, a Google Cloud E2 core.** A Mac runs the same
-  Python several times faster. At the start of each test process, the tests time a fixed
-  workload on the machine and scale the limit to it, so a fast machine allows less CPU. A pass
-  on a fast machine is then a pass on the reference core. The error names the CPU a step used
-  on this machine and what it comes to on the reference core.
+  is uvicorn importing the app. In the tests, a step that runs more than `HELD_WORK` calls and
+  loop turns, in `tests/event_loop.py`, is an error at teardown of the test that held it. A
+  fixture wider than one test puts the error on the next test. A test that holds the event loop
+  on purpose says so with `asyncio_reports.held_on_purpose()`.
+- **The verdict counts work, not time.** A call is each start and each resume of a Python function
+  or generator. A loop turn is each jump back in a module of this project, not of the standard library or of an
+  installed package. The speed of the machine and its
+  load add nothing to the count. A garbage collection adds nothing to it.
+- **CPU time is data, and fails only a gross hold.** The end of each run names the steps that used
+  the most CPU, with their counts. A step that uses more than `HELD_SECONDS` of CPU is an error.
+  That catches a hold in code that the count does not see, such as one long call into C.
+  [adr/template/0047](adr/template/0047-a-test-judges-the-work-of-a-step-and-not-its-time.md)
+  says what this no longer catches.
+- **A test reads no clock to decide a verdict.** `tests/test_clock_reads.py` refuses a read of a
+  clock in `tests/` unless it names the function and the reason. The project names its own in
+  `devtools/clock_reads.py`.
 - **A thread frees the event loop only for code that releases the interpreter lock.** The tests
-  and `app/loop_watch.py` measure the CPU of the loop's own thread. CPU work in
+  count, and `app/loop_watch.py` measures, what the loop's own thread does. CPU work in
   `asyncio.to_thread` or in a `def` route runs on another thread, so neither one reports it.
   That work holds the interpreter lock, unless an extension releases it, and the loop waits for
   the lock. Pure Python releases the lock every switch interval, 5 ms by
@@ -109,7 +115,7 @@ backend/
   that `create_subprocess_exec` still spawns via `Popen` on the loop thread, so it yields between
   spawns and avoids waiting synchronously rather than eliminating `fork()`).
 - **A deployment reports a held event loop too.** While the app serves, the lifespan runs
-  `app/loop_watch.py`. A tick every `TICK_SECONDS` adds how late it ran to the
+  `app/loop_watch.py`. A tick every `TICK_EVERY_SECONDS` adds how late it ran to the
   `asyncio.event_loop.delay` histogram, in seconds, when telemetry is on. When the loop's
   thread uses more than `REPORTED_CPU_SECONDS` of CPU between two ticks, the WARNING line
   `event loop held` names `cpu_ms`, `late_ms`, `code.function.name` and `code.line.number`.

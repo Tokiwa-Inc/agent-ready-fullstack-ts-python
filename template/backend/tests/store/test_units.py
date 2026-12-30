@@ -314,7 +314,7 @@ async def test_a_block_whose_transaction_the_outer_block_cannot_share_is_refused
     pool = Pool()
     async with a_get(), outer(pool):
         with pytest.raises(BlockInsideABlock, match="cannot run it"):
-            async with asyncio.timeout(1), inner(pool):
+            async with inner(pool):
                 pass
 
     assert pool.takes == 1
@@ -325,8 +325,7 @@ async def test_a_block_in_a_task_that_a_block_started_is_refused() -> None:
     async with a_get(), reading(pool):
         task = asyncio.get_running_loop().create_task(fetched(pool, "a"))
         with pytest.raises(BlockInsideABlock, match="would wait for ever"):
-            async with asyncio.timeout(1):
-                await task
+            await task
 
 
 async def test_a_database_that_does_not_enforce_lends_a_second_connection_and_reports_it(
@@ -460,8 +459,7 @@ async def test_a_wait_for_a_turn_of_a_loader_inside_a_block_is_refused() -> None
     with loading():
         async with a_get(), reading(pool):
             with pytest.raises(BlockInsideABlock, match="a wait for a turn"):
-                async with asyncio.timeout(1):
-                    _ = await loader_of("t", lambda: reading(pool)).load(doubled, 1)
+                _ = await loader_of("t", lambda: reading(pool)).load(doubled, 1)
 
 
 async def test_a_connection_that_ends_is_given_back_and_the_next_block_takes_another() -> None:
@@ -641,7 +639,7 @@ def test_a_block_open_in_a_dependency_when_the_response_starts_gives_its_connect
         return pool.lent
 
     with TestClient(app) as client:
-        assert client.get("/held", timeout=5).json() == 1
+        assert client.get("/held").json() == 1
 
     assert (pool.takes, pool.lent) == (1, 0)
     assert pool.said == ["begin snapshot t", "commit"]
@@ -679,7 +677,7 @@ def test_a_body_that_streams_while_a_dependency_holds_a_block_ends_and_gives_it_
         return StreamingResponse(iter([b"streamed"]))
 
     with TestClient(app) as client:
-        assert client.get("/streams", timeout=5).content == b"streamed"
+        assert client.get("/streams").content == b"streamed"
 
     assert (pool.takes, pool.lent) == (1, 0)
 
