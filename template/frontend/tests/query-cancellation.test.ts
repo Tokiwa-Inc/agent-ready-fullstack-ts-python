@@ -2,6 +2,7 @@ import { QueryObserver } from "@tanstack/react-query";
 import { createMemoryHistory, createRootRoute, createRouter } from "@tanstack/react-router";
 import { afterEach, expect, it, vi } from "vitest";
 import { createQueryClient, followNavigations } from "@/query-client";
+import { eventually } from "./eventually";
 
 const cleanup: Array<() => void> = [];
 
@@ -40,12 +41,12 @@ function pendingRead() {
 it("resumes an unanswered read after remount and grants nothing from its answer", async () => {
   const read = pendingRead();
   const first = read.mount();
-  await vi.waitFor(() => expect(read.queryFn).toHaveBeenCalledTimes(1));
+  await eventually(() => expect(read.queryFn).toHaveBeenCalledTimes(1));
   first.unmount();
   const second = read.mount();
-  await vi.waitFor(() => expect(read.queryFn).toHaveBeenCalledTimes(2));
+  await eventually(() => expect(read.queryFn).toHaveBeenCalledTimes(2));
   read.answers[1]?.("read");
-  await vi.waitFor(() => expect(second.observer.getCurrentResult().data).toBe("read"));
+  await eventually(() => expect(second.observer.getCurrentResult().data).toBe("read"));
   await second.observer.refetch();
   expect(second.observer.getCurrentResult().error?.name).toBe("CycleStopped");
   expect(read.queryFn).toHaveBeenCalledTimes(2);
@@ -54,13 +55,13 @@ it("resumes an unanswered read after remount and grants nothing from its answer"
 it("refuses repeated canceled ordinary reads without a new cause", async () => {
   const read = pendingRead();
   const first = read.mount();
-  await vi.waitFor(() => expect(read.queryFn).toHaveBeenCalledTimes(1));
+  await eventually(() => expect(read.queryFn).toHaveBeenCalledTimes(1));
   first.unmount();
   const second = read.mount();
-  await vi.waitFor(() => expect(read.queryFn).toHaveBeenCalledTimes(2));
+  await eventually(() => expect(read.queryFn).toHaveBeenCalledTimes(2));
   second.unmount();
   const third = read.mount();
-  await vi.waitFor(() =>
+  await eventually(() =>
     expect(third.observer.getCurrentResult().error?.name).toBe("CycleStopped"),
   );
   expect(read.queryFn).toHaveBeenCalledTimes(2);
@@ -69,12 +70,12 @@ it("refuses repeated canceled ordinary reads without a new cause", async () => {
 it("keeps a mutation cancellation from granting a spare read", async () => {
   const read = pendingRead();
   const mounted = read.mount();
-  await vi.waitFor(() => expect(read.queryFn).toHaveBeenCalledTimes(1));
+  await eventually(() => expect(read.queryFn).toHaveBeenCalledTimes(1));
   read.answers[0]?.("first");
-  await vi.waitFor(() => expect(mounted.observer.getCurrentResult().data).toBe("first"));
+  await eventually(() => expect(mounted.observer.getCurrentResult().data).toBe("first"));
   window.dispatchEvent(new Event("click"));
   const active = mounted.observer.refetch();
-  await vi.waitFor(() => expect(read.queryFn).toHaveBeenCalledTimes(2));
+  await eventually(() => expect(read.queryFn).toHaveBeenCalledTimes(2));
   const mutation = read.client
     .getMutationCache()
     .build(read.client, {
@@ -82,7 +83,7 @@ it("keeps a mutation cancellation from granting a spare read", async () => {
       meta: { invalidates: [read.queryKey] },
     })
     .execute(undefined);
-  await vi.waitFor(() => expect(read.queryFn).toHaveBeenCalledTimes(3));
+  await eventually(() => expect(read.queryFn).toHaveBeenCalledTimes(3));
   read.answers[2]?.("changed");
   await mutation;
   await active;

@@ -3,6 +3,7 @@ import { createMemoryHistory, createRootRoute, createRouter } from "@tanstack/re
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ApiError, Unreached } from "@/api/client";
 import { createQueryClient, followNavigations } from "@/query-client";
+import { eventually } from "./eventually";
 
 const AS_READ = "the tasks as this tab read them";
 const BUSY = { status: 503, requestId: null, retryAfterSeconds: 1, said: "The service is busy" };
@@ -56,7 +57,7 @@ it.each([
     },
     { retryDelay: 0 },
   );
-  await vi.waitFor(() => expect(unanswered.getCurrentResult().data).toBe(AS_READ));
+  await eventually(() => expect(unanswered.getCurrentResult().data).toBe(AS_READ));
   const refused = aRead(
     "refused",
     () => {
@@ -64,7 +65,7 @@ it.each([
     },
     { retryDelay: 0 },
   );
-  await vi.waitFor(() => expect(refused.getCurrentResult().isError).toBe(true));
+  await eventually(() => expect(refused.getCurrentResult().isError).toBe(true));
   expect(refused.getCurrentResult().error?.name).toBe(answer().name);
   expect(reads).toBe(3);
 });
@@ -74,7 +75,7 @@ it("reads again after a wait the server asked for, and answers", async () => {
     if (reads === 1) throw new ApiError("The service is busy", { ...BUSY, retryAfterSeconds: 0 });
     return AS_READ;
   });
-  await vi.waitFor(() => expect(asked.getCurrentResult().data).toBe(AS_READ));
+  await eventually(() => expect(asked.getCurrentResult().data).toBe(AS_READ));
   expect(reads).toBe(2);
 });
 
@@ -82,7 +83,7 @@ it("fails a read the server keeps asking to wait after three more tries", async 
   const asked = aRead("asked", () => {
     throw new ApiError("The service is busy", { ...BUSY, retryAfterSeconds: 0 });
   });
-  await vi.waitFor(() => expect(asked.getCurrentResult().isError).toBe(true));
+  await eventually(() => expect(asked.getCurrentResult().isError).toBe(true));
   expect(asked.getCurrentResult().error).toBeInstanceOf(ApiError);
   expect(reads).toBe(4);
 });

@@ -4,8 +4,9 @@ go wrong ends in a failure that names its cause, and the runner removes the cont
 import os
 import signal
 import subprocess
-import time
 from pathlib import Path
+
+from tests.hang_guard import PAST_THE_HANG_GUARD
 
 ROOT = Path(__file__).resolve().parents[4]
 RUNNER = ROOT / "devtools" / "with-container.sh"
@@ -110,13 +111,11 @@ def test_a_container_that_never_gets_ready_fails_at_its_bound_with_its_logs(tmp_
 
 def test_a_container_that_exits_fails_without_waiting_for_its_bound(tmp_path: Path):
     state = a_docker(tmp_path, "dies")
-    started = time.monotonic()
 
-    result = run(state, 600, ["true"])
+    result = run(state, PAST_THE_HANG_GUARD, ["true"])
 
     assert result.returncode == 1
     assert "exited before it was ready. Its last log lines:" in result.stderr
-    assert time.monotonic() - started < 60
     assert calls(state)[-1].startswith("rm -f observe-test-")
 
 

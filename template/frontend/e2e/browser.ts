@@ -16,7 +16,7 @@ export type {
 } from "./runtime-errors";
 
 export type GuardFinish = (options: {
-  readonly flush: boolean;
+  readonly flush: boolean | "at once";
   readonly check: boolean;
 }) => Promise<void>;
 
@@ -71,7 +71,9 @@ export async function attachRuntimeErrorGuard(page: Page): Promise<GuardFinish> 
     let flushFailure: unknown;
     let flushFailed = false;
     try {
-      if (options.flush && !page.isClosed()) {
+      if (options.flush === "at once") {
+        answers.answered();
+      } else if (options.flush && !page.isClosed()) {
         await answers.settled();
       }
     } catch (error: unknown) {
