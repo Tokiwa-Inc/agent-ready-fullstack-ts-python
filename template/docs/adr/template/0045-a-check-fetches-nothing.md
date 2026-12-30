@@ -17,7 +17,8 @@ on a new machine, after a cache is cleared, or in CI.
 - **An install fetches.** `devtools/install.sh` installs both halves, the pinned gitleaks and the
   browsers it is given. `make db-images` pulls the container images of the database tiers.
 - **Each tool that a check runs is pinned in the tree.** A package is in a lockfile. A release
-  binary has a version and a hash, and `devtools/pinned.sh` fetches it and verifies it.
+  binary has a version and a hash, and `devtools/pinned.sh` fetches it and verifies it. It makes
+  one request, to one address.
 - **The commit gate runs with the network cut.** `devtools/gate.sh` reads
   `devtools/offline.env`. The file sends each proxy to a closed port on loopback, and it sets the
   offline switches of uv and pnpm. `tests/test_gate.py` holds this.
@@ -32,6 +33,7 @@ it does not run behind the cut.
 ## Considered options
 
 - **Retry each download.** A retry hides a short outage and fails on a long one.
+- **Fetch from a second address.** It hides a failing address as a retry does.
 - **Cut the network in the operating system.** Linux and macOS need different tools, and some need
   privileges. A closed proxy port works for each developer. It does not stop a process that reads no
   proxy variable.
