@@ -60,12 +60,32 @@ async function detailOf(response: Response): Promise<string | null> {
   return null;
 }
 
-function secondsUntil(header: string): number {
-  const trimmed = header.trim();
+class NoWait extends Error {
+  override readonly name = "NoWait";
+}
+
+function timeIn(said: string, otherwise: string): number {
+  try {
+    return timeOf(said.trim(), Date.now());
+  } catch (failure: unknown) {
+    if (!(failure instanceof NotAnHttpDate)) {
+      throw failure;
+    }
+    throw new NoWait(otherwise);
+  }
+}
+
+function secondsUntil(retryAfter: string, date: string | null): number {
+  const trimmed = retryAfter.trim();
   if (/^\d+$/.test(trimmed)) {
     return Number(trimmed);
   }
-  return Math.max(0, Math.ceil((timeOf(trimmed, Date.now()) - Date.now()) / 1000));
+  const until = timeIn(trimmed, "is neither a number of seconds nor an HTTP date");
+  if (date === null) {
+    throw new NoWait("is an HTTP date, and the response has no Date to count from");
+  }
+  const served = timeIn(date, `is an HTTP date, and the response's Date "${date}" is not one`);
+  return Math.max(0, Math.ceil((until - served) / 1000));
 }
 
 function retryAfterSecondsOf(
@@ -78,20 +98,17 @@ function retryAfterSecondsOf(
     return null;
   }
   try {
-    return secondsUntil(header);
+    return secondsUntil(header, response.headers.get("date"));
   } catch (failure: unknown) {
-    if (!(failure instanceof NotAnHttpDate)) {
+    if (!(failure instanceof NoWait)) {
       throw failure;
     }
-    throw new ApiError(
-      `${refused}. Its Retry-After "${header}" is neither a number of seconds nor an HTTP date`,
-      {
-        status: response.status,
-        requestId: response.headers.get("x-request-id"),
-        retryAfterSeconds: null,
-        said,
-      },
-    );
+    throw new ApiError(`${refused}. Its Retry-After "${header}" ${failure.message}`, {
+      status: response.status,
+      requestId: response.headers.get("x-request-id"),
+      retryAfterSeconds: null,
+      said,
+    });
   }
 }
 
