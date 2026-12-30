@@ -133,6 +133,10 @@ def scoped(pool: Pool, whose: str = "t", *, enforced: bool = True) -> Any:
     )
 
 
+def another_database(pool: Pool) -> Any:
+    return units.block(pool, pool, Need("bare"), enforced=True)
+
+
 async def fetched(pool: Pool, query: str, *args: Any, whose: str = "t") -> Any:
     async with reading(pool, whose) as conn:
         return await conn.fetch(query, *args)
@@ -357,6 +361,27 @@ async def test_a_wait_gives_the_connection_back_and_the_next_read_opens_a_new_sn
     assert pool.takes == 2
     assert pool.sent == [("a", ()), ("a", ())]
     assert pool.said == ["begin snapshot t", "commit", "begin snapshot t", "commit"]
+
+
+async def test_a_request_holds_no_connection_between_blocks_while_it_uses_another_database() -> (
+    None
+):
+    pool, another = Pool(), Pool()
+    async with a_get():
+        _ = await fetched(pool, "a")
+        await units.return_between_blocks()
+        async with another_database(another):
+            assert pool.lent == 0
+        _ = await fetched(pool, "a")
+
+    assert pool.said == ["begin snapshot t", "commit", "begin snapshot t", "commit"]
+
+
+async def test_a_block_keeps_its_connection_while_its_request_uses_another_database() -> None:
+    pool = Pool()
+    async with a_get(), scoped(pool):
+        await units.return_between_blocks()
+        assert pool.lent == 1
 
 
 async def test_a_wait_inside_a_block_is_refused() -> None:
