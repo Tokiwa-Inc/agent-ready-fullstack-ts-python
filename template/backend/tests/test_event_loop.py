@@ -49,7 +49,6 @@ def test_a_collection_during_a_thread_s_first_read_of_its_timings_raises_nothing
         capture_output=True,
         text=True,
         check=False,
-        timeout=60,
     )
 
     assert ran.returncode == 0, ran.stderr

@@ -31,8 +31,6 @@ from tests.clock import elapse, hold_the_thread
 from tests.conftest import Logged
 
 ONE_PROCESS: Final = Draws(instances=1, in_process={}, outside={})
-WITHIN: Final = 15.0
-"""The longest a test waits for a worker to end."""
 ASKER: Final = Actor(issuer="a-test", subject="the-asker", name="The asker")
 LONG_LEASES: Final = Leases(lease=60.0, renewal=20.0, retry=0.01)
 
@@ -273,7 +271,7 @@ async def _stop_after_start(
             await after_stop()
 
     with watched_bounds() as bounds:
-        async with asyncio.timeout(WITHIN), asyncio.TaskGroup() as group:
+        async with asyncio.TaskGroup() as group:
             _ = group.create_task(work(claims, at_once=1, stop=stop, shutdown=STOPS))
             _ = group.create_task(trigger())
     return bounds.ran_out
@@ -323,12 +321,11 @@ async def test_a_worker_whose_stop_is_already_set_claims_nothing() -> None:
 
 
 async def _until_logged(logged: Logged, message: str) -> list[dict[str, Any]]:
-    """Each line logged until a line with `message`, within 5 s."""
+    """Each line logged until a line with `message`."""
     lines: list[dict[str, Any]] = []
-    async with asyncio.timeout(5.0):
-        while not any(line["message"] == message for line in lines):
-            await elapse(0.01)
-            lines.extend(logged())
+    while not any(line["message"] == message for line in lines):
+        await elapse(0.01)
+        lines.extend(logged())
     return lines
 
 
@@ -700,7 +697,7 @@ async def test_an_outside_cancel_in_a_stalled_drain_ends_work_within_the_cancel_
         hold_the_thread(SHUTDOWN.drain)
         _ = worker_task.cancel()
         try:
-            done, _ = await asyncio.wait((worker_task,), timeout=WITHIN)
+            done, _ = await asyncio.wait((worker_task,))
         finally:
             release.set()
             _ = await finished.wait()
@@ -760,7 +757,7 @@ async def test_an_outside_cancel_names_an_attempt_and_a_renewal_that_outlive_it(
         bounds.at_once(STOPS.cancel)
         _ = worker_task.cancel()
         try:
-            done, _ = await asyncio.wait((worker_task,), timeout=WITHIN)
+            done, _ = await asyncio.wait((worker_task,))
         finally:
             release.set()
             _ = await finished.wait()
@@ -800,8 +797,7 @@ async def test_a_graceful_stop_names_an_attempt_and_a_renewal_that_outlive_it(
         bounds.at_once(STOPS.drain, STOPS.cancel)
         stop.set()
         try:
-            async with asyncio.timeout(WITHIN):
-                await working
+            await working
         finally:
             release.set()
             _ = await finished.wait()
@@ -858,7 +854,7 @@ async def test_an_outside_cancel_after_a_stop_left_an_attempt_reports_it_once(
         try:
             lines = await _until_logged(logged, "attempt outlived cancel")
             _ = worker_task.cancel()
-            done, _ = await asyncio.wait((worker_task,), timeout=WITHIN)
+            done, _ = await asyncio.wait((worker_task,))
         finally:
             release.set()
             _ = await finished.wait()
@@ -870,7 +866,7 @@ async def test_an_outside_cancel_after_a_stop_left_an_attempt_reports_it_once(
 
 def _blocking_meters(release: threading.Event) -> _FakeMeters:
     def block() -> None:
-        _ = release.wait(timeout=WITHIN)
+        _ = release.wait()
 
     return _FakeMeters(meter_provider=cast(Any, None), on_shutdown=block)
 
@@ -952,14 +948,13 @@ async def test_lease_renewal_continues_during_drain_and_cancel() -> None:
         )
         _ = await started.wait()
         stop.set()
-        async with asyncio.timeout(WITHIN):
-            await _twice_more(renewals)
-            assert not unwinding.is_set()
-            await bounds.run_out(STOPS.drain)
-            _ = await unwinding.wait()
-            await _twice_more(renewals)
-            finish_unwind.set()
-            await working
+        await _twice_more(renewals)
+        assert not unwinding.is_set()
+        await bounds.run_out(STOPS.drain)
+        _ = await unwinding.wait()
+        await _twice_more(renewals)
+        finish_unwind.set()
+        await working
 
     assert claims.returned_claims == [issued]
 

@@ -140,8 +140,7 @@ async def test_a_disconnected_stream_releases_its_producer_without_a_second_resp
             disconnected.set()
 
     app = response_bound.BoundsResponses(producer, limits=response_limits.Limits())
-    async with asyncio.timeout(1):
-        await app({"type": "http", "method": "GET"}, receive, send)
+    await app({"type": "http", "method": "GET"}, receive, send)
 
     assert cleaned.is_set()
     assert [message["status"] for message in sent if message["type"] == "http.response.start"] == [

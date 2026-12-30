@@ -1784,6 +1784,16 @@ What to expect, because it is not all free:
     `devtools/install.sh`.
   [adr/template/0045](adr/template/0045-a-check-fetches-nothing.md) says why.
 
+- **From 0.168.0 a test gives no deadline to work that must succeed.** A loaded machine passed
+  such a deadline while the work still moved. `timeout` in `backend/pyproject.toml` is the one
+  hang guard. This is a major change, and it is a minor while the version starts with `0.`. After
+  the update:
+  - `tests/test_deadlines.py` names each deadline of a test of yours. Delete it, and wait for
+    what the test needs. Name one that must stay in `backend/devtools/deadlines.py`.
+  - A test of yours that runs longer than 600 s now fails. Set `--timeout` for that run.
+  [adr/template/0048](adr/template/0048-a-test-gives-no-deadline-to-work-that-must-succeed.md)
+  says why.
+
 - **From 0.167.0 a test shortens no time constant of the app that bounds a wait.** Before, only a
   `*_WITHIN_SECONDS` or `*_BUDGET_SECONDS` constant was refused. Now each time constant is a bound,
   unless its name says `EVERY` or `PAUSE`.

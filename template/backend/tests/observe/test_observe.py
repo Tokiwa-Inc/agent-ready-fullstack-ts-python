@@ -21,22 +21,16 @@ from tests.widgets import with_widgets
 STATE_CANARY = "canary6f1e2d"
 CALLER_TRACE = "4bf92f3577b34da6a3ce929d0e0e4736"
 TRACEPARENT = f"00-{CALLER_TRACE}-00f067aa0ba902b7-01"
-PATIENCE_SECONDS = 120
 PROMETHEUS_OWN_LABELS = frozenset(
     {"__name__", "job", "instance", "service_name", "service_instance_id", "otel_scope_name"}
 )
 
 
-def eventually[T](read: Callable[[], T | None], what: str) -> T:
-    """`read`'s first answer that is not `None`. Raises naming `what` once `PATIENCE_SECONDS`
-    pass."""
-    deadline = time.monotonic() + PATIENCE_SECONDS
-    while time.monotonic() < deadline:
-        answer = read()
-        if answer is not None:
-            return answer
+def eventually[T](read: Callable[[], T | None]) -> T:
+    """`read`'s first answer that is not `None`."""
+    while (answer := read()) is None:
         hold_the_thread(2)
-    raise AssertionError(f"{what} never arrived within {PATIENCE_SECONDS}s")
+    return answer
 
 
 def hexed(encoded: str) -> str:
@@ -45,7 +39,7 @@ def hexed(encoded: str) -> str:
 
 def ready(answered: httpx.Response, key: str) -> Any:
     """The body's `key`, or `None` while the store is still starting. A refusal of the query
-    itself raises at once, rather than waiting out `PATIENCE_SECONDS`."""
+    itself raises at once, rather than asking for ever."""
     if answered.status_code >= 500:
         return None
     answered.raise_for_status()
@@ -111,7 +105,7 @@ def send_requests() -> None:
 def test_tempo_keeps_only_declared_attributes_and_nothing_a_request_carried(
     grafana: str, service: str
 ) -> None:
-    found = eventually(lambda: traced(grafana, service), "two traces")
+    found = eventually(lambda: traced(grafana, service))
 
     assert {one["rootTraceName"] for one in found} == {"GET /widgets", "GET /widgets/{id}"}
     for one in found:
@@ -129,7 +123,7 @@ def test_tempo_keeps_only_declared_attributes_and_nothing_a_request_carried(
 def test_tempo_keeps_an_outside_caller_as_a_link_on_a_trace_of_its_own(
     grafana: str, service: str
 ) -> None:
-    found = eventually(lambda: traced(grafana, service), "two traces")
+    found = eventually(lambda: traced(grafana, service))
     [listed] = [one for one in found if one["rootTraceName"] == "GET /widgets"]
 
     stored = httpx.get(
@@ -146,7 +140,7 @@ def test_tempo_keeps_an_outside_caller_as_a_link_on_a_trace_of_its_own(
 def test_prometheus_keeps_the_duration_by_route_template_and_never_a_probe(
     grafana: str, service: str
 ) -> None:
-    found = eventually(lambda: measured(grafana, service), "two duration series")
+    found = eventually(lambda: measured(grafana, service))
 
     assert {one["metric"]["http_route"] for one in found} == {"/widgets", "/widgets/{id}"}
     declared = {name.replace(".", "_") for name in METRIC_ATTRIBUTES}

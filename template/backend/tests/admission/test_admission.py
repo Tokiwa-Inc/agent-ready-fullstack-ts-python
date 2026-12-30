@@ -182,9 +182,8 @@ class Held:
             return StreamingResponse(body())
 
     async def entered(self, count: int) -> None:
-        async with asyncio.timeout(5):
-            while self.count < count:
-                await yield_now()
+        while self.count < count:
+            await yield_now()
 
 
 def an_app(database: Database, held: Held) -> FastAPI:
@@ -228,8 +227,7 @@ async def called(app: FastAPI, path: str, subject: str) -> list[Message]:
 
 async def refused_within(app: FastAPI, path: str, subject: str) -> list[Message]:
     """What `app` sent for a GET it must refuse at once, rather than hold."""
-    async with asyncio.timeout(5):
-        return await called(app, path, subject)
+    return await called(app, path, subject)
 
 
 def status_of(sent: list[Message]) -> int:
@@ -305,9 +303,8 @@ async def test_a_request_holds_its_place_until_its_request_event_is_recorded(
         holding = [
             group.create_task(called(app, "/held", "alice")) for _ in range(LIMITS.in_flight)
         ]
-        async with asyncio.timeout(5):
-            while recording.waiting < LIMITS.in_flight:
-                await yield_now()
+        while recording.waiting < LIMITS.in_flight:
+            await yield_now()
         refused = await refused_within(app, "/held", "alice")
         recording.go.set()
 

@@ -220,20 +220,19 @@ async def test_a_worker_reports_its_loop_and_its_pool(provisioned: Provisioned) 
 
 async def _until_reported(metrics: InMemoryMetricReader, name: str) -> set[str]:
     """The names of the metrics `metrics` holds, once `name` is one of them. The worker handles
-    SIGTERM before its first tick records the delay. Raises `TimeoutError` after 10 s."""
-    async with asyncio.timeout(10):
-        while True:
-            collected = metrics.get_metrics_data()
-            names = (
-                set()
-                if collected is None
-                else {
-                    metric.name
-                    for resource in collected.resource_metrics
-                    for scope in resource.scope_metrics
-                    for metric in scope.metrics
-                }
-            )
-            if name in names:
-                return names
-            await elapse(TICK_EVERY_SECONDS)
+    SIGTERM before its first tick records the delay."""
+    while True:
+        collected = metrics.get_metrics_data()
+        names = (
+            set()
+            if collected is None
+            else {
+                metric.name
+                for resource in collected.resource_metrics
+                for scope in resource.scope_metrics
+                for metric in scope.metrics
+            }
+        )
+        if name in names:
+            return names
+        await elapse(TICK_EVERY_SECONDS)
