@@ -104,6 +104,7 @@ if [ "$has_frontend" = 1 ]; then
 fi
 
 if [ "$has_backend" = 1 ]; then
+    make -s openapi-backend-check 9>&- || failed=1
     (cd backend && uv run --no-sync python devtools/lint.py --check --cpus "$GATE_CPUS") 9>&- || failed=1
     make -s test-commit-backend 9>&- || failed=1
 fi
@@ -112,7 +113,11 @@ echo "" >&2
 echo "pre-commit: PARTIAL RUN -- this commit was not checked by the whole gate." >&2
 [ "$has_frontend" = 1 ] || echo "  frontend        SKIPPED (no pnpm, or run 'make install')" >&2
 [ "$has_backend" = 1 ] || echo "  backend         SKIPPED (no uv, or run 'make install')" >&2
-echo "  openapi-check   SKIPPED (needs both halves)" >&2
+if [ "$has_backend" = 1 ]; then
+    echo "  openapi-check   BACKEND PART ONLY (the TypeScript types need both halves)" >&2
+else
+    echo "  openapi-check   SKIPPED (needs both halves)" >&2
+fi
 echo "  test-contract   SKIPPED (needs both halves)" >&2
 echo "  full suite      NOT RUN (CI or the release caller runs make suite)" >&2
 echo "  memory          NOT MEASURED (the budget is for the whole gate)" >&2

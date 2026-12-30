@@ -16,7 +16,7 @@ GATE_CPUS ?= $(or $(shell sh devtools/cpus.sh),$(error devtools/cpus.sh printed 
         test-e2e test-e2e-live db-images db-test pool-test test-contract-db db db-demo migrate roles schema \
         dev dev-frontend observe observe-test \
         dev-backend openapi \
-        openapi-check shapes-check conformance-debt build build-e2e upgrade clean
+        openapi-backend openapi-backend-check openapi-check shapes-check conformance-debt build build-e2e upgrade clean
 
 default: install lint pre-commit
 
@@ -159,20 +159,25 @@ dev-frontend:
 dev-backend:
 	cd backend && APP_ENV=development PYTHONASYNCIODEBUG=1 uv run uvicorn app.main:app --reload --port 8000
 
-openapi:
+openapi-backend:
 	@set -eu; status=0; \
 		(cd backend && uv run python devtools/export_openapi.py ../openapi.json) & p1=$$!; \
 		(cd backend && uv run python devtools/shapes.py export ../shapes.json) & p2=$$!; \
 		wait $$p1 || status=1; wait $$p2 || status=1; exit $$status
+
+openapi: openapi-backend
 	pnpm -C frontend openapi:types
 
 openapi-check: openapi
+openapi-backend-check: openapi-backend
+
+openapi-check openapi-backend-check:
 	@git ls-files ':(attr:regenerate=openapi)' | grep -q . \
 	  || { echo "No tracked file carries regenerate=openapi. Commit .gitattributes and the contract artifacts." >&2; exit 1; }
 	@git diff --exit-code -- ':(attr:regenerate=openapi)' \
 	  || { echo "" >&2; \
 	       echo "The contract artifacts do not match the backend code." >&2; \
-	       echo "Run 'make openapi' and commit the result." >&2; exit 1; }
+	       echo "Run 'make $(@:-check=)' and commit the result." >&2; exit 1; }
 
 shapes-check: openapi-check
 	cd backend && uv run --no-sync python devtools/shapes.py check

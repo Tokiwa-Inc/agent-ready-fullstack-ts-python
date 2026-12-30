@@ -173,7 +173,8 @@ conformance debt do not: a reviewer reads each change to them.
   your line there can conflict on a later `copier update`. Put it in a `.gitattributes` in the
   file's own directory, such as `backend/app/generated/.gitattributes`. git reads each one, with
   paths relative to its directory. `make openapi-check` compares each file that carries
-  `regenerate=openapi`.
+  `regenerate=openapi`. With only the backend installed, the commit gate runs
+  `make openapi-backend-check`, which regenerates the files that the backend writes.
 
 ## Follow-ups
 

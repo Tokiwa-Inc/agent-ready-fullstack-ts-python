@@ -643,7 +643,7 @@ for target in install hooks pre-commit gate gate-commit suite test-commit secret
               test-e2e test-e2e-live db-images db-test pool-test observe observe-test db db-demo migrate roles \
               schema dev \
               dev-frontend dev-backend \
-              openapi openapi-check shapes-check conformance-debt build build-e2e upgrade clean; do
+              openapi openapi-backend openapi-backend-check openapi-check shapes-check conformance-debt build build-e2e upgrade clean; do
     grep -q "^$target:" Makefile || { echo "Makefile is missing the $target target" >&2; exit 1; }
 done
 need_grep '^gate: secrets lint-check openapi-check shapes-check test$' Makefile
