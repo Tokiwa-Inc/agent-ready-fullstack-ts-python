@@ -1,5 +1,7 @@
 import asyncio
 import sys
+import time
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import timedelta
 from types import ModuleType
@@ -18,7 +20,7 @@ from tests.bounds import (
     changed_constants,
     watched_bounds,
 )
-from tests.clock import elapse
+from tests.clock import elapse, hold_the_thread
 
 
 def test_a_bound_under_the_shipped_one_is_refused_however_it_is_built() -> None:
@@ -134,6 +136,34 @@ async def test_a_test_does_not_wait_for_a_bound_that_already_ran_out() -> None:
             await bounds.run_out(0.001)
 
     assert bounds.ran_out == []
+
+
+async def test_a_stall_before_a_timer_is_armed_does_not_hide_its_bound() -> None:
+    with watched_bounds() as bounds:
+        wait = asyncio.timeout(0.5)
+        hold_the_thread(0.1)
+        with pytest.raises(TimeoutError):
+            async with wait:
+                await bounds.run_out(0.5)
+                _ = await asyncio.Event().wait()
+
+    assert bounds.ran_out == [0.5]
+
+
+async def test_what_is_left_of_a_bound_is_known_by_the_bound(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    module = _a_module_of_the_app(monkeypatch, "monotonic", time.monotonic)
+    with watched_bounds() as bounds:
+        clock: Callable[[], float] = vars(module)["monotonic"]
+        deadline = clock() + 0.5
+        hold_the_thread(0.1)
+        with pytest.raises(TimeoutError):
+            async with asyncio.timeout(deadline - clock()):
+                await bounds.run_out(0.5)
+                _ = await asyncio.Event().wait()
+
+    assert bounds.ran_out == [0.5]
 
 
 async def _timed_out(seconds: float) -> bool:
