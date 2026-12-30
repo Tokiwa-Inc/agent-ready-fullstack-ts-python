@@ -659,8 +659,11 @@ need_grep 'db-test.sh \$(DB_TEST_IMAGE) --timeout' Makefile "A database test wit
 need_grep 'pytest "\$@"' devtools/db-test.sh "db-test.sh must forward all pytest arguments so multi-file DB_TEST_SUITE runs."
 need_grep 'server_settings\[@\]' devtools/db-test.sh "the Docker path must pass the shared throwaway Postgres tuning."
 need_grep 'server_settings\[\*\]' devtools/db-test.sh "the local initdb path must pass the shared throwaway Postgres tuning."
-for setting in fsync=off synchronous_commit=off full_page_writes=off jit=off autovacuum=off max_wal_size=2GB checkpoint_timeout=1h; do
+for setting in fsync=off synchronous_commit=off full_page_writes=off jit=off max_wal_size=2GB checkpoint_timeout=1h; do
     need_grep "$setting" devtools/db-test.sh "a throwaway test server should set $setting on both paths."
+done
+for script in devtools/db-test.sh devtools/pool-test.sh; do
+    need_no_grep 'autovacuum' "$script" "A test server that keeps dropped catalog rows makes each test slower than the one before it."
 done
 EMBEDDED_STATUS=0
 python3 - <<'PY' || EMBEDDED_STATUS=$?
@@ -2442,7 +2445,7 @@ if env -u TEST_DATABASE_URL PATH="$NO_DOCKER:$PATH" make db-test >"$WORK/step.lo
     "$pg_parallel_bin/initdb" -D "$pg_parallel_dir/data" -U postgres --auth=trust -E UTF8 --locale=C --no-sync >"$WORK/pg-init.log" 2>&1 \
         || { cat "$WORK/pg-init.log" >&2; fail "parallel check initdb failed"; }
     "$pg_parallel_bin/pg_ctl" -D "$pg_parallel_dir/data" -l "$WORK/pg-server.log" -w \
-        -o "-c listen_addresses='' -c unix_socket_directories='$pg_parallel_dir' -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c jit=off -c autovacuum=off -c max_wal_size=2GB -c checkpoint_timeout=1h" start >"$WORK/pg-start.log" 2>&1 \
+        -o "-c listen_addresses='' -c unix_socket_directories='$pg_parallel_dir' -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c jit=off -c max_wal_size=2GB -c checkpoint_timeout=1h" start >"$WORK/pg-start.log" 2>&1 \
         || { cat "$WORK/pg-start.log" "$WORK/pg-server.log" >&2; fail "parallel check pg_ctl start failed"; }
     PARALLEL_DSN="postgresql://postgres@/postgres?host=$pg_parallel_dir"
     env TEST_DATABASE_URL="$PARALLEL_DSN" make db-test DB_TEST_SUITE="tests/integration/test_pool.py tests/integration/test_isolation.py" >"$WORK/pg-p1.log" 2>&1 &
