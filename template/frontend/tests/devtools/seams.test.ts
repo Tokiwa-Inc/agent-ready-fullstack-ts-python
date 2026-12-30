@@ -32,6 +32,8 @@ beforeEach(() => {
     'import { expect, test } from "./browser";\nawait expect(page.getByRole("alert")).toBeVisible();',
   );
   write("src/mocks/tasks.ts", "export const tasks = [];");
+  write("tests/tasks.test.ts", "export const tasks = [];");
+  write("devtools/clock-reads.mjs", "export const CLOCK_READS = [];");
 });
 
 afterEach(() => rmSync(project, { recursive: true, force: true }));
@@ -114,6 +116,29 @@ describe("the mock layer seams", () => {
       'const said = "window.fetch = never";\nconst note = `import { test } from "@playwright/test"`;',
     );
     expect(run()).toMatchObject({ status: 0, reported: [] });
+  });
+});
+
+describe("the seam for a verdict on a measured time", () => {
+  it("refuses a spec or a test that times a step on a clock", () => {
+    write("tests/fast.test.ts", "const started = performance.now();");
+    write(
+      "e2e/fast.spec.ts",
+      "const used = process.cpuUsage();\nconst at = process.hrtime.bigint();",
+    );
+    expect(run()).toMatchObject({ status: 1 });
+    expect(run().stderr).toContain("tests/fast.test.ts:1: times a step on a clock");
+    expect(run().stderr).toContain("e2e/fast.spec.ts:2: times a step on a clock");
+  });
+
+  it("keeps a read in a file that the project names, and refuses a name that reads none", () => {
+    write("tests/stamps.test.ts", "const stamp = performance.now();");
+    write("devtools/clock-reads.mjs", 'export const CLOCK_READS = ["tests/stamps.test.ts"];');
+    expect(run()).toMatchObject({ status: 0 });
+
+    write("tests/stamps.test.ts", "const stamp = 1;");
+    expect(run().stderr).toContain("remove these from CLOCK_READS");
+    expect(run()).toMatchObject({ status: 1 });
   });
 });
 
