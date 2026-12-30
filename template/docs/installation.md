@@ -1785,6 +1785,11 @@ What to expect, because it is not all free:
     `devtools/install.sh`.
   [adr/template/0045](adr/template/0045-a-check-fetches-nothing.md) says why.
 
+- **From 0.175.0 a commit gate with only the backend refuses stale contract artifacts.** It skipped
+  `make openapi-check` and passed. It now runs `make openapi-backend-check`, which needs no
+  `frontend/node_modules`. If your `Makefile` generates more files in `openapi`, move each command
+  that needs only the backend to `openapi-backend`.
+
 - **From 0.172.0 a test refuses an asyncio primitive used on a second event loop.** A lock binds to
   a loop only when a use contends, so a test that drove one store from two loops passed until the
   machine was loaded. `bind_every_primitive()` in `tests/event_loop.py` binds each lock, semaphore,

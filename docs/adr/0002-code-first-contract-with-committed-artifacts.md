@@ -68,8 +68,10 @@ frontend half to the Python toolchain, as the Context says. Rejected.
   from the committed `openapi.json`, runs the frontend tests and builds. A contributor with only
   uv runs the backend and its tests. Mock mode works with no backend, in the repo as well as at
   run time.
-- `make openapi-check` needs both halves. On a machine with only one, `devtools/gate.sh` runs that
-  half and reports the check as skipped. CI installs both halves, so the check runs there.
+- `make openapi-check` needs both halves. On a machine with only the backend, `devtools/gate.sh` runs
+  `make openapi-backend-check`, which refuses stale `openapi.json` and `shapes.json`. On a machine
+  with only the frontend, it reports the check as skipped. CI installs both halves, so the whole
+  check runs there.
 - The contract is reviewable. An API change arrives in a pull request as a diff to
   `openapi.json`. A field that becomes optional, a status code that goes away, or a changed
   response shape is visible there. An artifact made only at build time hides the same change
