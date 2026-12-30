@@ -1797,6 +1797,9 @@ What to expect, because it is not all free:
     names an exception. Assert what happened. For a wait that something else must end, use
     `watched_bounds` and `ran_out_by_itself`. For a time in a window, compare it with a reading
     before the call and one after it.
+  - The same check reads the Python and the shell that a string of a test holds, which a child
+    process runs: a `timeout=`, `curl --max-time` or `--retry`, a loop that counts its sleeps, and
+    `timeout`. Delete each one. Name a string that only a check reads in `devtools/deadlines.py`.
   [adr/template/0048](adr/template/0048-a-test-gives-no-deadline-to-work-that-must-succeed.md)
   says why.
 

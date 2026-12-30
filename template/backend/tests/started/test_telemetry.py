@@ -19,10 +19,10 @@ from app.deployment import OTLP_ENDPOINT_ENV, SERVICE_NAME_ENV
 from app.loop_watch import TICK_EVERY_SECONDS
 from app.main import create_app
 from app.wiring import TelemetrySettings
+from tests.hang_guard import PAST_THE_HANG_GUARD
 from tests.widgets import with_widgets
 
 EXPORT_TIMEOUT_SECONDS = 1
-A_TIMEOUT_PAST_THE_HANG_GUARD = 86_400
 
 
 @pytest.fixture
@@ -40,7 +40,7 @@ def test_a_collector_that_does_not_answer_holds_no_request(
     endpoint, answer = held_collector
     monkeypatch.setenv(OTLP_ENDPOINT_ENV, endpoint)
     monkeypatch.setenv(SERVICE_NAME_ENV, "tasks-test")
-    monkeypatch.setenv("OTEL_EXPORTER_OTLP_TIMEOUT", str(A_TIMEOUT_PAST_THE_HANG_GUARD))
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_TIMEOUT", str(PAST_THE_HANG_GUARD))
 
     with TestClient(with_widgets(create_app())) as client:
         statuses = [client.get("/widgets").status_code for _ in range(2)]

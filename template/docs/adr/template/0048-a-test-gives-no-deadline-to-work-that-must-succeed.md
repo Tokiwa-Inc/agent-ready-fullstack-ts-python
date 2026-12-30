@@ -37,8 +37,11 @@ It holds for the backend tests, the component tests and the browser specs.
   fail it.
 - **Every other backend deadline is named with its reason,** in `TEMPLATE_DEADLINES` or in the
   project's `backend/devtools/deadlines.py`.
+- **A script is part of its test.** The Python or the shell that a test runs in a child process
+  holds no deadline either.
 - **Two checks refuse the rest.** `backend/tests/test_deadlines.py` refuses a deadline that is not
-  named, a name that gives no deadline, and a bound on a measured time. `pnpm run seams` refuses a
+  named, a name that gives no deadline, and a bound on a measured time, one that a helper of the
+  module measured included. `pnpm run seams` refuses a
   wait or a test with a bound of its own, and a bound on a time that a spec or a test reads. No
   list names an exception to a bound on a measured time, or to a frontend bound.
 

@@ -156,6 +156,7 @@ describe("the seam for a bound of a test's own", () => {
     'it("draws", async () => { await drawn(); }, 10_000);',
     'it.each(rows)("draws %s", drawn, WITHIN);',
     "const deadline = Date.now() + 15_000;\nwhile (Date.now() < deadline) await read();",
+    "expect(Date.now() - began).toBeLessThan(500);",
   ])("refuses %s", (source) => {
     write("tests/bounded.test.ts", source);
     expect(run()).toMatchObject({ status: 1 });
@@ -170,6 +171,8 @@ describe("the seam for a bound of a test's own", () => {
         'it("draws", async () => { await eventually(() => drawn()); });',
         "setTimeout(resolve, latency);",
         "vi.setSystemTime(Date.now() + 2000);",
+        "const since = new Date(Date.now() - 60_000);",
+        "await page.evaluate(() => Date.now());",
       ].join("\n"),
     );
     write("tests/eventually.ts", "return vi.waitFor(check, { timeout: HANG_GUARD_MS });");

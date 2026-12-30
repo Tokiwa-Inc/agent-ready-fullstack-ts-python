@@ -135,7 +135,8 @@ const RULES = [
   },
   {
     applies: holdsTests,
-    pattern: /\bDate\.now\s*\(\s*\)\s*(?:[<>]=?|-)|(?:[<>]=?|-)\s*Date\.now\s*\(/g,
+    pattern:
+      /\bDate\.now\s*\(\s*\)\s*(?:[<>]=?|-\s*[a-z_$][\w$]*\b(?!\s*[.(]))|(?:(?<!=)[<>]=?|-)\s*Date\.now\s*\(/g,
     said: "bounds a time it reads from a clock, so a verdict on it moves with the machine and its load",
   },
   {

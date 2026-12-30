@@ -6,9 +6,10 @@ import signal
 import subprocess
 from pathlib import Path
 
+from tests.hang_guard import PAST_THE_HANG_GUARD
+
 ROOT = Path(__file__).resolve().parents[4]
 RUNNER = ROOT / "devtools" / "with-container.sh"
-A_BOUND_PAST_THE_HANG_GUARD = 86_400
 PROBE = 'docker exec "$PROBED_CONTAINER" test -f /tmp/ready'
 
 DOCKER = """#!/bin/sh
@@ -111,7 +112,7 @@ def test_a_container_that_never_gets_ready_fails_at_its_bound_with_its_logs(tmp_
 def test_a_container_that_exits_fails_without_waiting_for_its_bound(tmp_path: Path):
     state = a_docker(tmp_path, "dies")
 
-    result = run(state, A_BOUND_PAST_THE_HANG_GUARD, ["true"])
+    result = run(state, PAST_THE_HANG_GUARD, ["true"])
 
     assert result.returncode == 1
     assert "exited before it was ready. Its last log lines:" in result.stderr

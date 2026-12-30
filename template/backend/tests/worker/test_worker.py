@@ -29,10 +29,11 @@ from app.worker import SHUTDOWN, Shutdown, serve, work
 from tests.bounds import STOPS, watched_bounds
 from tests.clock import elapse, hold_the_thread
 from tests.conftest import Logged
+from tests.hang_guard import PAST_THE_HANG_GUARD
 
 ONE_PROCESS: Final = Draws(instances=1, in_process={}, outside={})
 ASKER: Final = Actor(issuer="a-test", subject="the-asker", name="The asker")
-LONG_LEASES: Final = Leases(lease=86_400.0, renewal=20.0, retry=0.01)
+LONG_LEASES: Final = Leases(lease=PAST_THE_HANG_GUARD, renewal=20.0, retry=0.01)
 
 
 class GoneClaims(JobClaims):
