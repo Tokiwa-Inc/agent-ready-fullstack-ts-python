@@ -62,6 +62,12 @@ const RULES = [
     said: "sleeps, so it passes or fails by how fast the machine is",
   },
   {
+    applies: (file) => file.startsWith(`${SPECS}/`),
+    pattern: /(["'`])networkidle\1/g,
+    quoted: true,
+    said: "takes a quiet network for a ready page, and a service worker or a later read starts after it",
+  },
+  {
     applies: (file) => file.startsWith(`${SPECS}/`) && !file.endsWith(".live.spec.ts"),
     pattern: /\b(?:page|context)\.route(?:FromHAR)?\s*\(/g,
     said: "routes a request around the mock layer, so a read inside a group of reads passes it by",
@@ -220,7 +226,8 @@ function reportFindings(found) {
   process.stderr.write(
     `\nFAIL: ${count(found.length, "line")} pass by the seams. A spec imports test and\n` +
       "expect from e2e/browser.ts or e2e/signed-in.ts, waits for what it decides on\n" +
-      "with an assertion such as toHaveText or with expect.poll, changes a mock answer with\n" +
+      "with an assertion such as toHaveText or with expect.poll, waits for the app with\n" +
+      "appHasBooted and requestsAreAnswered from e2e/browser.ts, changes a mock answer with\n" +
       "mockChanges or mockChangesFromTheStart from e2e/mock.ts, and moves mock time\n" +
       `with mockTimePasses. The mock layer reads time with mockNow and waits with\n` +
       `mockAfter from ${CLOCK}, which every test holds. A spec or a test asserts\n` +
@@ -269,10 +276,11 @@ const clockReadFiles = new Set();
 const found = files.flatMap((file) => {
   const text = readFileSync(file, "utf8");
   const code = withoutStringsAndComments(text);
+  const written = withoutComments(text);
   const ruleHits = RULES.filter((rule) => rule.applies(file)).flatMap((rule) =>
-    [...code.matchAll(rule.pattern)]
-      .filter((match) => inCode(text, rule, match))
-      .map((match) => ({ file, line: lineOf(code, match.index), said: rule.said })),
+    [...(rule.quoted ? written : code).matchAll(rule.pattern)]
+      .filter((match) => rule.quoted || inCode(text, rule, match))
+      .map((match) => ({ file, line: lineOf(text, match.index), said: rule.said })),
   );
   ruleHits.push(...clockReadHits(file, code, clockReadFiles));
   if (!scannedSpecs.has(file)) return ruleHits;
