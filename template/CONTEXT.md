@@ -545,6 +545,10 @@ past `HELD_WORK` in `backend/tests/event_loop.py`. The speed of the machine
 and its load add nothing to it.
 _Avoid_: step cost, step budget.
 
+**Hang guard**: the one bound on a test. It ends a test that will never end by itself. It is
+not a budget, and no work that must succeed has a shorter bound of the test's own.
+_Avoid_: patience, test timeout.
+
 **Gross hold**: a step that uses more than `HELD_SECONDS` of CPU. It is far past what load or a
 slow machine makes of a step that passes, so the tests fail it.
 _Avoid_: slow step (a step that waits is slow and holds nothing).

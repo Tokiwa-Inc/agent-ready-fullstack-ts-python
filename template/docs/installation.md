@@ -1784,6 +1784,22 @@ What to expect, because it is not all free:
     `devtools/install.sh`.
   [adr/template/0045](adr/template/0045-a-check-fetches-nothing.md) says why.
 
+- **From 0.169.0 one hang guard is the only bound on a test, in both halves.** A runner's own
+  patience failed work that still moved: 5 s for an assertion, 1 s for `vi.waitFor`, 30 s for a
+  browser spec. This is a major change, and it is a minor while the version starts with `0.`.
+  After the update:
+  - `pnpm run seams` names each bound of a spec or a test of yours. Delete each `timeout`,
+    `test.setTimeout` and `test.slow`. Replace `vi.waitFor` with `eventually` from
+    `tests/eventually.ts`.
+  - A Vitest or Playwright config of your own imports `HANG_GUARD_MS` from `hang-guard.ts` for
+    each bound.
+  - `tests/test_deadlines.py` names each comparison of yours that bounds a measured time. No list
+    names an exception. Assert what happened. For a wait that something else must end, use
+    `watched_bounds` and `ran_out_by_itself`. For a time in a window, compare it with a reading
+    before the call and one after it.
+  [adr/template/0048](adr/template/0048-a-test-gives-no-deadline-to-work-that-must-succeed.md)
+  says why.
+
 - **From 0.168.0 a test gives no deadline to work that must succeed.** A loaded machine passed
   such a deadline while the work still moved. `timeout` in `backend/pyproject.toml` is the one
   hang guard. This is a major change, and it is a minor while the version starts with `0.`. After

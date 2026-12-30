@@ -32,7 +32,7 @@ from tests.conftest import Logged
 
 ONE_PROCESS: Final = Draws(instances=1, in_process={}, outside={})
 ASKER: Final = Actor(issuer="a-test", subject="the-asker", name="The asker")
-LONG_LEASES: Final = Leases(lease=60.0, renewal=20.0, retry=0.01)
+LONG_LEASES: Final = Leases(lease=86_400.0, renewal=20.0, retry=0.01)
 
 
 class GoneClaims(JobClaims):
@@ -222,7 +222,7 @@ def _claim() -> Claim:
         kind="work",
         token=uuid4(),
         attempts=1,
-        held_until=time.monotonic() + 30.0,
+        held_until=time.monotonic() + LONG_LEASES.lease,
     )
 
 
@@ -1039,10 +1039,10 @@ async def test_asked_unavailable_wakes_immediately_on_stop_and_returns_claim(
         on_claim=_claim_once(issued),
         on_asked=unavailable_asked,
     )
-    began = time.monotonic()
-    _ = await _stop_after_start(claims, asked_failed, stop, ends=())
+    with watched_bounds() as bounds:
+        _ = await _stop_after_start(claims, asked_failed, stop, ends=())
 
-    assert time.monotonic() - began < 25
+    assert not bounds.ran_out_by_itself(25)
     assert claims.returned_claims == [issued]
     assert [line["job"] for line in logged() if line["message"] == "claim returned"] == [issued.id]
 

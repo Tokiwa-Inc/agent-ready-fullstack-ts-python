@@ -1,4 +1,5 @@
 import { defineConfig, devices } from "@playwright/test";
+import { HANG_GUARD_MS } from "./hang-guard.ts";
 
 // Live mode runs against the dev server, so the app is served from "/" and the
 // backend half answers through its /api proxy. The subpath rigour lives in
@@ -13,6 +14,8 @@ const FRONTEND_PORT = Number(process.env.FRONTEND_PORT ?? 5173);
 
 export default defineConfig({
   testDir: "./e2e",
+  timeout: HANG_GUARD_MS,
+  expect: { timeout: HANG_GUARD_MS },
   testMatch: "**/*.live.spec.ts",
   fullyParallel: false,
   reporter: "list",

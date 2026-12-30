@@ -212,7 +212,7 @@ test("fails a spec that ends with a request that has no answer", async ({ contex
   try {
     await askForAnAnswerTheSpecHolds(probe);
 
-    await expect(finish({ flush: true, check: true })).rejects.toThrow(
+    await expect(finish({ flush: "at once", check: true })).rejects.toThrow(
       /a request this spec started has no answer[\s\S]*GET [^\s"]*\/held-probe/,
     );
   } finally {

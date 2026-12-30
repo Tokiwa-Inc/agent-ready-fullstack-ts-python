@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { defineConfig, devices } from "@playwright/test";
+import { HANG_GUARD_MS } from "./hang-guard.ts";
 
 // From the environment for the same reason BACKEND_PORT and FRONTEND_PORT are: a
 // second checkout is a normal way to work, and this run binds a port of its own.
@@ -21,6 +22,8 @@ const PREVIEW_COMMAND =
 
 export default defineConfig({
   testDir: "./e2e",
+  timeout: HANG_GUARD_MS,
+  expect: { timeout: HANG_GUARD_MS },
   // The live-mode spec needs both halves running and has its own config.
   testIgnore: "**/*.live.spec.ts",
   fullyParallel: true,
@@ -47,6 +50,6 @@ export default defineConfig({
     // a few seconds and turns a wrong answer into a named port conflict; run two
     // at once with PREVIEW_PORT.
     reuseExistingServer: false,
-    timeout: 120_000,
+    timeout: HANG_GUARD_MS,
   },
 });

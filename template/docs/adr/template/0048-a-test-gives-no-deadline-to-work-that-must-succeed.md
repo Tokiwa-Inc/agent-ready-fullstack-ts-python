@@ -20,25 +20,44 @@ does not remove it.
 
 ## Decision
 
+It holds for the backend tests, the component tests and the browser specs.
+
 - **A wait of a test ends on what it waits for:** an event, a process that exits, a store that
-  answers. It has no deadline.
-- **One hang guard covers each test.** `timeout` in `backend/pyproject.toml` is that guard. A run
-  can set another with `--timeout`. It dumps the stacks of the test that hangs.
+  answers, an element that the page draws. It has no deadline.
+- **One hang guard covers each test.** In the backend it is `timeout` in
+  `backend/pyproject.toml`. In the frontend it is `HANG_GUARD_MS` in `frontend/hang-guard.ts`,
+  which is also the value of each wait that a runner bounds by itself: the patience of Testing
+  Library, `expect.poll`, `eventually` and each Playwright assertion. A run can set another with
+  `--timeout` or `--testTimeout`.
+- **A test bounds no measured time.** A verdict that gets worse as time passes is a deadline that
+  the test judges after the work: an elapsed time under a length, or a remaining time over one. A
+  test of a wait that something else must end asserts that the wait did not run out by itself,
+  with `tests.bounds.Bounds.ran_out_by_itself`.
 - **A deadline that is meant to run out stands inside `pytest.raises(TimeoutError)`.** Load cannot
   fail it.
-- **Every other deadline is named with its reason,** in `TEMPLATE_DEADLINES` or in the project's
-  `backend/devtools/deadlines.py`. `backend/tests/test_deadlines.py` refuses one that is not named,
-  and a name that gives no deadline.
+- **Every other backend deadline is named with its reason,** in `TEMPLATE_DEADLINES` or in the
+  project's `backend/devtools/deadlines.py`.
+- **Two checks refuse the rest.** `backend/tests/test_deadlines.py` refuses a deadline that is not
+  named, a name that gives no deadline, and a bound on a measured time. `pnpm run seams` refuses a
+  wait or a test with a bound of its own, and a bound on a time that a spec or a test reads. No
+  list names an exception to a bound on a measured time, or to a frontend bound.
 
 ## Considered options
 
 - **A longer deadline, or a retry.** The test still races the machine, only less often.
-- **One shared constant for each guard.** It is still a second guard below the one of pytest, and
-  each new wait can pick another number.
+- **One shared constant for each guard.** It is still a second guard below the one of the runner,
+  and each new wait can pick another number.
+- **A short patience for each assertion, so that a test that is wrong fails soon.** The patience
+  also covers the work of a test that is right. A run that wants to fail soon sets
+  `--testTimeout`.
 
 ## Consequences
 
-- A test that hangs fails only at `timeout`, later than a guard of a few seconds did. Its message
-  names no step, so read the stacks that pytest dumps.
-- The check reads source. It does not find a deadline that a test hands to a helper in a variable,
-  or an assertion that bounds elapsed time from above.
+- A test that hangs, and an assertion that is wrong, fail only at the hang guard. That is later
+  than a guard of a few seconds. Set `--timeout` or `--testTimeout` while you write a test.
+- A backend test that hangs names no step, so read the stacks that pytest dumps. A browser spec
+  names the assertion that still waits.
+- The checks read source. They do not find a deadline that a test hands to a helper in a
+  variable, a bound on a duration that the product reports, or a bound of the product that a test
+  runs under. [0046](0046-a-test-ends-a-bound-and-never-shortens-it.md) holds the last of these at
+  the shipped length or longer.

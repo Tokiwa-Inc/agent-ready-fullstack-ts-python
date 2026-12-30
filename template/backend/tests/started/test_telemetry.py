@@ -22,6 +22,7 @@ from app.wiring import TelemetrySettings
 from tests.widgets import with_widgets
 
 EXPORT_TIMEOUT_SECONDS = 1
+A_TIMEOUT_PAST_THE_HANG_GUARD = 86_400
 
 
 @pytest.fixture
@@ -33,7 +34,22 @@ def silent_collector() -> Iterator[str]:
         yield f"http://127.0.0.1:{listening.getsockname()[1]}"
 
 
-def test_a_collector_that_hangs_slows_no_request_and_holds_shutdown_to_two_timeouts(
+def test_a_collector_that_does_not_answer_holds_no_request(
+    monkeypatch: pytest.MonkeyPatch, held_collector: tuple[str, threading.Event]
+) -> None:
+    endpoint, answer = held_collector
+    monkeypatch.setenv(OTLP_ENDPOINT_ENV, endpoint)
+    monkeypatch.setenv(SERVICE_NAME_ENV, "tasks-test")
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_TIMEOUT", str(A_TIMEOUT_PAST_THE_HANG_GUARD))
+
+    with TestClient(with_widgets(create_app())) as client:
+        statuses = [client.get("/widgets").status_code for _ in range(2)]
+        answer.set()
+
+    assert statuses == [200, 200]
+
+
+def test_a_collector_that_hangs_does_not_stop_the_shutdown(
     monkeypatch: pytest.MonkeyPatch, silent_collector: str
 ) -> None:
     monkeypatch.setenv(OTLP_ENDPOINT_ENV, silent_collector)
@@ -41,16 +57,32 @@ def test_a_collector_that_hangs_slows_no_request_and_holds_shutdown_to_two_timeo
     monkeypatch.setenv("OTEL_EXPORTER_OTLP_TIMEOUT", str(EXPORT_TIMEOUT_SECONDS))
 
     with TestClient(with_widgets(create_app())) as client:
-        routed = client.get("/widgets")
-        started = time.monotonic()
         answered = client.get("/widgets")
-        answering = time.monotonic() - started
-        stopping = time.monotonic()
-    stopped = time.monotonic() - stopping
 
-    assert routed.status_code == answered.status_code == 200
-    assert answering < EXPORT_TIMEOUT_SECONDS / 2
-    assert stopped < 2 * EXPORT_TIMEOUT_SECONDS + 1.5
+    assert answered.status_code == 200
+
+
+@pytest.fixture
+def held_collector() -> Iterator[tuple[str, threading.Event]]:
+    """A Collector that answers no post until the test sets the event."""
+    answer = threading.Event()
+
+    class Held(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            self.rfile.read(int(self.headers["content-length"]))
+            _ = answer.wait()
+            self.send_response(200)
+            self.end_headers()
+
+        @override
+        def log_message(self, format: str, *args: object) -> None:
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Held)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{server.server_address[1]}", answer
+    answer.set()
+    server.shutdown()
 
 
 @pytest.fixture

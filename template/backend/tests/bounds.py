@@ -105,6 +105,11 @@ class Bounds:
         handle.get_context().run(timer.run)
         return True
 
+    def ran_out_by_itself(self, bound: float) -> bool:
+        """Whether a wait for `bound` seconds lasted until its own timer ended it. A test of a wait
+        that something else must end asserts that this is false."""
+        return self._passed(bound)
+
     def watch(
         self,
         loop: asyncio.AbstractEventLoop,

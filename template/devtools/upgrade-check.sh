@@ -32,10 +32,10 @@ network=1
 docker run --detach --rm --network "$name" --name "$name-db" \
   --env POSTGRES_PASSWORD=upgrade "$UPGRADE_POSTGRES" -c fsync=off -c jit=off > /dev/null
 containers="$name-db"
-ready_by=$((SECONDS + 30))
+ready_by=$((SECONDS + 600))
 until docker exec "$name-db" pg_isready -U postgres -q; do
   if [ "$SECONDS" -ge "$ready_by" ]; then
-    echo "upgrade: Postgres did not start within 30 seconds" >&2
+    echo "upgrade: Postgres did not start within 600 seconds" >&2
     exit 1
   fi
   sleep 0.2
