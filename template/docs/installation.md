@@ -1784,6 +1784,18 @@ What to expect, because it is not all free:
     `devtools/install.sh`.
   [adr/template/0045](adr/template/0045-a-check-fetches-nothing.md) says why.
 
+- **From 0.172.0 a test refuses an asyncio primitive used on a second event loop.** A lock binds to
+  a loop only when a use contends, so a test that drove one store from two loops passed until the
+  machine was loaded. `bind_every_primitive()` in `tests/event_loop.py` binds each lock, semaphore,
+  event and queue at its first use. This is a major change, and it is a minor while the version
+  starts with `0.`. After the update:
+  - A test that reads or writes the app's store from the test's loop while a `TestClient` is open
+    runs that call on the client's loop: `client.portal.call(...)`.
+  - `tests/test_loop_bound_state.py` refuses a module of `app/` that keeps a primitive for the life
+    of the process. Make it where the work starts, or keep it in a `weakref.WeakValueDictionary`.
+  - If you merged `backend/tests/conftest.py` by hand, call `bind_every_primitive()` beside
+    `refuse_blocking_subprocess()`.
+
 - **From 0.169.0 one hang guard is the only bound on a test, in both halves.** A runner's own
   patience failed work that still moved: 5 s for an assertion, 1 s for `vi.waitFor`, 30 s for a
   browser spec. This is a major change, and it is a minor while the version starts with `0.`.
