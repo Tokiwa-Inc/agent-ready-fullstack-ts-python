@@ -32,7 +32,11 @@ declare global {
   }
 }
 
-export function openTheMockSeam(worker: SetupWorker, movesHeld: boolean): void {
+export async function openTheMockSeam(
+  worker: SetupWorker,
+  movesHeld: boolean,
+  start: () => Promise<unknown>,
+): Promise<void> {
   if (movesHeld) holdMockMoves();
   const seam: MockSeam = {
     worker,
@@ -45,7 +49,9 @@ export function openTheMockSeam(worker: SetupWorker, movesHeld: boolean): void {
       finish: mockMovesFinish,
     },
   };
+  if (window.mockSetups !== undefined) {
+    for (const setup of window.mockSetups) setup(seam);
+  }
+  await start();
   window.msw = seam;
-  if (window.mockSetups === undefined) return;
-  for (const setup of window.mockSetups) setup(seam);
 }
