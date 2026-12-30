@@ -86,6 +86,15 @@ start. No check sees such a wait.
   a new snapshot.
 - **A wait through `waits.waiting` inside a block raises `HeldAcrossAWait`**, in a unit and
   outside every unit, because the block holds the connection until it ends.
+- **A request gives its connection back between blocks before it uses a database that its unit
+  does not hold.** A library that keeps a pool of its own is such a database. The unit cannot see
+  its work. The request's connection then sits idle in an open transaction for as long as that
+  work takes: Postgres ends the session at `idle_in_transaction_session_timeout`, and each request
+  holds one connection while it waits for another. The project calls
+  `units.return_between_blocks` at the place where the library takes a connection. Inside a block
+  it gives back nothing: a block that reads the library under its lock is a decision of that
+  code. `test_a_request_holds_no_connection_between_blocks_while_it_uses_another_database` holds
+  this.
 - **In an HTTP request, the session check and the request event use the connection of the
   unit.** The identity seam runs before the tenant is known, so it reads in a bare block. The
   first read of the snapshot then sets the tenant and the actor on the same connection.

@@ -10,7 +10,8 @@ holds one, and a pool of any size cannot lock.
 A block takes a connection from the pool when it starts, and gives it back when it ends. So a
 unit that waits between two blocks holds no connection, whatever it waits on. The one exception
 is an HTTP request, which reads one snapshot until it writes: it holds its connection between
-blocks, until it ends, its response starts, or `return_the_connection` runs before a wait.
+blocks, until it ends, its response starts, `return_the_connection` runs before a wait, or
+`return_between_blocks` runs before a use of a database that the unit does not hold.
 
 Each use is a block. The blocks of a unit run one at a time. A block inside a
 block of the same task runs on the connection of the outer block, in the transaction of the
@@ -287,7 +288,17 @@ async def return_the_connection(on: str) -> None:
             raise refused
         _would_refuse(route, refused)
         return
-    if opened is not None and opened.reads_a_snapshot:
+    await return_between_blocks()
+
+
+async def return_between_blocks() -> None:
+    """Give back the connection that an HTTP request holds between two blocks, and end its
+    snapshot, before the request uses a database that its unit does not hold, such as the pool of
+    a library. A read after it opens a new snapshot. Inside a block, the block keeps its
+    connection, so a lock that it holds lasts across the use. Any other unit of work holds no
+    connection between blocks, so it gives back nothing."""
+    opened = _UNIT.get()
+    if opened is not None and opened.reads_a_snapshot and not _INSIDE.get():
         await opened.give_back()
 
 
