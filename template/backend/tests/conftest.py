@@ -13,6 +13,9 @@ Any other record asyncio logs from WARNING up is an error too, except its line t
 long in wall time. A record logged between two tests, by a fixture wider than one test, is an
 error at teardown of the next test, or of the last one.
 
+**An asyncio primitive used on a second event loop fails at once.** `bind_every_primitive()` binds
+each lock, semaphore, event and queue to the loop of its first use, contended or not.
+
 **A blocking subprocess call on a running event loop fails at once.** `refuse_blocking_subprocess()`
 refuses `subprocess.run`, `subprocess.call`, `subprocess.check_call`, `subprocess.check_output`,
 `subprocess.Popen.wait`, `subprocess.Popen.communicate`, `os.system` and `os.popen` on any thread
@@ -82,6 +85,7 @@ from tests.bounds import (
 from tests.event_loop import (
     Reported,
     StepLimit,
+    bind_every_primitive,
     longest_steps,
     measure_every_step,
     refuse_blocking_subprocess,
@@ -98,6 +102,7 @@ STARTED: Final = "started"
 STEP_LIMIT = StepLimit()
 measure_every_step(STEP_LIMIT)
 refuse_blocking_subprocess()
+bind_every_primitive()
 refuse_shortened_bounds()
 
 SHIPPED_CONSTANTS: Final = bound_constants()
