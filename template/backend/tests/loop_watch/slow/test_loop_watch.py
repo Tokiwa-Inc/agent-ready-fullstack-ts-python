@@ -7,7 +7,7 @@ import time
 from typing import Any
 
 from app import log
-from app.loop_watch import REPORTED_CPU_SECONDS, TICK_SECONDS, LoopWatch
+from app.loop_watch import REPORTED_CPU_SECONDS, TICK_EVERY_SECONDS, LoopWatch
 from app.pacing import yield_now
 from tests.clock import elapse, hold_the_thread
 from tests.conftest import Logged
@@ -36,7 +36,7 @@ async def test_a_loop_held_in_cpu_is_named_by_the_innermost_frame_of_this_projec
     log.configure(None)
     with LoopWatch(None):
         holds_through_the_standard_library(HOLD)
-        await elapse(2 * TICK_SECONDS)
+        await elapse(2 * TICK_EVERY_SECONDS)
     asyncio_reports.held_on_purpose()
 
     [line] = held(logged)
@@ -44,7 +44,7 @@ async def test_a_loop_held_in_cpu_is_named_by_the_innermost_frame_of_this_projec
     assert line["code.function.name"] == f"{__name__}.{holds_through_the_standard_library.__name__}"
     assert isinstance(line["code.line.number"], int)
     assert line["cpu_ms"] >= HOLD * 1000
-    assert line["late_ms"] >= (HOLD - TICK_SECONDS) * 1000
+    assert line["late_ms"] >= (HOLD - TICK_EVERY_SECONDS) * 1000
 
 
 async def test_a_loop_held_in_a_wait_is_a_delay_and_is_named_nowhere(
@@ -54,10 +54,10 @@ async def test_a_loop_held_in_a_wait_is_a_delay_and_is_named_nowhere(
     delays: list[float] = []
     with LoopWatch(delays.append):
         waits(HOLD)
-        await elapse(2 * TICK_SECONDS)
+        await elapse(2 * TICK_EVERY_SECONDS)
     asyncio_reports.held_on_purpose()
 
-    assert max(delays) >= HOLD - TICK_SECONDS
+    assert max(delays) >= HOLD - TICK_EVERY_SECONDS
     assert held(logged) == []
 
 
@@ -83,7 +83,7 @@ async def test_a_watch_that_ended_names_nothing_and_leaves_no_thread(
     with LoopWatch(None):
         await yield_now()
     holds_through_the_standard_library(HOLD)
-    await elapse(2 * TICK_SECONDS)
+    await elapse(2 * TICK_EVERY_SECONDS)
     asyncio_reports.held_on_purpose()
 
     assert threading.active_count() == threads

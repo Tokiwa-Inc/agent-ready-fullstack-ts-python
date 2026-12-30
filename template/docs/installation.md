@@ -1784,6 +1784,17 @@ What to expect, because it is not all free:
     `devtools/install.sh`.
   [adr/template/0045](adr/template/0045-a-check-fetches-nothing.md) says why.
 
+- **From 0.167.0 a test shortens no time constant of the app that bounds a wait.** Before, only a
+  `*_WITHIN_SECONDS` or `*_BUDGET_SECONDS` constant was refused. Now each time constant is a bound,
+  unless its name says `EVERY` or `PAUSE`.
+  [adr/template/0046](adr/template/0046-a-test-ends-a-bound-and-never-shortens-it.md) says why.
+  `TICK_SECONDS` and `LOOK_SECONDS` in `app/loop_watch.py` are now `TICK_EVERY_SECONDS` and
+  `LOOK_EVERY_SECONDS`. This is a major change, and it is a minor while the version starts with
+  `0.`. After the update:
+  - A test that shortens a bound fails with `ShortenedBound`. End the one wait with
+    `tests/bounds.py`.
+  - A constant of yours that is a period or a delay must say `EVERY` or `PAUSE`.
+
 - **From 0.163.0 a component test gets each mock answer late, one at a time.** A mock that answered
   at once let a test pass while its screen still loaded. `tests/answers.ts` now holds each answer,
   and `tests/setup.ts` installs it. This is a major change, and it is a minor while the version
