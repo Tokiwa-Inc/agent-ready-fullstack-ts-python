@@ -1817,6 +1817,14 @@ What to expect, because it is not all free:
     `tests/event_loop.py`.
   - In `CONTEXT.md`, take the entries "Step work" and "Gross hold".
 
+- **From 0.165.1 a gate test reads a clock that the test moves.** A commit gate test failed on a
+  loaded machine, because its verdict followed the real clock or a fixed wait. After the update, a
+  test of your own that calls `a_clone_with_a_gate` follows two rules:
+  - The gate reads the time from `gate_clock(clone)`. Write seconds to that file. A `sleep` in the
+    recipe moves no time. `a_clock_the_test_moves` is gone.
+  - A recipe that must hold something until another process sees it waits for a signal from that
+    process.
+
 **If you deleted an entry from `ddl.py`, read this before updating.** Deleting one used to be
 silent. It is not any more: every database that applied that entry reports a key your build no
 longer carries. The `serving` log line names the key, and `make schema` refuses to forget it.

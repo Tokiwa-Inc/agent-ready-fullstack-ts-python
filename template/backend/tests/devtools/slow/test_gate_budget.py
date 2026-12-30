@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.test_gate import WATCH_MEMORY, a_clone_with_a_gate, run_the_gate
+from tests.test_gate import WATCH_MEMORY, a_clone_with_a_gate, gate_clock, run_the_gate
 
 
 def test_a_gate_within_its_budget_on_the_clock_passes_and_says_so(tmp_path: Path):
@@ -14,19 +14,43 @@ def test_a_gate_within_its_budget_on_the_clock_passes_and_says_so(tmp_path: Path
     ran = run_the_gate(clone)
 
     assert ran.returncode == 0, ran.stderr
-    assert "s on the clock of a 5s budget" in ran.stderr
+    assert "0s on the clock of a 5s budget" in ran.stderr
 
 
-def test_a_gate_that_waits_past_its_budget_on_the_clock_is_over_it(tmp_path: Path):
-    clone = a_clone_with_a_gate(tmp_path, "sleep 2; echo ran >> ran.log", budget=1)
+def test_a_gate_whose_checks_take_longer_than_its_budget_on_the_clock_is_over_it(
+    tmp_path: Path,
+):
+    clone = a_clone_with_a_gate(tmp_path, "sh checks.sh", budget=1)
+    (clone / "checks.sh").write_text(f'echo 2 > "{gate_clock(clone)}"\n', encoding="utf-8")
 
     ran = run_the_gate(clone)
 
     assert ran.returncode != 0
+    assert "2s on the clock of a 1s budget" in ran.stderr
     assert "Over budget" in ran.stderr
 
 
-HOLD_300_MB = """perl -e '$$held = "a" x 300_000_000; sleep 2'"""
+def held_until_sampled(tmp_path: Path, tools: Path, held_bytes: int) -> str:
+    """A shell command that holds `held_bytes` bytes until `watch-memory.pl` has taken a whole
+    sample of them. It writes a `ps` into `tools`, which must be first on the watched path. Each
+    sample starts with one `ps` call, so the second call that finds the bytes held releases the
+    command."""
+    holds, listed, release = tmp_path / "holds", tmp_path / "listed", tmp_path / "release"
+    os.mkfifo(release)
+    tools.mkdir(exist_ok=True)
+    (tools / "ps").write_text(
+        "#!/bin/sh\n"
+        "PATH=/usr/bin:/bin\n"
+        f'if [ -e "{listed}" ]; then rm "{listed}" "{holds}"; : > "{release}"\n'
+        f'elif [ -e "{holds}" ]; then : > "{listed}"; fi\n'
+        'exec ps "$@"\n'
+    )
+    (tools / "ps").chmod(0o755)
+    return (
+        'perl -e \'$held = "a" x $ARGV[0]; open($holds, ">", $ARGV[1]) or die $!; '
+        'open($release, "<", $ARGV[2]) or die $!; <$release>\' '
+        f'{held_bytes} "{holds}" "{release}"'
+    )
 
 
 def test_a_gate_within_its_memory_budget_passes_and_says_so(tmp_path: Path):
@@ -39,7 +63,9 @@ def test_a_gate_within_its_memory_budget_passes_and_says_so(tmp_path: Path):
 
 
 def test_a_gate_whose_child_holds_more_than_its_memory_budget_is_over_it(tmp_path: Path):
-    clone = a_clone_with_a_gate(tmp_path, HOLD_300_MB, memory_budget_mib=100)
+    clone = a_clone_with_a_gate(tmp_path, "sh hold.sh", memory_budget_mib=100)
+    hold = held_until_sampled(tmp_path, tmp_path / "bin", 300_000_000)
+    (clone / "hold.sh").write_text(f"{hold}\n", encoding="utf-8")
 
     ran = run_the_gate(clone)
 
@@ -81,10 +107,10 @@ READ_TWICE_BESIDE_A_CHILD = """
 own="{proc}/$$"
 mkdir "$own"
 echo $$ > "{proc}/root"
-sleep 60 &
+mkfifo "$own/first" "$own/second" "$own/end"
+cat "$own/end" &
 mkdir "{proc}/$!"
 printf '{child}' > "{proc}/$!/{file}"
-mkfifo "$own/first" "$own/second"
 mv "$own/first" "$own/{file}"
 exec 3>"$own/{file}"
 mv "$own/second" "$own/{file}"
@@ -170,8 +196,14 @@ def test_a_process_list_that_is_not_a_tree_adds_no_other_process(tmp_path: Path,
 
 
 def test_with_no_process_memory_file_the_resident_memory_of_the_tree_is_counted(tmp_path: Path):
-    record = watched(tmp_path, "sleep 1.2")
+    tools = tmp_path / "bin"
+
+    record = watched(
+        tmp_path,
+        held_until_sampled(tmp_path, tools, 100_000_000),
+        path=f"{tools}:/usr/bin:/bin",
+    )
 
     count, source = record.split()
     assert source == "rss"
-    assert int(count) > 0
+    assert int(count) >= 95
