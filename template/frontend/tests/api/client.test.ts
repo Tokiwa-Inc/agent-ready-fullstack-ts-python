@@ -5,6 +5,7 @@ import { ApiError, clientEventsApi, Held, request, Unreached } from "@/api/clien
 import { server } from "@/mocks/node";
 
 const REQUEST_ID = "0f8c2c1b9d2e4b6f8a1c3e5d7f9b0a2c";
+const AN_HOUR_MS = 3_600_000;
 const LONG_DAYS: Record<string, string> = {
   Mon: "Monday",
   Tue: "Tuesday",
@@ -15,14 +16,19 @@ const LONG_DAYS: Record<string, string> = {
   Sun: "Sunday",
 };
 
-function refusedWithRetryAfter(path: string, status: number, retryAfter: string): () => number {
+function refusedWithRetryAfter(
+  path: string,
+  status: number,
+  retryAfter: string,
+  served: Record<string, string> = {},
+): () => number {
   let reached = 0;
   server.use(
     http.get(`${API_BASE_URL}${path}`, () => {
       reached += 1;
       return HttpResponse.json(
         { detail: "Too many requests" },
-        { status, headers: { "retry-after": retryAfter, "x-request-id": REQUEST_ID } },
+        { status, headers: { "retry-after": retryAfter, "x-request-id": REQUEST_ID, ...served } },
       );
     }),
   );
@@ -155,7 +161,10 @@ describe("a Retry-After the client reads", () => {
       },
     ],
   ])("reads a Retry-After that names an HTTP date in the %s form", async (_form, written) => {
-    refusedWithRetryAfter("/held-until", 503, written(new Date(Date.now() + 30_000)));
+    const server = Date.now() - AN_HOUR_MS;
+    refusedWithRetryAfter("/held-until", 503, written(new Date(server + 30_000)), {
+      date: new Date(server).toUTCString(),
+    });
 
     await expect(request("/held-until")).rejects.toMatchObject({ retryAfterSeconds: 30 });
   });
@@ -175,6 +184,38 @@ describe("a Retry-After the client reads", () => {
     await expect(refused).rejects.toMatchObject({
       status: 429,
       message: `Too many requests. Its Retry-After "${said}" is neither a number of seconds nor an HTTP date`,
+    });
+    await expect(request("/not-held")).resolves.toEqual({ ok: true });
+  });
+});
+
+describe("a Retry-After date and the response's own Date", () => {
+  beforeEach(onADayOfItsOwn);
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("counts an HTTP date from the response's Date when the server's clock is ahead", async () => {
+    const server = Date.now() + AN_HOUR_MS;
+    refusedWithRetryAfter("/held-ahead", 503, new Date(server + 30_000).toUTCString(), {
+      date: new Date(server).toUTCString(),
+    });
+
+    await expect(request("/held-ahead")).rejects.toMatchObject({ retryAfterSeconds: 30 });
+  });
+
+  it.each<[string, Record<string, string>, string]>([
+    ["no Date", {}, "the response has no Date to count from"],
+    ["a Date that is not one", { date: "today" }, 'the response\'s Date "today" is not one'],
+  ])("holds nothing for an HTTP date in a response with %s", async (_case, served, why) => {
+    const said = new Date(Date.now() + 30_000).toUTCString();
+    refusedWithRetryAfter("/held-undated", 429, said, served);
+    server.use(http.get(`${API_BASE_URL}/not-held`, () => HttpResponse.json({ ok: true })));
+
+    await expect(request("/held-undated")).rejects.toMatchObject({
+      status: 429,
+      message: `Too many requests. Its Retry-After "${said}" is an HTTP date, and ${why}`,
     });
     await expect(request("/not-held")).resolves.toEqual({ ok: true });
   });
