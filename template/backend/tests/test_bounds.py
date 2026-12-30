@@ -1,6 +1,10 @@
 import asyncio
+import sys
 from dataclasses import replace
+from datetime import timedelta
+from types import ModuleType
 
+import httpx
 import pytest
 
 from app import waits
@@ -41,8 +45,62 @@ def test_a_constant_bound_made_shorter_is_named() -> None:
         patched.setattr(waits, "CANCELLED_WITHIN_SECONDS", 0.01)
         [shorter] = changed_constants(shipped)
 
-    assert shorter.startswith("app.waits.CANCELLED_WITHIN_SECONDS is 0.01 s here")
+    assert shorter.startswith("app.waits.CANCELLED_WITHIN_SECONDS is 0.01 here")
     assert changed_constants(shipped) == []
+
+
+@pytest.mark.parametrize(
+    ("name", "ships", "shortened"),
+    [
+        ("CALL_SECONDS", 8.0, 0.05),
+        ("LOOK_WAIT_S", 8, 1),
+        ("FETCH_WITHIN", 30.0, 0.05),
+        ("LOST_AFTER", timedelta(minutes=30), timedelta(seconds=1)),
+        ("START_FOR", 600.0, 0.02),
+        ("CLIENT_TIMEOUT", httpx.Timeout(10.0), httpx.Timeout(10.0, connect=0.1)),
+    ],
+)
+def test_a_constant_that_says_a_time_is_a_bound(
+    monkeypatch: pytest.MonkeyPatch, name: str, ships: object, shortened: object
+) -> None:
+    module = _a_module_of_the_app(monkeypatch, name, ships)
+    shipped = bound_constants()
+
+    monkeypatch.setattr(module, name, shortened)
+    [shorter] = changed_constants(shipped)
+    monkeypatch.setattr(module, name, ships)
+
+    assert shorter.startswith(f"{module.__name__}.{name} is ")
+
+
+@pytest.mark.parametrize(
+    ("name", "ships", "changed"),
+    [
+        ("LOOK_EVERY_SECONDS", 30.0, 0.01),
+        ("RETRY_PAUSE_SECONDS", 5.0, 0.01),
+        ("READY_WITHIN", 300.0, -1.0),
+        ("SWEPT_AFTER", timedelta(days=1), timedelta(0)),
+        ("CALL_SECONDS", 8.0, 9.0),
+    ],
+)
+def test_a_period_a_pause_a_zero_bound_and_a_longer_bound_are_free(
+    monkeypatch: pytest.MonkeyPatch, name: str, ships: object, changed: object
+) -> None:
+    module = _a_module_of_the_app(monkeypatch, name, ships)
+    shipped = bound_constants()
+
+    monkeypatch.setattr(module, name, changed)
+    shorter = changed_constants(shipped)
+    monkeypatch.setattr(module, name, ships)
+
+    assert shorter == []
+
+
+def _a_module_of_the_app(monkeypatch: pytest.MonkeyPatch, name: str, value: object) -> ModuleType:
+    module = ModuleType("app.a_module_of_a_test")
+    setattr(module, name, value)
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+    return module
 
 
 async def test_a_test_ends_the_one_wait_it_names() -> None:

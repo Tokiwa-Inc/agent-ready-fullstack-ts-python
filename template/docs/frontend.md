@@ -32,6 +32,7 @@ frontend/
   e2e/mock.ts         how a spec changes a mock answer and moves mock time
   devtools/           the frontend's own gates, and the scanner they share
   devtools/seams.debt.mjs specs that still import test from @playwright/test -- yours
+  devtools/clock-reads.mjs your specs and tests that read a clock -- yours
 ```
 
 `src/mocks/` is the fixture layer every component test runs against. Keep it when the backend
@@ -52,6 +53,12 @@ uses only `seam` and the value it is given. `pnpm run seams` refuses a replaceme
 `window.fetch`, a sleep, a decision on what the page holds at one instant, a route in a mock
 spec, and a timer or a clock read in `src/mocks/` outside the clock. [adr/template/0041](adr/template/0041-a-test-holds-the-mock-clock-and-changes-a-mock-answer-through-msw.md)
 says why.
+
+**A spec or a test asserts what happened, not how long it took.** `pnpm run seams` refuses
+`performance.now`, `process.hrtime` and `process.cpuUsage` in `tests/` and `e2e/`, except in the
+files that `devtools/seams.mjs` or `devtools/clock-reads.mjs` names. A name is for a read that
+decides no verdict.
+[adr/template/0047](adr/template/0047-a-test-judges-the-work-of-a-step-and-not-its-time.md) says why.
 
 **Every end-to-end spec runs through `e2e/browser.ts` or `e2e/signed-in.ts`.** `startClientEvents`
 records each error `ClientEvent` into `window.clientEvents` and notifies `window.onClientEvent`,

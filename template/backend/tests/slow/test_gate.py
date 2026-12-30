@@ -6,6 +6,7 @@ from tests.test_gate import (
     HOLD,
     WORKTREE_TREE,
     a_clone_with_a_gate,
+    gate_clock,
     run_the_gate,
     times_the_gate_ran,
 )
@@ -15,29 +16,17 @@ from tests.test_gate_wait import HOLD_THE_LOCK, line_from, running
 def test_a_gate_that_waited_its_turn_is_not_charged_for_the_wait(tmp_path: Path):
     """A gate that waits for the lock spends none of its budget on the wait."""
     clone = a_clone_with_a_gate(tmp_path, "echo ran >> ran.log", budget=1)
-    clock = a_clock_the_test_moves(clone)
     command = ["sh", "-c", HOLD_THE_LOCK, "sh", str(tmp_path / "gate.lock"), str(HOLD)]
     with running(command, clone, subprocess.PIPE) as holder:
         assert line_from(holder.stdout) == "held\n"
         with running(["sh", "devtools/gate.sh"], clone) as waiting:
             assert "waiting for the gate already running" in line_from(waiting.stderr)
-            clock.write_text("3600\n", encoding="utf-8")
+            gate_clock(clone).write_text("3600\n", encoding="utf-8")
             holder.communicate(input="continue\n")
             _, error = waiting.communicate()
 
     assert waiting.returncode == 0, error
     assert times_the_gate_ran(clone) == 1
-
-
-def a_clock_the_test_moves(clone: Path) -> Path:
-    """Put a `date` on the path of `clone`'s gate that answers `+%s` with what the returned file
-    holds, which starts at 0."""
-    clock = clone.parent / "clock"
-    clock.write_text("0\n", encoding="utf-8")
-    date = clone.parent / "bin" / "date"
-    date.write_text(f'#!/bin/sh\nexec cat "{clock}"\n', encoding="utf-8")
-    date.chmod(0o755)
-    return clock
 
 
 def test_a_green_gate_is_not_run_again_over_the_same_tree(tmp_path: Path):

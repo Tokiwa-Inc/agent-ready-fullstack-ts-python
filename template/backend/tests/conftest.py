@@ -3,12 +3,12 @@
 **The development loop is set before anything imports the app**, so a module that reads
 `APP_ENV` at import reads `development`.
 
-**A step that uses more than `HELD_SECONDS` of CPU on the reference core, on an event loop, is an
-error at teardown of its test.** A garbage collection during the step does not count.
-`devtools/reference_core.py` names the reference core. At import, this module times a fixed workload on
-this machine, once per process, and scales the limit to it. So a step that passes here passes on
-the reference core. asyncio runs in debug mode on every event
-loop here: the one `TestClient` serves the app on, and the one pytest-asyncio runs a test on.
+**A step on an event loop that runs more than `HELD_WORK` calls and loop turns is an error at
+teardown of its test.** The count does not depend on the machine or its load. So is a step that
+uses more than `HELD_SECONDS` of CPU, which only a gross hold does. A garbage collection during
+the step does not count. The end of the run names the steps that used the most CPU. asyncio runs
+in debug mode on every event loop here: the one `TestClient` serves the app on, and the one
+pytest-asyncio runs a test on.
 Any other record asyncio logs from WARNING up is an error too, except its line that a step took
 long in wall time. A record logged between two tests, by a fixture wider than one test, is an
 error at teardown of the next test, or of the last one.
@@ -25,8 +25,8 @@ lives for one test: the test that stops it must be the test that started it. A r
 `docs/adr/template/0018`.
 
 **A test shortens no bound of the app.** A bound under the shipped one raises `ShortenedBound`,
-where it is built or, for a `*_WITHIN_SECONDS` or `*_BUDGET_SECONDS` constant, when the test
-ends. `tests/bounds.py` says how a test ends a wait instead.
+where it is built or, for a constant, when the test ends. `tests/bounds.py` says which constants
+bound a wait, and how a test ends a wait instead.
 
 **A share of an app lasts for one test.** After every fixture of a test is torn down,
 `take_back` ends each share that `tests.routed.routed` made with it, and raises
@@ -82,10 +82,10 @@ from tests.bounds import (
 from tests.event_loop import (
     Reported,
     StepLimit,
+    longest_steps,
     measure_every_step,
     refuse_blocking_subprocess,
     reported,
-    step_limit_on_this_machine,
 )
 from tests.routed import take_back
 from tests.tiers import python_tiers
@@ -95,7 +95,7 @@ TESTS: Final = Path(__file__).parent
 STARTED: Final = "started"
 """The folder under `tests/` that holds the tests of the started app, in the default run."""
 
-STEP_LIMIT = step_limit_on_this_machine()
+STEP_LIMIT = StepLimit()
 measure_every_step(STEP_LIMIT)
 refuse_blocking_subprocess()
 refuse_shortened_bounds()
@@ -115,6 +115,11 @@ def paths_asked_for(config: pytest.Config) -> list[Path]:
 def pytest_terminal_summary(
     terminalreporter: pytest.TerminalReporter, config: pytest.Config
 ) -> None:
+    for step in longest_steps():
+        terminalreporter.write_line(
+            f"event loop step: {step.seconds:.3f} s of CPU, {step.work} calls and loop turns, "
+            f"in {step.test}"
+        )
     asked_for = paths_asked_for(config)
     for tier in python_tiers():
         under_it = [one for one in asked_for if tier.folder in one.parts]
@@ -254,7 +259,8 @@ def pytest_runtest_call() -> Generator[None, object, object]:
     result = yield
     if shorter := changed_constants(SHIPPED_CONSTANTS):
         raise ShortenedBound(
-            f"{'; '.join(shorter)}. End the wait under test with tests.bounds.watched_bounds."
+            f"{'; '.join(shorter)}. End the wait under test with tests.bounds.watched_bounds. A "
+            f"period says EVERY in its name, and a delay before the next try says PAUSE."
         )
     return result
 

@@ -484,7 +484,8 @@ def a_clone_with_a_gate(
     """A git checkout with both halves "installed", the runner and its helpers copied in, and a
     `gate-commit` target that runs `recipe`. The lock is moved into `tmp_path`, so a gate already
     holding this project's lock -- the one running this test -- does not hold this one. The
-    memory budget is `memory_budget_mib`, whatever the CPU count."""
+    memory budget is `memory_budget_mib`, whatever the CPU count. The gate reads the time from
+    `gate_clock(clone)`, which stands at 0 until a write moves it."""
     clone = tmp_path / "clone"
     (clone / "devtools").mkdir(parents=True)
     runner = RUNNER.read_text(encoding="utf-8")
@@ -508,11 +509,18 @@ def a_clone_with_a_gate(
     (clone / "kept.txt").write_text("one\n", encoding="utf-8")
     tools = tmp_path / "bin"
     tools.mkdir()
-    for tool in ("pnpm", "uv"):
-        (tools / tool).write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    gate_clock(clone).write_text("0\n", encoding="utf-8")
+    stand_ins = {"pnpm": "exit 0", "uv": "exit 0", "date": f'exec cat "{gate_clock(clone)}"'}
+    for tool, body in stand_ins.items():
+        (tools / tool).write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
         (tools / tool).chmod(0o755)
     subprocess.run(["git", "init", "-q"], cwd=clone, check=True)
     return clone
+
+
+def gate_clock(clone: Path) -> Path:
+    """The file that holds the whole seconds `clone`'s gate reads as the time."""
+    return clone.parent / "clock"
 
 
 def run_the_gate(clone: Path) -> subprocess.CompletedProcess[str]:

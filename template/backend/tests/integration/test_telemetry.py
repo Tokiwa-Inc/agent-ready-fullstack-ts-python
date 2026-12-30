@@ -21,7 +21,7 @@ from opentelemetry.trace import SpanKind
 
 from app import telemetry, units, worker
 from app.deps import database_of
-from app.loop_watch import TICK_SECONDS
+from app.loop_watch import TICK_EVERY_SECONDS
 from app.main import create_app
 from app.store.pg import PostgresDatabase
 from tests.clock import elapse
@@ -235,4 +235,4 @@ async def _until_reported(metrics: InMemoryMetricReader, name: str) -> set[str]:
         )
         if name in names:
             return names
-        await elapse(TICK_SECONDS)
+        await elapse(TICK_EVERY_SECONDS)

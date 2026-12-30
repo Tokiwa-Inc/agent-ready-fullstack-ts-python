@@ -16,7 +16,7 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 
 from app import telemetry
 from app.deployment import OTLP_ENDPOINT_ENV, SERVICE_NAME_ENV
-from app.loop_watch import TICK_SECONDS
+from app.loop_watch import TICK_EVERY_SECONDS
 from app.main import create_app
 from app.wiring import TelemetrySettings
 from tests.widgets import with_widgets
@@ -102,7 +102,7 @@ def test_a_started_app_records_how_late_its_event_loop_ran(monkeypatch: pytest.M
     monkeypatch.setenv(SERVICE_NAME_ENV, "tasks-test")
 
     with TestClient(create_app()):
-        time.sleep(3 * TICK_SECONDS)
+        time.sleep(3 * TICK_EVERY_SECONDS)
         collected = metrics.get_metrics_data()
 
     assert collected is not None
