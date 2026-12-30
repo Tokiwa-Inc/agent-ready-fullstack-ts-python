@@ -26,24 +26,11 @@ verified() {
     }
 }
 
-download() {
-    curl -fsSL -o "$1" "https://github.com/$repository/releases/download/$tag/$asset" && return 0
-    echo "pinned: the release link of $asset failed. Fetching it through the GitHub API." >&2
-    address="$(curl -fsSL "https://api.github.com/repos/$repository/releases/tags/$tag" | awk -v name="\"$asset\"," '
-        $1 == "\"url\":" && $2 ~ /\/releases\/assets\// { url = $2 }
-        $1 == "\"name\":" && $2 == name { gsub(/[",]/, "", url); print url; exit }')"
-    [ -n "$address" ] || {
-        echo "pinned: the GitHub API names no asset $asset in the release $tag of $repository" >&2
-        return 1
-    }
-    curl -fsSL -H "Accept: application/octet-stream" -o "$1" "$address"
-}
-
 if [ ! -f "$held" ]; then
     mkdir -p "$cache"
     part="$(mktemp "$cache/part.XXXXXX")"
     trap 'rm -f "$part"' EXIT
-    download "$part"
+    curl -fsSL --connect-timeout 10 --max-time 60 -o "$part" "https://github.com/$repository/releases/download/$tag/$asset"
     verified "$part"
     mv "$part" "$held"
 fi

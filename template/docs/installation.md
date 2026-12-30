@@ -26,7 +26,8 @@ only way they can stop what they started. `devtools/gate.sh` uses `perl` to take
 keeps two gates of one project from running at once, because macOS ships no `flock`.
 `make install` uses `curl` to fetch a pinned gitleaks, checked against `devtools/gitleaks.sums`,
 for the secret scan in the gate. It keeps the archive in `~/.cache/pinned`, so a second clone
-downloads nothing. When the release link fails, it fetches the same file through the GitHub API.
+downloads nothing. It makes one request for the release asset, with no retry and no second
+address, so a cold install fails when GitHub releases are down.
 
 ## Install
 
