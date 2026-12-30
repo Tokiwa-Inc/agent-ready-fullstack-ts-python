@@ -16,7 +16,6 @@ server_settings=(
     -c synchronous_commit=off
     -c full_page_writes=off
     -c jit=off
-    -c autovacuum=off
     -c max_wal_size=2GB
     -c checkpoint_timeout=1h
 )
