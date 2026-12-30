@@ -1,6 +1,7 @@
 import react from "@vitejs/plugin-react";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
+import { HANG_GUARD_MS } from "./hang-guard.ts";
 
 const node = ["tests/devtools/**/*.test.ts"];
 const smoke = [
@@ -16,7 +17,9 @@ export default defineConfig({
   },
   test: {
     isolate: false,
-    testTimeout: 20000,
+    testTimeout: HANG_GUARD_MS,
+    hookTimeout: HANG_GUARD_MS,
+    expect: { poll: { timeout: HANG_GUARD_MS } },
     env: {
       VITE_ENABLE_MSW: process.env.CONTRACT_TARGET === "live" ? "false" : "true",
     },

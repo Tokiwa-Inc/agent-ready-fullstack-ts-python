@@ -4,10 +4,13 @@ import { compileTextMatcher, type TextMatcher } from "./runtime-errors";
 export type RequestAnswers = {
   readonly leave: (matchers: readonly TextMatcher[]) => void;
   readonly settled: () => Promise<void>;
+  readonly answered: () => void;
   readonly stop: () => void;
 };
 
 const STREAM = "text/event-stream";
+const UNANSWERED =
+  "a request this spec started has no answer. Answer it, or name one you hold on purpose with leaveUnanswered(page, ...)";
 
 export function watchRequestAnswers(page: Page): RequestAnswers {
   const unanswered = new Set<Request>();
@@ -46,12 +49,12 @@ export function watchRequestAnswers(page: Page): RequestAnswers {
             await page.locator(":root").waitFor({ state: "attached" });
             return awaited();
           },
-          {
-            message:
-              "a request this spec started has no answer. Answer it, or name one you hold on purpose with leaveUnanswered(page, ...)",
-          },
+          { message: UNANSWERED },
         )
         .toEqual([]);
+    },
+    answered: () => {
+      expect(awaited(), UNANSWERED).toEqual([]);
     },
     stop: () => {
       page.off("request", onRequest);

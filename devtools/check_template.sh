@@ -659,8 +659,11 @@ need_grep 'db-test.sh \$(DB_TEST_IMAGE) --timeout' Makefile "A database test wit
 need_grep 'pytest "\$@"' devtools/db-test.sh "db-test.sh must forward all pytest arguments so multi-file DB_TEST_SUITE runs."
 need_grep 'server_settings\[@\]' devtools/db-test.sh "the Docker path must pass the shared throwaway Postgres tuning."
 need_grep 'server_settings\[\*\]' devtools/db-test.sh "the local initdb path must pass the shared throwaway Postgres tuning."
-for setting in fsync=off synchronous_commit=off full_page_writes=off jit=off autovacuum=off max_wal_size=2GB checkpoint_timeout=1h; do
+for setting in fsync=off synchronous_commit=off full_page_writes=off jit=off max_wal_size=2GB checkpoint_timeout=1h; do
     need_grep "$setting" devtools/db-test.sh "a throwaway test server should set $setting on both paths."
+done
+for script in devtools/db-test.sh devtools/pool-test.sh; do
+    need_no_grep 'autovacuum' "$script" "A test server that keeps dropped catalog rows makes each test slower than the one before it."
 done
 EMBEDDED_STATUS=0
 python3 - <<'PY' || EMBEDDED_STATUS=$?
@@ -1284,6 +1287,9 @@ need frontend/devtools/file-length.mjs
 need frontend/tests/devtools/file-length.test.ts
 need frontend/devtools/seams.mjs
 need frontend/tests/devtools/seams.test.ts
+need frontend/hang-guard.ts
+need frontend/tests/devtools/hang-guard.test.ts
+need frontend/tests/eventually.ts
 need_grep 'devtools/complexity.mjs' frontend/package.json
 need_grep 'devtools/file-length.mjs' frontend/package.json
 need_grep 'devtools/seams.mjs' frontend/package.json
@@ -2442,7 +2448,7 @@ if env -u TEST_DATABASE_URL PATH="$NO_DOCKER:$PATH" make db-test >"$WORK/step.lo
     "$pg_parallel_bin/initdb" -D "$pg_parallel_dir/data" -U postgres --auth=trust -E UTF8 --locale=C --no-sync >"$WORK/pg-init.log" 2>&1 \
         || { cat "$WORK/pg-init.log" >&2; fail "parallel check initdb failed"; }
     "$pg_parallel_bin/pg_ctl" -D "$pg_parallel_dir/data" -l "$WORK/pg-server.log" -w \
-        -o "-c listen_addresses='' -c unix_socket_directories='$pg_parallel_dir' -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c jit=off -c autovacuum=off -c max_wal_size=2GB -c checkpoint_timeout=1h" start >"$WORK/pg-start.log" 2>&1 \
+        -o "-c listen_addresses='' -c unix_socket_directories='$pg_parallel_dir' -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c jit=off -c max_wal_size=2GB -c checkpoint_timeout=1h" start >"$WORK/pg-start.log" 2>&1 \
         || { cat "$WORK/pg-start.log" "$WORK/pg-server.log" >&2; fail "parallel check pg_ctl start failed"; }
     PARALLEL_DSN="postgresql://postgres@/postgres?host=$pg_parallel_dir"
     env TEST_DATABASE_URL="$PARALLEL_DSN" make db-test DB_TEST_SUITE="tests/integration/test_pool.py tests/integration/test_isolation.py" >"$WORK/pg-p1.log" 2>&1 &
@@ -2563,6 +2569,9 @@ def drain():
         output.extend(chunk)
 
 
+HANG_GUARD_SECONDS = 600
+
+
 def until(predicate, seconds):
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
@@ -2585,15 +2594,15 @@ def die(message):
     raise SystemExit(1)
 
 
-if not until(lambda: serving(PROXY), 120):
-    die(f"dev.sh did not serve :{FRONTEND_PORT}/api within 120s")
+if not until(lambda: serving(PROXY), HANG_GUARD_SECONDS):
+    die(f"dev.sh did not serve :{FRONTEND_PORT}/api within {HANG_GUARD_SECONDS}s")
 
 os.write(master, b"\x03")
 
-if not until(lambda: os.waitpid(pid, os.WNOHANG)[0] == pid, 30):
-    die("dev.sh was still running 30s after Ctrl-C")
+if not until(lambda: os.waitpid(pid, os.WNOHANG)[0] == pid, HANG_GUARD_SECONDS):
+    die(f"dev.sh was still running {HANG_GUARD_SECONDS}s after Ctrl-C")
 
-if not until(lambda: not serving(BACKEND) and not serving(PROXY), 15):
+if not until(lambda: not serving(BACKEND) and not serving(PROXY), HANG_GUARD_SECONDS):
     held = " and ".join(n for n, u in PORTS if serving(u))
     die(f"dev.sh exited but {held} still answering")
 PY
@@ -2617,7 +2626,7 @@ fi
 ) >"$WORK/serve.log" 2>&1 &
 serve_pid=$!
 
-serve_deadline=$(($(date +%s) + 30))
+serve_deadline=$(($(date +%s) + 600))
 until curl -fsS --max-time 2 "$PROBE" >/dev/null 2>&1; do
     if ! kill -0 "$serve_pid" 2>/dev/null; then
         echo "--- app.serve exited during startup ---" >&2
@@ -2625,21 +2634,21 @@ until curl -fsS --max-time 2 "$PROBE" >/dev/null 2>&1; do
         exit 1
     fi
     [ "$(date +%s)" -lt "$serve_deadline" ] \
-        || fail "app.serve did not answer $PROBE within 30s"
+        || fail "app.serve did not answer $PROBE within 600s"
     sleep 1
 done
 
-shell="$(curl -fsS --max-time 10 "$ONE_ORIGIN/")" \
+shell="$(curl -fsS --max-time 600 "$ONE_ORIGIN/")" \
     || fail "app.serve did not answer / at all"
 printf '%s' "$shell" | grep -q '<div id="root">' \
     || fail "app.serve answered / with something that is not the built shell"
 
-deep="$(curl -fsS --max-time 10 "$ONE_ORIGIN/some/client/route")" \
+deep="$(curl -fsS --max-time 600 "$ONE_ORIGIN/some/client/route")" \
     || fail "app.serve refused a client route instead of falling back to the shell"
 [ "$deep" = "$shell" ] || fail "a deep link did not fall back to the built index.html. A reload on a client route must reach the same document on both edges."
 
 cache_control_of() {
-    headers="$(curl -fsS --max-time 10 -o /dev/null -D - "$1")" || return 1
+    headers="$(curl -fsS --max-time 600 -o /dev/null -D - "$1")" || return 1
     printf '%s\n' "$headers" | tr -d '\r' | sed -n 's/^[Cc]ache-[Cc]ontrol: //p'
 }
 for page in / /some/client/route; do
@@ -2659,7 +2668,7 @@ for ref in $refs; do
         *.css) want=css ;;
         *)     continue ;;
     esac
-    ref_type="$(curl -s --max-time 10 -o /dev/null -w '%{content_type}' "$ONE_ORIGIN$ref")"
+    ref_type="$(curl -s --max-time 600 -o /dev/null -w '%{content_type}' "$ONE_ORIGIN$ref")"
     case "$ref_type" in
         *"$want"*) ;;
         *) fail "the shell asks for $ref and app.serve answered it as ${ref_type:-nothing}. The fallback answers a missed asset with the shell and a 200, so only the type shows the miss." ;;
@@ -2670,7 +2679,7 @@ for ref in $refs; do
         || fail "app.serve answered $ref with cache-control '${ref_cache}', not immutable"
 done
 
-stale_status="$(curl -s --max-time 10 -o /dev/null -w '%{http_code}' \
+stale_status="$(curl -s --max-time 600 -o /dev/null -w '%{http_code}' \
     "$ONE_ORIGIN/assets/index-deadbee.js")"
 [ "$stale_status" = "404" ] \
     || fail "a hashed asset the bundle lacks answered $stale_status, not 404. The shell in its place fails as a syntax error far from the deploy that caused it."

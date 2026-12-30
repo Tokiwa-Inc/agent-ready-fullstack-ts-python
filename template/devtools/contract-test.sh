@@ -102,14 +102,14 @@ if [ -n "${DATABASE_URL:-}" ]; then
     worker_pid=$!
 fi
 
-deadline=$(($(date +%s) + 60))
+deadline=$(($(date +%s) + 600))
 until curl -fsS --max-time 2 "$base_url/health" >/dev/null 2>&1; do
     kill -0 "$backend_pid" 2>/dev/null || fail "the backend exited during startup"
     kill -0 "$frontend_pid" 2>/dev/null || fail "the dev server exited during startup"
     if [ -n "$worker_pid" ] && ! kill -0 "$worker_pid" 2>/dev/null; then
         fail "the worker exited during startup"
     fi
-    [ "$(date +%s)" -ge "$deadline" ] && fail "$base_url/health did not answer within 60s"
+    [ "$(date +%s)" -ge "$deadline" ] && fail "$base_url/health did not answer within 600s"
     sleep 0.5
 done
 

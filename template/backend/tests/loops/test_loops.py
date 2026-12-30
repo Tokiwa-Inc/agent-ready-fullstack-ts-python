@@ -10,6 +10,7 @@ import pytest
 
 from app.loops import rounds
 from app.store import DatabaseUnavailable
+from tests.bounds import watched_bounds
 from tests.conftest import Logged
 
 RETRY_AFTER: Final = 1
@@ -87,13 +88,13 @@ async def test_a_loop_stops_waiting_for_the_database_when_stop_is_set(
         _ = await ran.wait()
         stop.set()
 
-    began = time.monotonic()
-    async with asyncio.TaskGroup() as group:
-        _ = group.create_task(rounds("a loop", round_that_signals, stop=stop))
-        _ = group.create_task(trigger_stop())
+    with watched_bounds() as bounds:
+        async with asyncio.TaskGroup() as group:
+            _ = group.create_task(rounds("a loop", round_that_signals, stop=stop))
+            _ = group.create_task(trigger_stop())
 
     assert len(started) == 1
-    assert time.monotonic() - began < 1.0
+    assert not bounds.ran_out_by_itself(long_retry.retry_after)
     assert waits_in(lines) == [("a loop", "DatabaseUnavailable", "ConnectionResetError")]
 
 

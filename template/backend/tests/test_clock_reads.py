@@ -28,10 +28,8 @@ READERS: Final = {
 }
 """Each module that reads a clock, and the names in it that do."""
 
-WAITS_FOR_AN_ANSWER: Final = "polls a live process or a store until it answers, within a bound"
 STAMPS_A_TIME: Final = "gives a lease or a span the time it is compared with; asserts no time"
 NOT_TOO_SOON: Final = "asserts that a wait took at least a time, which load cannot shorten"
-WALL_BOUND: Final = "bounds a wait on the wall clock from above; a loaded machine can pass it"
 MEASURES_THE_CPU: Final = (
     "measures the CPU of a step, which only `HELD_SECONDS`, a gross hold, fails"
 )
@@ -43,20 +41,14 @@ TEMPLATE_READS: Final = {
     "tests/event_loop.py::_leave_out_a_collection": MEASURES_THE_CPU,
     "tests/event_loop.py::_cpu_seconds_without_collections": MEASURES_THE_CPU,
     "tests/event_loop.py::hold_the_event_loop": HOLDS_ON_PURPOSE,
-    "tests/devtools/slow/test_with_container.py::test_a_container_that_exits_fails_without_waiting_for_its_bound": WALL_BOUND,
     "tests/integration/test_jobs_on_postgres.py::test_a_job_that_failed_is_tried_again_once_its_delay_has_passed": NOT_TOO_SOON,
     "tests/integration/test_pool.py::test_a_request_that_finds_every_connection_in_use_waits_then_raises": NOT_TOO_SOON,
-    "tests/integration/test_tasks_on_postgres.py::_ended": WAITS_FOR_AN_ANSWER,
     "tests/loop_watch/slow/test_loop_watch.py::holds_through_the_standard_library": HOLDS_ON_PURPOSE,
     "tests/loop_watch/slow/test_loop_watch.py::test_steps_that_each_use_little_cpu_are_named_nowhere": HOLDS_ON_PURPOSE,
     "tests/loops/test_loops.py::scripted": STAMPS_A_TIME,
-    "tests/loops/test_loops.py::test_a_loop_stops_waiting_for_the_database_when_stop_is_set": WALL_BOUND,
-    "tests/observe/test_observe.py::eventually": WAITS_FOR_AN_ANSWER,
     "tests/observe/test_observe.py::traced": STAMPS_A_TIME,
-    "tests/started/test_telemetry.py::test_a_collector_that_hangs_slows_no_request_and_holds_shutdown_to_two_timeouts": WALL_BOUND,
     "tests/worker/test_worker.py::FakeClaims.renew": STAMPS_A_TIME,
     "tests/worker/test_worker.py::_claim": STAMPS_A_TIME,
-    "tests/worker/test_worker.py::test_asked_unavailable_wakes_immediately_on_stop_and_returns_claim": WALL_BOUND,
     "tests/worker/test_worker.py::test_lease_renewal_continues_during_drain_and_cancel": STAMPS_A_TIME,
 }
 """Each function of the template that reads a clock, and why."""

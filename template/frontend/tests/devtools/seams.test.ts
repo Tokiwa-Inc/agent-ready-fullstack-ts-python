@@ -60,6 +60,20 @@ describe("the mock seams gate", () => {
   });
 });
 
+describe("the seam for a quiet network", () => {
+  it("refuses a spec that takes a quiet network for a ready page", () => {
+    write(
+      "e2e/idle.spec.ts",
+      'await page.waitForLoadState("networkidle");\nawait page.goto("./", { waitUntil: "networkidle" });',
+    );
+    write("e2e/idle.live.spec.ts", "await page.waitForLoadState('networkidle');");
+    expect(run()).toMatchObject({
+      status: 1,
+      reported: ["e2e/idle.live.spec.ts:1", "e2e/idle.spec.ts:1", "e2e/idle.spec.ts:2"],
+    });
+  });
+});
+
 describe("the seam for a decision at one instant", () => {
   it("refuses a spec that decides on what the page holds at one instant", () => {
     write(
@@ -139,6 +153,44 @@ describe("the seam for a verdict on a measured time", () => {
     write("tests/stamps.test.ts", "const stamp = 1;");
     expect(run().stderr).toContain("remove these from CLOCK_READS");
     expect(run()).toMatchObject({ status: 1 });
+  });
+});
+
+describe("the seam for a bound of a test's own", () => {
+  it.each([
+    "await expect(row).toBeVisible({ timeout: 15_000 });",
+    "await row.click({ timeout: ANSWERED });",
+    "await expect.poll(read, { timeout }).toBe(1);",
+    "test.setTimeout(240_000);",
+    "test.slow();",
+    "page.setDefaultTimeout(5000);",
+    "await vi.waitFor(() => expect(sent).toHaveLength(1));",
+    "configure({ asyncUtilTimeout: 5000 });",
+    "await fetch(url, { signal: AbortSignal.timeout(100) });",
+    'it("draws", async () => { await drawn(); }, 10_000);',
+    'it.each(rows)("draws %s", drawn, WITHIN);',
+    "const deadline = Date.now() + 15_000;\nwhile (Date.now() < deadline) await read();",
+    "expect(Date.now() - began).toBeLessThan(500);",
+  ])("refuses %s", (source) => {
+    write("tests/bounded.test.ts", source);
+    expect(run()).toMatchObject({ status: 1 });
+    expect(run().stderr).toContain("tests/bounded.test.ts:");
+  });
+
+  it("keeps the hang guard, a wait with no bound and a sleep that a fake server takes", () => {
+    write(
+      "tests/free.test.ts",
+      [
+        "configure({ asyncUtilTimeout: HANG_GUARD_MS });",
+        'it("draws", async () => { await eventually(() => drawn()); });',
+        "setTimeout(resolve, latency);",
+        "vi.setSystemTime(Date.now() + 2000);",
+        "const since = new Date(Date.now() - 60_000);",
+        "await page.evaluate(() => Date.now());",
+      ].join("\n"),
+    );
+    write("tests/eventually.ts", "return vi.waitFor(check, { timeout: HANG_GUARD_MS });");
+    expect(run()).toMatchObject({ status: 0 });
   });
 });
 

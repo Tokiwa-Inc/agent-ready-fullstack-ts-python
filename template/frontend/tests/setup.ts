@@ -4,14 +4,14 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, vi } from "vitest";
 import { resetMockState } from "@/mocks/handlers";
 import { holdMockMoves, runMockMovesOnTime } from "@/mocks/mock-clock";
 import { server } from "@/mocks/node";
+import { HANG_GUARD_MS } from "../hang-guard.ts";
 import { answerOneAtATime, answersOnTheWay } from "./answers.ts";
+import { eventually } from "./eventually.ts";
 import { releaseEveryHeldRequest } from "./held.ts";
 
 const againstLiveBackend = process.env.CONTRACT_TARGET === "live";
 
-const PATIENCE_MS = 5000;
-
-configure({ asyncUtilTimeout: PATIENCE_MS });
+configure({ asyncUtilTimeout: HANG_GUARD_MS });
 
 window.scrollTo = () => undefined;
 
@@ -45,16 +45,13 @@ afterEach(async () => {
   if (!againstLiveBackend) {
     releaseEveryHeldRequest();
     try {
-      await vi.waitFor(
-        () => {
-          expect(
-            [...inFlight.values()],
-            "a request this test started is still unanswered; hold one on purpose with heldUntilTheTestEnds",
-          ).toEqual([]);
-          expect(answersOnTheWay(), "an answer this test asked for has not arrived").toBe(0);
-        },
-        { timeout: PATIENCE_MS },
-      );
+      await eventually(() => {
+        expect(
+          [...inFlight.values()],
+          "a request this test started is still unanswered; hold one on purpose with heldUntilTheTestEnds",
+        ).toEqual([]);
+        expect(answersOnTheWay(), "an answer this test asked for has not arrived").toBe(0);
+      });
     } finally {
       inFlight.clear();
       server.resetHandlers();
