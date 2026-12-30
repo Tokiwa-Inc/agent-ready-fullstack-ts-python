@@ -60,6 +60,20 @@ describe("the mock seams gate", () => {
   });
 });
 
+describe("the seam for a quiet network", () => {
+  it("refuses a spec that takes a quiet network for a ready page", () => {
+    write(
+      "e2e/idle.spec.ts",
+      'await page.waitForLoadState("networkidle");\nawait page.goto("./", { waitUntil: "networkidle" });',
+    );
+    write("e2e/idle.live.spec.ts", "await page.waitForLoadState('networkidle');");
+    expect(run()).toMatchObject({
+      status: 1,
+      reported: ["e2e/idle.live.spec.ts:1", "e2e/idle.spec.ts:1", "e2e/idle.spec.ts:2"],
+    });
+  });
+});
+
 describe("the seam for a decision at one instant", () => {
   it("refuses a spec that decides on what the page holds at one instant", () => {
     write(

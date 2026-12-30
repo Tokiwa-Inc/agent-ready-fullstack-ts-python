@@ -38,6 +38,14 @@ export function leaveUnanswered(page: Page, ...matchers: TextMatcher[]): void {
   guarded(page, "leaveUnanswered").answers.leave(matchers);
 }
 
+export async function appHasBooted(page: Page): Promise<void> {
+  await page.locator("#root > *").first().waitFor();
+}
+
+export async function requestsAreAnswered(page: Page): Promise<void> {
+  await guarded(page, "requestsAreAnswered").answers.settled();
+}
+
 export async function attachRuntimeErrorGuard(page: Page): Promise<GuardFinish> {
   const guard = new RuntimeErrorGuard();
   const onPageError = (error: Error) => guard.recordPageError(error);

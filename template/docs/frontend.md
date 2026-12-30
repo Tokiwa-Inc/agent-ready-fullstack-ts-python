@@ -54,6 +54,12 @@ uses only `seam` and the value it is given. `pnpm run seams` refuses a replaceme
 spec, and a timer or a clock read in `src/mocks/` outside the clock. [adr/template/0041](adr/template/0041-a-test-holds-the-mock-clock-and-changes-a-mock-answer-through-msw.md)
 says why.
 
+**A spec waits for the thing that it needs.** A quiet network is no such thing: a service worker
+and a later read start after it. The mock seam is on `window.msw` only after the worker answers,
+and `mockChanges` waits for it. A spec that needs the drawn app calls `appHasBooted`, and one that
+needs the answers to its reads calls `requestsAreAnswered`, both from `e2e/browser.ts`.
+`pnpm run seams` refuses `networkidle` in `e2e/`.
+
 **One hang guard bounds each test and each wait.** `HANG_GUARD_MS` in `hang-guard.ts` is the
 value of `testTimeout`, `hookTimeout` and `expect.poll` in Vitest, of the patience of Testing
 Library, and of `timeout` and `expect.timeout` in Playwright. A test outside the page waits with
