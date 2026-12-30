@@ -234,8 +234,10 @@ tier to add to your CI first.
   `DB_TEST_IMAGE`, and the first line `make db-test` prints names that version. It listens only
   on a Unix socket in a folder under `/tmp`, not under `$TMPDIR`, because `$TMPDIR` can be long
   and a socket path longer than about 100 bytes fails. Both paths pass `--no-sync` to `initdb`,
-  turn off `fsync`, `synchronous_commit`, `full_page_writes`, `jit`, and `autovacuum`, and raise
-  `max_wal_size` (`2GB`) and `checkpoint_timeout` (`1h`) on the throwaway server.
+  turn off `fsync`, `synchronous_commit`, `full_page_writes` and `jit`, and raise
+  `max_wal_size` (`2GB`) and `checkpoint_timeout` (`1h`) on the throwaway server. Autovacuum
+  stays on: without it the catalog rows that tests drop collect for the whole run, and each
+  catalog read gets slower.
 - **Each tier's container takes an ephemeral port and a name that holds the shell's PID.** With a
   fixed port or name, two checkouts that run a tier at once fail, or one deletes the other's
   database.
