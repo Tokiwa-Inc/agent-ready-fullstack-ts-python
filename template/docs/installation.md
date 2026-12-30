@@ -1784,6 +1784,11 @@ What to expect, because it is not all free:
     `devtools/install.sh`.
   [adr/template/0045](adr/template/0045-a-check-fetches-nothing.md) says why.
 
+- **From 0.170.1 the throwaway test server keeps autovacuum on.** With it off, the catalog rows
+  of each dropped table stayed for the whole run, and tests that make tables got slower one after
+  another. `devtools/db-test.sh` and `devtools/pool-test.sh` no longer set `autovacuum=off`. After
+  the update, remove `autovacuum=off` from each script of your own that starts a test server.
+
 - **From 0.169.0 one hang guard is the only bound on a test, in both halves.** A runner's own
   patience failed work that still moved: 5 s for an assertion, 1 s for `vi.waitFor`, 30 s for a
   browser spec. This is a major change, and it is a minor while the version starts with `0.`.
