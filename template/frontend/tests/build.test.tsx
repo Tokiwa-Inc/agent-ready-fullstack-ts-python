@@ -15,6 +15,7 @@ import { BuildNotLoaded, BuildUnknown, followTheDeployedBuild } from "@/build";
 import type { Session } from "@/missing-chunk";
 import { server } from "@/mocks/node";
 import { answersArrive } from "./answers.ts";
+import { eventually } from "./eventually";
 
 const BUNDLE = "https://example.test/app/";
 const FILE = new URL("build.json", BUNDLE);
@@ -78,7 +79,7 @@ async function navigateTo(to: string): Promise<void> {
 }
 
 async function checked(times: number): Promise<void> {
-  await vi.waitFor(() => expect(answered).toBe(times));
+  await eventually(() => expect(answered).toBe(times));
   await act(() => answersArrive());
 }
 
@@ -249,7 +250,7 @@ it("a tab reports a build file that is not JSON, and does not reload", async () 
   const tab = aTab(aSession());
 
   focus();
-  await vi.waitFor(() =>
+  await eventually(() =>
     expect(tab.record).toHaveBeenCalledWith("build", expect.any(BuildUnknown)),
   );
   await navigateTo("/two");
@@ -262,7 +263,7 @@ it("a tab reports a build file that does not answer, and does not reload", async
   const tab = aTab(aSession());
 
   focus();
-  await vi.waitFor(() =>
+  await eventually(() =>
     expect(tab.record).toHaveBeenCalledWith("build", expect.any(BuildUnknown)),
   );
   await navigateTo("/two");
@@ -275,7 +276,7 @@ it("a tab reports a build file that names no entry, and does not reload", async 
   const tab = aTab(aSession());
 
   focus();
-  await vi.waitFor(() =>
+  await eventually(() =>
     expect(tab.record).toHaveBeenCalledWith("build", expect.any(BuildUnknown)),
   );
   await navigateTo("/two");

@@ -7,12 +7,16 @@ function called<A>(change: MockChange<A>, arg: A): string {
   return `(${change.toString()})(seam, ${JSON.stringify(arg) ?? "undefined"})`;
 }
 
-export async function mockChanges<A>(page: Page, change: MockChange<A>, arg: A): Promise<void> {
+async function onTheOpenSeam(page: Page, statement: string): Promise<void> {
+  await page.waitForFunction(() => window.msw !== undefined);
   await page.evaluate(`{
     const seam = window.msw;
-    if (seam === undefined) throw new Error("this page runs no mock seam");
-    ${called(change, arg)};
+    ${statement};
   }`);
+}
+
+export async function mockChanges<A>(page: Page, change: MockChange<A>, arg: A): Promise<void> {
+  await onTheOpenSeam(page, called(change, arg));
 }
 
 export async function mockChangesFromTheStart<A>(

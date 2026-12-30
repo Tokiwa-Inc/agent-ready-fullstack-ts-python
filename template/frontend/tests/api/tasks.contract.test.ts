@@ -2,17 +2,15 @@ import { afterEach, describe, expect, it } from "vitest";
 import { API_BASE_URL } from "@/api/base";
 import { type Job, jobsApi } from "@/api/jobs";
 import { type Task, type TaskPage, TITLE_MAX, tasksApi } from "@/api/tasks";
+import { eventually } from "../eventually";
 import { againstLiveBackend } from "./target";
 
-async function ended(id: string): Promise<Job> {
-  const deadline = Date.now() + 15_000;
-  for (;;) {
+function ended(id: string): Promise<Job> {
+  return eventually(async () => {
     const job = await jobsApi.read(id);
-    if (job.state !== "pending" || Date.now() > deadline) {
-      return job;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
+    expect(job.state, "the job has not ended").not.toBe("pending");
+    return job;
+  });
 }
 
 async function everyTask(): Promise<Task[]> {

@@ -16,7 +16,7 @@ export type {
 } from "./runtime-errors";
 
 export type GuardFinish = (options: {
-  readonly flush: boolean;
+  readonly flush: boolean | "at once";
   readonly check: boolean;
 }) => Promise<void>;
 
@@ -36,6 +36,14 @@ export function allowClientErrors(page: Page, allowed: AllowedClientErrors): voi
 
 export function leaveUnanswered(page: Page, ...matchers: TextMatcher[]): void {
   guarded(page, "leaveUnanswered").answers.leave(matchers);
+}
+
+export async function appHasBooted(page: Page): Promise<void> {
+  await page.locator("#root > *").first().waitFor();
+}
+
+export async function requestsAreAnswered(page: Page): Promise<void> {
+  await guarded(page, "requestsAreAnswered").answers.settled();
 }
 
 export async function attachRuntimeErrorGuard(page: Page): Promise<GuardFinish> {
@@ -63,7 +71,9 @@ export async function attachRuntimeErrorGuard(page: Page): Promise<GuardFinish> 
     let flushFailure: unknown;
     let flushFailed = false;
     try {
-      if (options.flush && !page.isClosed()) {
+      if (options.flush === "at once") {
+        answers.answered();
+      } else if (options.flush && !page.isClosed()) {
         await answers.settled();
       }
     } catch (error: unknown) {

@@ -22,6 +22,12 @@ const TEMPLATE_CLOCK_READS = [
   "tests/first-draws.test.tsx",
 ];
 const ELAPSED = /\b(?:performance\.now|process\.(?:hrtime|cpuUsage))\b/g;
+const HANG_GUARD = "HANG_GUARD_MS";
+const EVENTUALLY = "tests/eventually.ts";
+const OWN_BOUND =
+  "gives a wait its own bound, so a loaded machine fails work that must succeed. Only the hang guard ends a wait";
+const VITEST_TEST = /\b(?:it|test)(?:\.\w+)*\s*\(/g;
+const NUMBER_OR_CONSTANT = /^(?:\d[\d_]*|[A-Z][A-Z\d_]*)$/;
 const SPEC_FILE = /\.spec\.[cm]?[jt]sx?$/;
 const DIRECT_PLAYWRIGHT =
   /(?:^|[;\n])[ \t]*(?:import|export)\b((?:\{[^}]*\}|[^;"'`{}])+)\bfrom\s*(["'])@playwright\/test\2/g;
@@ -29,6 +35,41 @@ const DYNAMIC_PLAYWRIGHT = /\b(?:import|require)\s*\(\s*(["'])@playwright\/test\
 
 const INSTANT =
   /\.(?:(?:count|isVisible|isHidden|isEnabled|isDisabled|isChecked|isEditable)\s*\(\s*\)|(?:textContent|innerText|innerHTML|inputValue|allTextContents|allInnerTexts|getAttribute|boundingBox)\s*\()/;
+
+function holdsTests(file) {
+  return file.startsWith(`${SPECS}/`) || file.startsWith(`${TESTS}/`);
+}
+
+function callAt(code, open) {
+  const argumentsFound = [""];
+  let depth = 1;
+  let at = open;
+  for (; at < code.length; at += 1) {
+    if ("([{".includes(code[at])) depth += 1;
+    if (")]}".includes(code[at])) depth -= 1;
+    if (depth === 0) break;
+    if (depth === 1 && code[at] === ",") argumentsFound.push("");
+    else argumentsFound[argumentsFound.length - 1] += code[at];
+  }
+  return { passed: argumentsFound.map((argument) => argument.trim()), end: at };
+}
+
+function boundOfTest(code, match) {
+  let call = callAt(code, match.index + match[0].length);
+  if (/\.(?:each|for)\b/.test(match[0])) {
+    const next = /^\s*\(/.exec(code.slice(call.end + 1));
+    if (next === null) return undefined;
+    call = callAt(code, call.end + 1 + next[0].length);
+  }
+  return call.passed[2];
+}
+
+function testBoundHits(file, code) {
+  if (!holdsTests(file)) return [];
+  return [...code.matchAll(VITEST_TEST)]
+    .filter((match) => NUMBER_OR_CONSTANT.test(boundOfTest(code, match) ?? ""))
+    .map((match) => ({ file, line: lineOf(code, match.index), said: OWN_BOUND }));
+}
 
 function argumentOf(rest) {
   let depth = 1;
@@ -44,7 +85,8 @@ const USAGE = `usage: node devtools/seams.mjs
 
 Reads ${SPECS}/, ${TESTS}/ and ${MOCKS}/ under the working directory. A spec or a
 test reads performance.now, process.hrtime or process.cpuUsage only in a file
-that the gate or ${CLOCK_READS_MODULE} names. A spec imports test
+that the gate or ${CLOCK_READS_MODULE} names. No spec and no test gives a wait or
+itself a bound of its own: the hang guard of hang-guard.ts is the only one. A spec imports test
 and expect from e2e/browser.ts or e2e/signed-in.ts, changes a mock answer and
 moves mock time through e2e/mock.ts, and records pending direct Playwright test
 debt in ${DEBT_MODULE}. The mock layer reads and waits on time only
@@ -62,6 +104,12 @@ const RULES = [
     said: "sleeps, so it passes or fails by how fast the machine is",
   },
   {
+    applies: (file) => file.startsWith(`${SPECS}/`),
+    pattern: /(["'`])networkidle\1/g,
+    quoted: true,
+    said: "takes a quiet network for a ready page, and a service worker or a later read starts after it",
+  },
+  {
     applies: (file) => file.startsWith(`${SPECS}/`) && !file.endsWith(".live.spec.ts"),
     pattern: /\b(?:page|context)\.route(?:FromHAR)?\s*\(/g,
     said: "routes a request around the mock layer, so a read inside a group of reads passes it by",
@@ -71,6 +119,31 @@ const RULES = [
     pattern: /\b(?:if|while)\s*\(|\bexpect\s*\(\s*await\b/g,
     names: (rest) => INSTANT.test(argumentOf(rest)),
     said: "decides on what the page holds at one instant, so it passes or fails by how fast the page draws",
+  },
+  {
+    applies: holdsTests,
+    pattern: new RegExp(
+      `\\b(?:timeout|testTimeout|hookTimeout|asyncUtilTimeout)\\b\\s*(?::(?!\\s*${HANG_GUARD}\\b)|[,}])`,
+      "g",
+    ),
+    said: OWN_BOUND,
+  },
+  {
+    applies: holdsTests,
+    pattern:
+      /\b(?:test|testInfo)(?:\.info\(\))?\.(?:setTimeout|slow)\s*\(|\.setDefault(?:Navigation)?Timeout\s*\(|\bAbortSignal\.timeout\s*\(|\bvi\.(?:waitUntil|setConfig)\s*\(/g,
+    said: OWN_BOUND,
+  },
+  {
+    applies: (file) => holdsTests(file) && file !== EVENTUALLY,
+    pattern: /\bvi\.waitFor\s*\(/g,
+    said: `bounds a wait at 1 s. Wait with eventually from ${EVENTUALLY}`,
+  },
+  {
+    applies: holdsTests,
+    pattern:
+      /\bDate\.now\s*\(\s*\)\s*(?:[<>]=?|-\s*[a-z_$][\w$]*\b(?!\s*[.(]))|(?:(?<!=)[<>]=?|-)\s*Date\.now\s*\(/g,
+    said: "bounds a time it reads from a clock, so a verdict on it moves with the machine and its load",
   },
   {
     applies: (file) => file.startsWith(`${MOCKS}/`) && file !== CLOCK,
@@ -220,7 +293,8 @@ function reportFindings(found) {
   process.stderr.write(
     `\nFAIL: ${count(found.length, "line")} pass by the seams. A spec imports test and\n` +
       "expect from e2e/browser.ts or e2e/signed-in.ts, waits for what it decides on\n" +
-      "with an assertion such as toHaveText or with expect.poll, changes a mock answer with\n" +
+      "with an assertion such as toHaveText or with expect.poll, waits for the app with\n" +
+      "appHasBooted and requestsAreAnswered from e2e/browser.ts, changes a mock answer with\n" +
       "mockChanges or mockChangesFromTheStart from e2e/mock.ts, and moves mock time\n" +
       `with mockTimePasses. The mock layer reads time with mockNow and waits with\n` +
       `mockAfter from ${CLOCK}, which every test holds. A spec or a test asserts\n` +
@@ -269,12 +343,13 @@ const clockReadFiles = new Set();
 const found = files.flatMap((file) => {
   const text = readFileSync(file, "utf8");
   const code = withoutStringsAndComments(text);
+  const written = withoutComments(text);
   const ruleHits = RULES.filter((rule) => rule.applies(file)).flatMap((rule) =>
-    [...code.matchAll(rule.pattern)]
-      .filter((match) => inCode(text, rule, match))
-      .map((match) => ({ file, line: lineOf(code, match.index), said: rule.said })),
+    [...(rule.quoted ? written : code).matchAll(rule.pattern)]
+      .filter((match) => rule.quoted || inCode(text, rule, match))
+      .map((match) => ({ file, line: lineOf(text, match.index), said: rule.said })),
   );
-  ruleHits.push(...clockReadHits(file, code, clockReadFiles));
+  ruleHits.push(...clockReadHits(file, code, clockReadFiles), ...testBoundHits(file, code));
   if (!scannedSpecs.has(file)) return ruleHits;
   const directHits = directPlaywrightTestImports(file, text, code);
   if (directHits.length === 0) return ruleHits;

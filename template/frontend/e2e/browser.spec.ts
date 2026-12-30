@@ -1,9 +1,11 @@
 import type { Page } from "@playwright/test";
 import {
   allowClientErrors,
+  appHasBooted,
   attachRuntimeErrorGuard,
   expect,
   leaveUnanswered,
+  requestsAreAnswered,
   test,
 } from "./browser";
 import { CANARY } from "./client-events";
@@ -14,7 +16,6 @@ type Unanswered = Window & { answerNow?: () => void };
 
 async function askForAnAnswerTheSpecHolds(page: Page): Promise<void> {
   await page.goto("./");
-  await page.waitForLoadState("networkidle");
   await mockChanges(
     page,
     (seam) => {
@@ -37,7 +38,8 @@ async function askForAnAnswerTheSpecHolds(page: Page): Promise<void> {
 
 test("a clean visit records no client events", async ({ page }) => {
   await page.goto("./");
-  await page.waitForLoadState("networkidle");
+  await appHasBooted(page);
+  await requestsAreAnswered(page);
 
   expect(await page.evaluate(() => window.clientEvents)).toEqual([]);
 });
@@ -49,7 +51,7 @@ test("fails teardown on unapproved pageerror, console.error, and client event", 
   const finish = await attachRuntimeErrorGuard(probe);
   try {
     await probe.goto("./");
-    await probe.waitForLoadState("networkidle");
+    await appHasBooted(probe);
 
     await probe.evaluate(() => {
       console.error("unexpected probe failure");
@@ -91,7 +93,7 @@ test("captures client events across a reload even after the in-page buffer reset
   const finish = await attachRuntimeErrorGuard(probe);
   try {
     await probe.goto("./");
-    await probe.waitForLoadState("networkidle");
+    await appHasBooted(probe);
     await Promise.all([
       probe.waitForEvent("pageerror"),
       probe.evaluate(() => {
@@ -102,7 +104,7 @@ test("captures client events across a reload even after the in-page buffer reset
     ]);
 
     await probe.reload();
-    await probe.waitForLoadState("networkidle");
+    await appHasBooted(probe);
     expect(await probe.evaluate(() => window.clientEvents)).toEqual([]);
 
     await expect(finish({ flush: true, check: true })).rejects.toThrow(
@@ -122,7 +124,7 @@ test("fails when an allowed error occurs more times than permitted", async ({ co
       consoleErrors: [{ matches: /expected warning/, count: 1 }],
     });
     await probe.goto("./");
-    await probe.waitForLoadState("networkidle");
+    await appHasBooted(probe);
 
     await probe.evaluate(() => {
       console.error("expected warning once");
@@ -154,7 +156,7 @@ test("reports recorded errors even after the page closes and refuses unmanaged p
   const finish = await attachRuntimeErrorGuard(probe);
   try {
     await probe.goto("./");
-    await probe.waitForLoadState("networkidle");
+    await appHasBooted(probe);
     await Promise.all([
       probe.waitForEvent("console", (message) => message.type() === "error"),
       probe.evaluate(() => {
@@ -176,7 +178,7 @@ test("judges a page that navigates while the spec ends", async ({ context }) => 
   const finish = await attachRuntimeErrorGuard(probe);
   try {
     await probe.goto("./");
-    await probe.waitForLoadState("networkidle");
+    await appHasBooted(probe);
     await probe.evaluate(() => {
       setTimeout(() => location.reload(), 0);
     });
@@ -212,7 +214,7 @@ test("fails a spec that ends with a request that has no answer", async ({ contex
   try {
     await askForAnAnswerTheSpecHolds(probe);
 
-    await expect(finish({ flush: true, check: true })).rejects.toThrow(
+    await expect(finish({ flush: "at once", check: true })).rejects.toThrow(
       /a request this spec started has no answer[\s\S]*GET [^\s"]*\/held-probe/,
     );
   } finally {
@@ -238,7 +240,7 @@ test("lets a spec end with a request that it holds on purpose", async ({ context
 test("a page clock leaves each frame to the browser", async ({ page }) => {
   await page.clock.install({ time: new Date("2026-01-01T00:00:00Z") });
   await page.goto("./");
-  await page.waitForLoadState("networkidle");
+  await appHasBooted(page);
   await page.setContent(
     `<div id="rows" style="height:50px;overflow-y:auto"><div style="height:400px">tall</div></div>`,
   );

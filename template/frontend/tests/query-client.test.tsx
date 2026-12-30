@@ -25,6 +25,7 @@ import {
   followNavigations,
   invalidateForServerEvent,
 } from "@/query-client";
+import { eventually } from "./eventually";
 
 const TASKS = ["tasks"];
 const AS_READ = "the tasks as this tab read them";
@@ -487,12 +488,12 @@ it("sends nothing when a part mounts again over a read that never reached the se
   });
   const first = new QueryObserver(client, unreached());
   unsubscribes.push(first.subscribe(() => undefined));
-  await vi.waitFor(() => expect(first.getCurrentResult().isError).toBe(true));
+  await eventually(() => expect(first.getCurrentResult().isError).toBe(true));
   expect(reads).toBe(4);
   for (const unsubscribe of unsubscribes.splice(1)) unsubscribe();
   const again = new QueryObserver(client, unreached());
   unsubscribes.push(again.subscribe(() => undefined));
-  await vi.waitFor(() => expect(again.getCurrentResult().isError).toBe(true));
+  await eventually(() => expect(again.getCurrentResult().isError).toBe(true));
   await settle();
   expect(again.getCurrentResult().error).toBeInstanceOf(Unreached);
   expect(reads).toBe(4);

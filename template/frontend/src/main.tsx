@@ -20,11 +20,12 @@ async function enableMocking(): Promise<void> {
     import("@/mocks/browser"),
     import("@/mocks/seam"),
   ]);
-  openTheMockSeam(worker, import.meta.env.VITE_MOCK_MOVES === "held");
-  await worker.start({
-    onUnhandledRequest: "warn",
-    serviceWorker: { url: `${import.meta.env.BASE_URL}mockServiceWorker.js` },
-  });
+  await openTheMockSeam(worker, import.meta.env.VITE_MOCK_MOVES === "held", () =>
+    worker.start({
+      onUnhandledRequest: "warn",
+      serviceWorker: { url: `${import.meta.env.BASE_URL}mockServiceWorker.js` },
+    }),
+  );
 }
 
 const rootElement = document.getElementById("root");
