@@ -407,6 +407,15 @@ split="$(sort -u "$WORK/action-pins" | awk '{ seen[$1]++ } END { for (a in seen)
 [ -z "$split" ] || fail "pinned to more than one commit across both trees: ${split% }. Pin every use of that action to one commit; .github/dependabot.yml bumps both trees in one pull request. Nothing here runs the workflow that ships, so its stale pin goes unseen."
 
 uncommented() { sed 's/#.*//' "$1"; }
+for workflow in "$REPO"/.github/workflows/*.yml "$OUT"/.github/workflows/*.yml; do
+    if uncommented "$workflow" | grep -qE 'astral-sh/setup-uv|uv python install'; then
+        fail "$workflow downloads uv or a Python from a host of its own. setup-uv reads the list of uv versions on every run that finds no uv, whatever version it pins. Take Python from actions/setup-python and uv from .github/uv-requirements.txt."
+    fi
+done
+floor="$(sed -n 's/.*required-version = ">=\([^"]*\)".*/\1/p' "$OUT/backend/pyproject.toml")"
+[ -n "$floor" ] || fail "backend/pyproject.toml names no required-version of uv."
+grep -q "^uv==$floor " "$OUT/.github/uv-requirements.txt" \
+    || fail ".github/uv-requirements.txt does not pin uv $floor, the version backend/pyproject.toml requires."
 uncommented "$REPO/.github/workflows/check.yml" | grep -q 'make check' \
     || fail "check.yml no longer runs 'make check' outside a comment. It names the target the hook runs; it does not re-spell the steps."
 if uncommented "$REPO/.github/workflows/check.yml" | grep -q 'check_template.sh'; then
