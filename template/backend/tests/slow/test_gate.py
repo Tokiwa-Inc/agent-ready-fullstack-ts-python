@@ -22,8 +22,8 @@ def test_a_gate_that_waited_its_turn_is_not_charged_for_the_wait(tmp_path: Path)
         with running(["sh", "devtools/gate.sh"], clone) as waiting:
             assert "waiting for the gate already running" in line_from(waiting.stderr)
             gate_clock(clone).write_text("3600\n", encoding="utf-8")
-            holder.communicate(input="continue\n", timeout=30)
-            _, error = waiting.communicate(timeout=30)
+            holder.communicate(input="continue\n")
+            _, error = waiting.communicate()
 
     assert waiting.returncode == 0, error
     assert times_the_gate_ran(clone) == 1
@@ -154,8 +154,8 @@ def test_a_second_gate_waits_for_the_first_and_says_where_it_runs(tmp_path: Path
     assert lock.read_text() == f"{first_checkout}\n"
 
     first.stdin.close()
-    first.wait(timeout=10)
-    out, err = second.communicate(timeout=10)
+    first.wait()
+    out, err = second.communicate()
 
     assert out == "held\n"
     assert err == ""

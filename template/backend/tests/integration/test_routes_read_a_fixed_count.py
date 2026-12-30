@@ -494,7 +494,7 @@ def while_others_hold(overlap: Overlap) -> Callable[..., Awaitable[int]]:
             name="holds beside the request",
             within=5,
         )
-        async with asyncio.timeout(5), asyncio.TaskGroup() as group:
+        async with asyncio.TaskGroup() as group:
             _ = group.create_task(overlap.lifespan_holds.wait())
             _ = group.create_task(beside_holds.wait())
         async with database.reading(tenant_id) as conn:

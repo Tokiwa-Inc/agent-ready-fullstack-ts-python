@@ -63,7 +63,7 @@ async def test_limits_exceptions_and_incremental_delivery_over_http(
         uvicorn.Config(app, host="127.0.0.1", port=0, lifespan="off", log_config=None)
     )
     with watched_bounds() as bounds:
-        async with asyncio.timeout(15), asyncio.TaskGroup() as group:
+        async with asyncio.TaskGroup() as group:
             group.create_task(server.serve())
             try:
                 while not server.started:

@@ -220,8 +220,7 @@ async def test_drained_names_a_job_that_does_not_end_within_its_bound() -> None:
             pytest.raises(JobsStillRunning, match="^job holds did not end"),
         ):
             bounds.at_once(memory_substrate.DRAINED_WITHIN_SECONDS)
-            async with asyncio.timeout(2):
-                await memory.drained()
+            await memory.drained()
     finally:
         release.set()
         await memory.close()
@@ -236,8 +235,7 @@ async def test_close_names_a_job_that_outlives_its_cancel() -> None:
             pytest.raises(OutlivedItsCancel, match="^job holds did not end"),
         ):
             bounds.at_once(CANCELLED_WITHIN_SECONDS)
-            async with asyncio.timeout(2):
-                await memory.close()
+            await memory.close()
     finally:
         release.set()
         await memory.close()

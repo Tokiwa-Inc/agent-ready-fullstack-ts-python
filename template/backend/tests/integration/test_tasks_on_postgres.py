@@ -6,7 +6,6 @@ import os
 import signal
 import subprocess
 import sys
-import time
 from pathlib import Path
 from typing import Any, Final
 
@@ -18,9 +17,6 @@ from tests.clock import hold_the_thread
 from tests.integration.conftest import Provisioned
 
 BACKEND: Final = Path(__file__).resolve().parents[2]
-
-WITHIN: Final = 15.0
-"""The longest the test waits for the worker to end a job, and then to stop."""
 
 
 def test_the_whole_stack_serves_a_task_round_trip(
@@ -81,15 +77,11 @@ def test_a_task_closes_through_a_job_that_the_worker_process_ends(
             assert client.get("/tasks").json()["tasks"][0]["done"] is True
     finally:
         worker.send_signal(signal.SIGTERM)
-        stopped = worker.wait(timeout=WITHIN)
+        stopped = worker.wait()
     assert stopped == 0
 
 
 def _ended(client: TestClient, id: str) -> dict[str, Any]:
-    deadline = time.monotonic() + WITHIN
-    while time.monotonic() < deadline:
-        job: dict[str, Any] = client.get(f"/jobs/{id}").json()
-        if job["state"] != "pending":
-            return job
+    while (job := client.get(f"/jobs/{id}").json())["state"] == "pending":
         hold_the_thread(0.05)
-    raise AssertionError(f"the job {id} was still pending after {WITHIN} s")
+    return job

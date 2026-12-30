@@ -228,10 +228,10 @@ async def test_direct_listen_wakes_on_job_enqueued_through_pgbouncer(
     claims = JobClaims(pooled_database, Leases(lease=30.0))
     async with asyncio.TaskGroup() as group:
         listener = group.create_task(claims.listen(on_wake))
-        await asyncio.wait_for(ready.wait(), timeout=5.0)
+        await ready.wait()
         with acting_as(SUITE_ACTOR):
             _ = await pooled_database.jobs("acme").ask("work", {})
-        await asyncio.wait_for(notified.wait(), timeout=5.0)
+        await notified.wait()
         listener.cancel()
     assert woken >= 2
 

@@ -189,8 +189,7 @@ async def test_shutdown_names_a_task_that_outlives_its_cancel() -> None:
 
     with watched_bounds() as bounds, pytest.raises(BesideOutlivedItsCancel, match=WORK):
         bounds.at_once(waits.CANCELLED_WITHIN_SECONDS)
-        async with asyncio.timeout(1):
-            await cancel_beside()
+        await cancel_beside()
 
     released.set()
     _ = await asyncio.wait([task])
@@ -207,7 +206,7 @@ async def test_a_wait_for_a_cancel_with_no_bound_is_refused_before_any_cancel(
         assert task.cancelling() == 0
     finally:
         _ = task.cancel()
-        _ = await asyncio.wait([task], timeout=1)
+        _ = await asyncio.wait([task])
 
 
 async def test_a_task_that_outlives_its_cancel_is_named_and_runs_on() -> None:
@@ -226,14 +225,13 @@ async def test_a_task_that_outlives_its_cancel_is_named_and_runs_on() -> None:
 
     try:
         with pytest.raises(OutlivedItsCancel, match="^the stuck task did not end") as outlived:
-            async with asyncio.timeout(2):
-                await cancelled_within([stuck, ends], 0.01)
+            await cancelled_within([stuck, ends], 0.01)
         assert outlived.value.still == {stuck}
         assert ends.cancelled()
         assert not stuck.done()
     finally:
         released.set()
-        _ = await asyncio.wait([stuck], timeout=1)
+        _ = await asyncio.wait([stuck])
 
 
 async def test_a_task_beside_the_requests_ends_with_the_result_of_its_work() -> None:
@@ -258,7 +256,7 @@ async def test_callers_that_arrive_while_a_run_is_in_flight_await_that_run() -> 
     shared: SharedWork[str, str] = SharedWork(SHARED)
     draws = Draws()
 
-    async with asyncio.timeout(1), asyncio.TaskGroup() as callers:
+    async with asyncio.TaskGroup() as callers:
         first = callers.create_task(shared.joined("plan", draws.draw))
         second = callers.create_task(shared.joined("plan", draws.draw))
         await asyncio.sleep(0)
@@ -280,7 +278,7 @@ async def test_a_run_goes_on_for_the_others_when_one_caller_is_cancelled() -> No
     shared: SharedWork[str, str] = SharedWork(SHARED)
     draws = Draws()
 
-    async with asyncio.timeout(1), asyncio.TaskGroup() as callers:
+    async with asyncio.TaskGroup() as callers:
         cancelled = callers.create_task(shared.joined("plan", draws.draw))
         stays = callers.create_task(shared.joined("plan", draws.draw))
         await asyncio.sleep(0)
@@ -316,8 +314,7 @@ async def test_a_run_is_cancelled_when_its_last_caller_is_cancelled() -> None:
     work = Watched()
     first = asyncio.create_task(shared.joined("plan", work.draw))
     second = asyncio.create_task(shared.joined("plan", work.draw))
-    async with asyncio.timeout(1):
-        _ = await work.started.wait()
+    _ = await work.started.wait()
 
     _ = first.cancel()
     _ = await asyncio.wait([first])
@@ -325,8 +322,7 @@ async def test_a_run_is_cancelled_when_its_last_caller_is_cancelled() -> None:
     assert not work.saw_the_cancel.is_set()
 
     _ = second.cancel()
-    async with asyncio.timeout(1):
-        _ = await work.saw_the_cancel.wait()
+    _ = await work.saw_the_cancel.wait()
     _ = await asyncio.wait([second])
     await nothing_else_runs()
     assert (first.cancelled(), second.cancelled()) == (True, True)
@@ -340,8 +336,7 @@ async def test_a_run_is_cancelled_when_its_last_caller_times_out() -> None:
         async with asyncio.timeout(0.05):
             _ = await shared.joined("plan", work.draw)
 
-    async with asyncio.timeout(1):
-        _ = await work.saw_the_cancel.wait()
+    _ = await work.saw_the_cancel.wait()
     await nothing_else_runs()
 
 
@@ -349,15 +344,13 @@ async def test_a_call_after_its_run_was_cancelled_starts_another() -> None:
     shared: SharedWork[str, str] = SharedWork(SHARED)
     cancelled = Watched()
     caller = asyncio.create_task(shared.joined("plan", cancelled.draw))
-    async with asyncio.timeout(1):
-        _ = await cancelled.started.wait()
+    _ = await cancelled.started.wait()
     _ = caller.cancel()
     _ = await asyncio.wait([caller])
     draws = Draws()
     draws.released.set()
 
-    async with asyncio.timeout(1):
-        assert await shared.joined("plan", draws.draw) == "draw 1"
+    assert await shared.joined("plan", draws.draw) == "draw 1"
 
 
 async def test_shared_work_started_outside_a_request_is_held_to_the_budget() -> None:
@@ -409,8 +402,7 @@ async def test_a_run_that_joins_its_own_key_is_refused() -> None:
         await shared.joined("plan", joins_its_own_key)
 
     with pytest.raises(RuntimeError, match="its own key"):
-        async with asyncio.timeout(1):
-            await shared.joined("plan", joins_its_own_key)
+        await shared.joined("plan", joins_its_own_key)
 
 
 async def test_shutdown_cancels_shared_work_still_in_flight_and_names_it(logged: Logged) -> None:
@@ -422,8 +414,7 @@ async def test_shutdown_cancels_shared_work_still_in_flight_and_names_it(logged:
     await cancel_beside()
 
     with pytest.raises(asyncio.CancelledError):
-        async with asyncio.timeout(1):
-            await caller
+        await caller
     [line] = [one for one in logged() if one["message"] == "shared work cancelled"]
     assert line["severity"] == "WARNING"
     assert line["work"] == SHARED

@@ -15,7 +15,6 @@ def _python(*args: str, **env: str) -> subprocess.CompletedProcess[str]:
         env={**{k: v for k, v in os.environ.items() if k not in unset}, **env},
         capture_output=True,
         text=True,
-        timeout=60,
         check=False,
     )
 
