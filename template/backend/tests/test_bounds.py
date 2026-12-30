@@ -139,13 +139,12 @@ async def test_a_test_does_not_wait_for_a_bound_that_already_ran_out() -> None:
 
 
 async def test_a_stall_before_a_timer_is_armed_does_not_hide_its_bound() -> None:
-    with watched_bounds() as bounds:
+    with watched_bounds() as bounds, pytest.raises(TimeoutError):
         wait = asyncio.timeout(0.5)
         hold_the_thread(0.1)
-        with pytest.raises(TimeoutError):
-            async with wait:
-                await bounds.run_out(0.5)
-                _ = await asyncio.Event().wait()
+        async with wait:
+            await bounds.run_out(0.5)
+            _ = await asyncio.Event().wait()
 
     assert bounds.ran_out == [0.5]
 
