@@ -1807,6 +1807,34 @@ What to expect, because it is not all free:
     can now draw that part. Render it with the provider.
   - Your own `setup` file needs the two lines: `answerOneAtATime()` after `server.listen`, and the
     `answersOnTheWay()` assertion after each test.
+- **From 0.166.0 a test judges the work of an event loop step, not its CPU time.** A step that
+  runs more than `HELD_WORK` calls and loop turns fails. CPU time fails only a gross hold, past
+  `HELD_SECONDS`. This is a major change, and it is a minor while the version starts with `0.`.
+  After the update:
+  - A test that held the loop to prove the limit, with `step_limit.seconds`, now states its own
+    limit: call `measure_every_step(StepLimit(...))`, and restore `step_limit` after the test.
+  - `StepLimit.workload_seconds`, `StepLimit.on_the_reference_core` and
+    `step_limit_on_this_machine` are gone. A project that passes the calibration to pytest-xdist
+    workers removes that code.
+  - A step that now fails does more than `HELD_WORK` of Python work. Do less of it, run it in
+    another process, or, in a test or a fixture, run it in `asyncio.to_thread`.
+  - `tests/test_clock_reads.py` refuses each function of yours in `tests/` that reads a clock. Where
+    the read decides a verdict, count calls, rows or bytes, or wait for an event. Name each other
+    one, with its reason, in `devtools/clock_reads.py`.
+  - `pnpm run seams` refuses `performance.now`, `process.hrtime` and `process.cpuUsage` in your
+    `tests/` and `e2e/`. Name a file whose read decides no verdict in
+    `devtools/clock-reads.mjs`.
+  - A test of yours that reads the stack of a running thread runs inside `uncounted()`, in
+    `tests/event_loop.py`.
+  - In `CONTEXT.md`, take the entries "Step work" and "Gross hold".
+
+- **From 0.165.1 a gate test reads a clock that the test moves.** A commit gate test failed on a
+  loaded machine, because its verdict followed the real clock or a fixed wait. After the update, a
+  test of your own that calls `a_clone_with_a_gate` follows two rules:
+  - The gate reads the time from `gate_clock(clone)`. Write seconds to that file. A `sleep` in the
+    recipe moves no time. `a_clock_the_test_moves` is gone.
+  - A recipe that must hold something until another process sees it waits for a signal from that
+    process.
 
 **If you deleted an entry from `ddl.py`, read this before updating.** Deleting one used to be
 silent. It is not any more: every database that applied that entry reports a key your build no
