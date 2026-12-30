@@ -54,6 +54,15 @@ uses only `seam` and the value it is given. `pnpm run seams` refuses a replaceme
 spec, and a timer or a clock read in `src/mocks/` outside the clock. [adr/template/0041](adr/template/0041-a-test-holds-the-mock-clock-and-changes-a-mock-answer-through-msw.md)
 says why.
 
+**One hang guard bounds each test and each wait.** `HANG_GUARD_MS` in `hang-guard.ts` is the
+value of `testTimeout`, `hookTimeout` and `expect.poll` in Vitest, of the patience of Testing
+Library, and of `timeout` and `expect.timeout` in Playwright. A test outside the page waits with
+`eventually` from `tests/eventually.ts`, because `vi.waitFor` ends after 1 s. `pnpm run seams`
+refuses a `timeout` of its own, `test.setTimeout`, `test.slow`, `vi.waitFor` and a number as the
+third argument of a test. To fail soon while you write a test, pass `--testTimeout` to Vitest or
+`--timeout` to Playwright.
+[adr/template/0048](adr/template/0048-a-test-gives-no-deadline-to-work-that-must-succeed.md)
+
 **A spec or a test asserts what happened, not how long it took.** `pnpm run seams` refuses
 `performance.now`, `process.hrtime` and `process.cpuUsage` in `tests/` and `e2e/`, except in the
 files that `devtools/seams.mjs` or `devtools/clock-reads.mjs` names. A name is for a read that

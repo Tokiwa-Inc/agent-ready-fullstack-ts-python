@@ -142,6 +142,44 @@ describe("the seam for a verdict on a measured time", () => {
   });
 });
 
+describe("the seam for a bound of a test's own", () => {
+  it.each([
+    "await expect(row).toBeVisible({ timeout: 15_000 });",
+    "await row.click({ timeout: ANSWERED });",
+    "await expect.poll(read, { timeout }).toBe(1);",
+    "test.setTimeout(240_000);",
+    "test.slow();",
+    "page.setDefaultTimeout(5000);",
+    "await vi.waitFor(() => expect(sent).toHaveLength(1));",
+    "configure({ asyncUtilTimeout: 5000 });",
+    "await fetch(url, { signal: AbortSignal.timeout(100) });",
+    'it("draws", async () => { await drawn(); }, 10_000);',
+    'it.each(rows)("draws %s", drawn, WITHIN);',
+    "const deadline = Date.now() + 15_000;\nwhile (Date.now() < deadline) await read();",
+    "expect(Date.now() - began).toBeLessThan(500);",
+  ])("refuses %s", (source) => {
+    write("tests/bounded.test.ts", source);
+    expect(run()).toMatchObject({ status: 1 });
+    expect(run().stderr).toContain("tests/bounded.test.ts:");
+  });
+
+  it("keeps the hang guard, a wait with no bound and a sleep that a fake server takes", () => {
+    write(
+      "tests/free.test.ts",
+      [
+        "configure({ asyncUtilTimeout: HANG_GUARD_MS });",
+        'it("draws", async () => { await eventually(() => drawn()); });',
+        "setTimeout(resolve, latency);",
+        "vi.setSystemTime(Date.now() + 2000);",
+        "const since = new Date(Date.now() - 60_000);",
+        "await page.evaluate(() => Date.now());",
+      ].join("\n"),
+    );
+    write("tests/eventually.ts", "return vi.waitFor(check, { timeout: HANG_GUARD_MS });");
+    expect(run()).toMatchObject({ status: 0 });
+  });
+});
+
 describe("the direct playwright test import seam", () => {
   it.each([
     ["named", 'import { expect, test } from "@playwright/test";'],

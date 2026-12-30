@@ -51,7 +51,7 @@ else
     echo "==> worker   none: the in-memory substrate runs its own jobs, in the backend"
 fi
 
-deadline=$(($(date +%s) + 30))
+deadline=$(($(date +%s) + 600))
 until curl -fsS --max-time 2 "http://localhost:$BACKEND_PORT/health" >/dev/null 2>&1; do
     if ! kill -0 "$backend_pid" 2>/dev/null; then
         echo "dev: the backend exited during startup; run 'make dev-backend' to see why" >&2
@@ -62,7 +62,7 @@ until curl -fsS --max-time 2 "http://localhost:$BACKEND_PORT/health" >/dev/null 
         exit 1
     fi
     if [ "$(date +%s)" -ge "$deadline" ]; then
-        echo "dev: the backend did not answer on :$BACKEND_PORT within 30s; the output above says why" >&2
+        echo "dev: the backend did not answer on :$BACKEND_PORT within 600s; the output above says why" >&2
         exit 1
     fi
     sleep 0.5

@@ -98,13 +98,13 @@ OBSERVE_IMAGE = $(shell sed -n 's/^ *image: \(grafana\/otel-lgtm:.*\)$$/\1/p' $(
 OBSERVE_TEST_SUITE = tests/observe
 
 observe-test:
-	@devtools/with-container.sh observe-test OBSERVE 120 'docker exec "$$OBSERVE_CONTAINER" test -f /tmp/ready' \
+	@devtools/with-container.sh observe-test OBSERVE 600 'docker exec "$$OBSERVE_CONTAINER" test -f /tmp/ready' \
 		-p 127.0.0.1::3000 -p 127.0.0.1::4318 $(OBSERVE_IMAGE) -- sh -c 'cd backend && \
 		OBSERVE_GRAFANA_URL=http://$$OBSERVE_ADDR_3000 OBSERVE_OTLP_URL=http://$$OBSERVE_ADDR_4318 \
 		exec uv run --no-sync pytest "$$1"' sh $(OBSERVE_TEST_SUITE)
 
 test-contract-db:
-	@devtools/with-container.sh test-contract-db DB 60 'docker exec "$$DB_CONTAINER" pg_isready -h 127.0.0.1 -q' \
+	@devtools/with-container.sh test-contract-db DB 600 'docker exec "$$DB_CONTAINER" pg_isready -h 127.0.0.1 -q' \
 		-p 127.0.0.1::5432 -e POSTGRES_PASSWORD=test $(DB_TEST_IMAGE) -- devtools/contract-test-db.sh
 
 migrate:

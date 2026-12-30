@@ -7,7 +7,7 @@ import {
   RouterProvider,
 } from "@tanstack/react-router";
 import { act, render } from "@testing-library/react";
-import { expect, test, vi } from "vitest";
+import { expect, test } from "vitest";
 import type { FirstDraw } from "@/api/types";
 import {
   countsAsARead,
@@ -17,6 +17,7 @@ import {
   roundsOf,
   type Timing,
 } from "@/first-draws";
+import { eventually } from "./eventually";
 
 function timing(startTime: number, responseEnd: number, encodedBodySize = 0): Timing {
   return { name: "http://localhost/api/tasks", startTime, responseEnd, encodedBodySize };
@@ -116,9 +117,9 @@ test("each navigation sends one draw of its screen, once its reads have been qui
         <RouterProvider router={router} />
       </QueryClientProvider>,
     );
-    await vi.waitFor(() => expect(sent).toHaveLength(1), { timeout: 2000 });
+    await eventually(() => expect(sent).toHaveLength(1));
     act(() => router.history.push("/second"));
-    await vi.waitFor(() => expect(sent).toHaveLength(2), { timeout: 2000 });
+    await eventually(() => expect(sent).toHaveLength(2));
 
     expect(sent.map((draw) => [draw.route, draw.requests, draw.rounds, draw.bytes])).toEqual([
       ["/", 1, 1, 10],
@@ -149,9 +150,9 @@ test("a navigation before the draw is quiet sends that draw, and starts the next
         <RouterProvider router={router} />
       </QueryClientProvider>,
     );
-    await vi.waitFor(() => expect(router.state.status).toBe("idle"));
+    await eventually(() => expect(router.state.status).toBe("idle"));
     act(() => router.history.push("/second"));
-    await vi.waitFor(() => expect(sent).toHaveLength(2), { timeout: 2000 });
+    await eventually(() => expect(sent).toHaveLength(2));
 
     expect(sent.map((draw) => draw.route)).toEqual(["/", "/second"]);
   } finally {
