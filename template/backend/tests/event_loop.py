@@ -1,9 +1,9 @@
 """What asyncio's debug mode reports about the event loops a test runs on, the work each step
-on one does, and the blocking subprocess calls refused on a running event loop.
+on one does, and what is refused: a blocking subprocess call on a running event loop, and an
+asyncio primitive used on a second one.
 
 `tests/conftest.py` turns debug mode on for every event loop the suite starts, measures every
-step, refuses blocking subprocess calls on any running event loop, and calls `Reported.check`
-after each test.
+step, refuses both, and calls `Reported.check` after each test.
 """
 
 import asyncio
@@ -20,6 +20,7 @@ from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import wraps
+from inspect import iscoroutinefunction
 from types import CodeType
 from typing import Any, Final, override
 
@@ -245,6 +246,48 @@ def refuse_blocking_subprocess() -> None:
     A second call replaces the wrappers with the same guard."""
     for owner, name, qualified, original in _BLOCKING_SUBPROCESS:
         setattr(owner, name, _guarded(qualified, original))
+
+
+_LOOP_BOUND: Final[tuple[tuple[type, str], ...]] = (
+    (asyncio.Lock, "acquire"),
+    (asyncio.Semaphore, "acquire"),
+    (asyncio.Event, "wait"),
+    (asyncio.Event, "set"),
+    (asyncio.Queue, "get"),
+    (asyncio.Queue, "put"),
+    (asyncio.Queue, "put_nowait"),
+)
+
+_UNBOUND: Final[tuple[tuple[type, str, Callable[..., Any]], ...]] = tuple(
+    (owner, name, getattr(owner, name)) for owner, name in _LOOP_BOUND
+)
+
+
+def _binding(original: Callable[..., Any]) -> Callable[..., Any]:
+    if iscoroutinefunction(original):
+
+        @wraps(original)
+        async def awaited(primitive: Any, *args: Any) -> Any:
+            _ = primitive._get_loop()
+            return await original(primitive, *args)
+
+        return awaited
+
+    @wraps(original)
+    def called(primitive: Any, *args: Any) -> Any:
+        if _event_loop_running():
+            _ = primitive._get_loop()
+        return original(primitive, *args)
+
+    return called
+
+
+def bind_every_primitive() -> None:
+    """From now on, each use of an asyncio lock, semaphore, event or queue binds it to the running
+    loop, as its first contended use does, so a use on a second loop raises `RuntimeError` on
+    every run. A second call replaces the wrappers with the same guard."""
+    for owner, name, original in _UNBOUND:
+        setattr(owner, name, _binding(original))
 
 
 class Reported(logging.Handler):
