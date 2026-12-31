@@ -77,8 +77,8 @@ from app.store import Database
 from app.store.conn import SCHEMA_ENV
 from app.store.memory import MemoryDatabase
 from tests.bounds import (
+    ShippedConstants,
     ShortenedBound,
-    bound_constants,
     changed_constants,
     refuse_shortened_bounds,
 )
@@ -105,7 +105,7 @@ refuse_blocking_subprocess()
 bind_every_primitive()
 refuse_shortened_bounds()
 
-SHIPPED_CONSTANTS: Final = bound_constants()
+SHIPPED_CONSTANTS: Final = ShippedConstants()
 
 pytest_plugins = ["pytester"]
 
@@ -250,8 +250,7 @@ _GUARD.setattr(main, "lifespan", _started_where_it_may)
 def pytest_runtest_protocol(item: pytest.Item) -> Generator[None, object, object]:
     """Names the test that is running, for the lifespan to check where it is."""
     _RUNNING.append(item)
-    for constant, value in bound_constants().items():
-        _ = SHIPPED_CONSTANTS.setdefault(constant, value)
+    SHIPPED_CONSTANTS.read_new_modules()
     try:
         return (yield)
     finally:
@@ -262,7 +261,7 @@ def pytest_runtest_protocol(item: pytest.Item) -> Generator[None, object, object
 def pytest_runtest_call() -> Generator[None, object, object]:
     """Fails a test that made a constant bound of the app shorter."""
     result = yield
-    if shorter := changed_constants(SHIPPED_CONSTANTS):
+    if shorter := changed_constants(SHIPPED_CONSTANTS.lengths):
         raise ShortenedBound(
             f"{'; '.join(shorter)}. End the wait under test with tests.bounds.watched_bounds. A "
             f"period says EVERY in its name, and a delay before the next try says PAUSE."

@@ -13,8 +13,8 @@ from app.store.migrate import MigrationBounds
 from app.store.timeouts import SMALLEST_BOUND, TIMEOUTS, Timeouts
 from app.worker import SHUTDOWN, Shutdown
 from tests.bounds import (
+    ShippedConstants,
     ShortenedBound,
-    bound_constants,
     changed_constants,
     watched_bounds,
 )
@@ -39,7 +39,7 @@ def test_a_bound_that_no_work_can_end_within_or_that_is_longer_is_built() -> Non
 
 
 def test_a_constant_bound_made_shorter_is_named() -> None:
-    shipped = bound_constants()
+    shipped = ShippedConstants().lengths
 
     with pytest.MonkeyPatch.context() as patched:
         patched.setattr(waits, "CANCELLED_WITHIN_SECONDS", 0.01)
@@ -64,13 +64,29 @@ def test_a_constant_that_says_a_time_is_a_bound(
     monkeypatch: pytest.MonkeyPatch, name: str, ships: object, shortened: object
 ) -> None:
     module = _a_module_of_the_app(monkeypatch, name, ships)
-    shipped = bound_constants()
+    shipped = ShippedConstants().lengths
 
     monkeypatch.setattr(module, name, shortened)
     [shorter] = changed_constants(shipped)
     monkeypatch.setattr(module, name, ships)
 
     assert shorter.startswith(f"{module.__name__}.{name} is ")
+
+
+def test_a_module_that_loads_later_is_read_once_and_keeps_its_shipped_length(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    shipped = ShippedConstants()
+    module = _a_module_of_the_app(monkeypatch, "CALL_SECONDS", 8.0)
+    shipped.read_new_modules()
+
+    monkeypatch.setattr(module, "CALL_SECONDS", 0.05)
+    shipped.read_new_modules()
+
+    assert shipped.lengths[module.__name__, "CALL_SECONDS"] == 8.0
+    [shorter] = changed_constants(shipped.lengths)
+    monkeypatch.setattr(module, "CALL_SECONDS", 8.0)
+    assert shorter == f"{module.__name__}.CALL_SECONDS is 0.05 here and ships as 8.0"
 
 
 @pytest.mark.parametrize(
@@ -87,7 +103,7 @@ def test_a_period_a_pause_a_zero_bound_and_a_longer_bound_are_free(
     monkeypatch: pytest.MonkeyPatch, name: str, ships: object, changed: object
 ) -> None:
     module = _a_module_of_the_app(monkeypatch, name, ships)
-    shipped = bound_constants()
+    shipped = ShippedConstants().lengths
 
     monkeypatch.setattr(module, name, changed)
     shorter = changed_constants(shipped)
