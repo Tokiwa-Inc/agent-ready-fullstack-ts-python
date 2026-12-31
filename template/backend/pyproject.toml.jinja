@@ -324,6 +324,9 @@ python_files = ["test_*.py"]
 python_classes = ["Test*"]
 python_functions = ["test_*"]
 testpaths = ["tests"]
+# pytest-asyncio runs every async test. anyio ships a second plugin that runs a test it marks on
+# a different loop from its async fixtures, so it is off and its mark does not collect.
+addopts = ["-p", "no:anyio", "--strict-markers"]
 # `package = false` installs nothing, so the project root has to be importable for
 # `from app.main import app` to resolve.
 pythonpath = ["."]

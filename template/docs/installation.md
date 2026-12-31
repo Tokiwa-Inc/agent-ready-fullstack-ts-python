@@ -1785,6 +1785,11 @@ What to expect, because it is not all free:
     `devtools/install.sh`.
   [adr/template/0045](adr/template/0045-a-check-fetches-nothing.md) says why.
 
+- **From 0.177.0 anyio's pytest plugin is off.** It ran a test with `pytest.mark.anyio` on a
+  different loop from its async fixtures. `asyncio_mode = "auto"` already runs each async test.
+  This is a major change, and it is a minor while the version starts with `0.`. After the update,
+  delete each `pytest.mark.anyio` and each `anyio_backend` fixture. `--strict-markers` also refuses
+  a mark that nothing registers: register each one of yours under `markers`.
 - **From 0.172.0 a test refuses an asyncio primitive used on a second event loop.** A lock binds to
   a loop only when a use contends, so a test that drove one store from two loops passed until the
   machine was loaded. `bind_every_primitive()` in `tests/event_loop.py` binds each lock, semaphore,
