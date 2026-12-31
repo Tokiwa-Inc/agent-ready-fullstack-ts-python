@@ -263,6 +263,33 @@ test("a page clock leaves each frame to the browser", async ({ page }) => {
   expect(drawn.stamp).toBe(drawn.now);
 });
 
+test("refuses a first page clock call after the page loaded", async ({ page }) => {
+  await page.goto("./");
+
+  await expect(page.clock.install()).rejects.toThrow(/before page\.goto/);
+  await expect(page.clock.setFixedTime(new Date("2026-01-01T00:00:00Z"))).rejects.toThrow(
+    /before page\.goto/,
+  );
+});
+
+test("a page clock that comes before the page clears each timer of the page", async ({ page }) => {
+  await page.clock.install({ time: new Date("2026-01-01T00:00:00Z") });
+  await page.goto("./");
+  await appHasBooted(page);
+  await page.evaluate(() => {
+    const held = window as { fired?: boolean; timer?: number };
+    held.fired = false;
+    held.timer = window.setTimeout(() => {
+      held.fired = true;
+    }, 1000);
+  });
+
+  await page.evaluate(() => window.clearTimeout((window as { timer?: number }).timer));
+  await page.clock.runFor(2000);
+
+  expect(await page.evaluate(() => (window as { fired?: boolean }).fired)).toBe(false);
+});
+
 test("a failed test's page state names the focus and each scroll position", async ({ page }) => {
   await page.goto("./");
   await page.setContent(
