@@ -6,6 +6,7 @@ collection adds nothing to the count. A loop of an installed package adds nothin
 import asyncio
 import re
 import sys
+import threading
 from collections.abc import Callable, Generator
 
 import pytest
@@ -201,6 +202,30 @@ async def test_the_same_step_counts_the_same_work_each_time(
     counted = [re.findall(r"ran (\d+) calls", line) for line in asyncio_reports.held_on_purpose()]
     assert len(counted) == 2
     assert counted[0] == counted[1]
+
+
+def test_a_step_keeps_its_count_when_a_step_on_another_thread_ends_first(
+    asyncio_reports: Reported, held_to: Callable[[StepLimit], None]
+) -> None:
+    outlasting, other_ended = threading.Event(), threading.Event()
+
+    async def turns_after_the_other_ended() -> None:
+        outlasting.set()
+        _ = other_ended.wait()
+        for _ in range(20_000):
+            pass
+
+    async def ends_first() -> None:
+        _ = outlasting.wait()
+
+    held_to(StepLimit(work=10_000))
+    thread = threading.Thread(target=asyncio.run, args=(turns_after_the_other_ended(),))
+    thread.start()
+    asyncio.run(ends_first())
+    other_ended.set()
+    thread.join()
+
+    assert [line for line in asyncio_reports.held_on_purpose() if " calls and loop turns" in line]
 
 
 async def test_a_hold_on_purpose_adds_no_loop_turns(

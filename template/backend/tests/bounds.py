@@ -20,9 +20,10 @@ shorten it. A test can also set a bound to zero or less: no work ends within it,
 import asyncio
 import re
 import sys
-from collections.abc import Callable, Generator, Mapping
+from collections.abc import Callable, Generator, Iterator, Mapping
 from contextlib import contextmanager
 from datetime import timedelta
+from types import ModuleType
 from typing import Any, Final, final
 
 import httpx
@@ -210,25 +211,42 @@ def _length(value: object) -> float | None:
     return None
 
 
-def bound_constants() -> dict[tuple[str, str], float]:
-    """Each constant of a loaded module of the app that bounds a wait, by module and name."""
-    return {
-        (name, constant): length
-        for name, module in list(sys.modules.items())
-        if name.split(".")[0] == "app"
-        for constant, value in list(vars(module).items())
-        if constant.isupper()
-        and _SAYS_A_TIME.search(constant)
-        and not _SAYS_NO_BOUND.search(constant)
-        and (length := _length(value)) is not None
-    }
+def _bounds_of(module: ModuleType) -> Iterator[tuple[str, float]]:
+    for constant, value in list(vars(module).items()):
+        if (
+            constant.isupper()
+            and _SAYS_A_TIME.search(constant)
+            and not _SAYS_NO_BOUND.search(constant)
+            and (length := _length(value)) is not None
+        ):
+            yield constant, length
+
+
+@final
+class ShippedConstants:
+    """Each constant of a loaded module of the app that bounds a wait, by module and name, with the
+    length it had when this first read the module."""
+
+    def __init__(self) -> None:
+        self.lengths: dict[tuple[str, str], float] = {}
+        self._read: dict[str, ModuleType] = {}
+        self.read_new_modules()
+
+    def read_new_modules(self) -> None:
+        """Read each module that loaded since the last read, and no other."""
+        for name, module in list(sys.modules.items()):
+            if (name == "app" or name.startswith("app.")) and self._read.get(name) is not module:
+                self._read[name] = module
+                for constant, length in _bounds_of(module):
+                    _ = self.lengths.setdefault((name, constant), length)
 
 
 def changed_constants(shipped: Mapping[tuple[str, str], float]) -> list[str]:
     """Each constant in `shipped` that is shorter now, and above zero."""
-    now = bound_constants()
     return [
-        f"{module}.{constant} is {now[module, constant]} here and ships as {length}"
+        f"{module}.{constant} is {now} here and ships as {length}"
         for (module, constant), length in shipped.items()
-        if 0 < now.get((module, constant), length) < length
+        if module in sys.modules
+        and (now := _length(vars(sys.modules[module]).get(constant))) is not None
+        and 0 < now < length
     ]

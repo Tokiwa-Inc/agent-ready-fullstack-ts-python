@@ -65,8 +65,8 @@ reports a held loop.
 
 ## Consequences
 
-- Each call of the whole test run now runs a callback, and so does each loop turn of the project.
-  On a heavy part of one project's run, the tests used about a fifth more CPU.
+- While a step runs on any thread, each call runs a callback, and so does each loop turn of the
+  project. Between two steps, and before the first one, no callback runs.
 - A test that reads the stack of a running thread runs inside `uncounted`, because a callback that
   counts would head that stack.
 - The clock check names the tests that still bound a wait on the wall clock from above. A loaded

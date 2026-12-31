@@ -102,16 +102,46 @@ def _count_a_loop_turn(
     return None
 
 
+_COUNTED: Final = (
+    (sys.monitoring.events.PY_START, _count_a_call),
+    (sys.monitoring.events.PY_RESUME, _count_a_call),
+    (sys.monitoring.events.JUMP, _count_a_loop_turn),
+)
+
+
+class _Steps:
+    """The steps that run now, on every thread. Work counts only while there is one, so the work
+    between two steps runs no callback."""
+
+    def __init__(self) -> None:
+        self._running: int = 0
+        self._changes: threading.Lock = threading.Lock()
+
+    def start(self) -> None:
+        with self._changes:
+            self._running += 1
+            if self._running == 1:
+                for event, count in _COUNTED:
+                    sys.monitoring.register_callback(_TOOL, event, count)
+
+    def end(self) -> None:
+        with self._changes:
+            self._running -= 1
+            if self._running == 0:
+                for event, _ in _COUNTED:
+                    sys.monitoring.register_callback(_TOOL, event, None)
+
+
+_STEPS: Final = _Steps()
+
+
 def _count_work() -> None:
-    """Counts each call and loop turn of each thread from now on. Raises `ValueError` when
-    another tool holds the `sys.monitoring` id."""
+    """Counts each call and loop turn of each thread from now on, while a step runs. Raises
+    `ValueError` when another tool holds the `sys.monitoring` id."""
     if sys.monitoring.get_tool(_TOOL) == _TOOL_NAME:
         return
     events = sys.monitoring.events
     sys.monitoring.use_tool_id(_TOOL, _TOOL_NAME)
-    sys.monitoring.register_callback(_TOOL, events.PY_START, _count_a_call)
-    sys.monitoring.register_callback(_TOOL, events.PY_RESUME, _count_a_call)
-    sys.monitoring.register_callback(_TOOL, events.JUMP, _count_a_loop_turn)
     sys.monitoring.set_events(_TOOL, events.PY_START | events.PY_RESUME | events.JUMP)
     gc.callbacks.append(_leave_out_a_collection)
 
@@ -177,11 +207,15 @@ def measure_every_step(limit: StepLimit) -> None:
     _count_work()
 
     def measured(self: asyncio.Handle) -> None:
-        worked = _THREAD.work
-        started = _cpu_seconds_without_collections()
-        _UNMEASURED(self)
-        used = _cpu_seconds_without_collections() - started
-        work = _THREAD.work - worked
+        _STEPS.start()
+        try:
+            worked = _THREAD.work
+            started = _cpu_seconds_without_collections()
+            _UNMEASURED(self)
+            used = _cpu_seconds_without_collections() - started
+            work = _THREAD.work - worked
+        finally:
+            _STEPS.end()
         if len(_LONGEST) < SHOWN_STEPS or used > _LONGEST[0].seconds:
             test = os.environ.get("PYTEST_CURRENT_TEST", "outside a test")
             keep_if_long(Step(used, work, test))
