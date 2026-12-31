@@ -33,6 +33,9 @@ It holds for the backend tests, the component tests and the browser specs.
   the test judges after the work: an elapsed time under a length, or a remaining time over one. A
   test of a wait that something else must end asserts that the wait did not run out by itself,
   with `tests.bounds.Bounds.ran_out_by_itself`.
+- **A command sleeps no length before its next step.** The sleep gives other work that long to
+  happen, and a loaded machine has not done it when the sleep ends. The step waits for a file that
+  the other work writes: `while [ ! -f go ]; do sleep 0.02; done`.
 - **A deadline that is meant to run out stands inside `pytest.raises(TimeoutError)`.** Load cannot
   fail it.
 - **Every other backend deadline is named with its reason,** in `TEMPLATE_DEADLINES` or in the
