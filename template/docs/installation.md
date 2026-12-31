@@ -1785,6 +1785,14 @@ What to expect, because it is not all free:
     `devtools/install.sh`.
   [adr/template/0045](adr/template/0045-a-check-fetches-nothing.md) says why.
 
+- **From 0.178.0 `MemoryDatabase.drained` has no bound of its own.** It failed a test after 30 s
+  while its jobs still ran, on a machine with other work. The hang guard of
+  [adr/template/0048](adr/template/0048-a-test-gives-no-deadline-to-work-that-must-succeed.md)
+  now covers it. `JobsStillRunning` and `DRAINED_WITHIN_SECONDS` are gone. After the update:
+  - Delete each import of those two names.
+  - Do not call `drained` under `app/`.
+    `tests/waits/test_each_wait_for_every_task_has_a_bound.py` refuses it.
+
 - **From 0.172.0 a test refuses an asyncio primitive used on a second event loop.** A lock binds to
   a loop only when a use contends, so a test that drove one store from two loops passed until the
   machine was loaded. `bind_every_primitive()` in `tests/event_loop.py` binds each lock, semaphore,
