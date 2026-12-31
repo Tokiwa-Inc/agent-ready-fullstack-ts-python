@@ -126,7 +126,7 @@ BACKEND_PORT="${PORTS%% *}"
 FRONTEND_PORT="${PORTS##* }"
 export BACKEND_PORT FRONTEND_PORT
 
-WORK="$(mktemp -d)"
+WORK="$(sh "$RENDER" --new-work)"
 
 cleanup() {
     status="${1:-$?}"
@@ -203,6 +203,12 @@ need_nothing_outlived() {
         exit 1
     fi
 }
+
+echo "==> assert the gate installs outside the directories the OS sweeps by age"
+case "$(cd "$WORK" && pwd -P)/" in
+    /tmp/* | /private/tmp/* | /private/var/folders/*)
+        fail "$WORK is in a temporary directory. The OS removes a file there that nothing read for some days, and uv and pnpm give an installed file the old times of their store, so a running check loses files. docs/constraints.md says more." ;;
+esac
 
 echo "==> fetch what the checks before the install need"
 ACTIONLINT_VERSION=1.7.12

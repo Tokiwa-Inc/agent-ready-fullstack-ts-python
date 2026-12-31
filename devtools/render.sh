@@ -11,6 +11,17 @@ if [ "${1:-}" = "--spec" ]; then
     exit 0
 fi
 
+new_work() {
+    root="${XDG_CACHE_HOME:-$HOME/.cache}/agent-ready-work"
+    mkdir -p "$root"
+    mktemp -d "$root/XXXXXXXX"
+}
+
+if [ "${1:-}" = "--new-work" ]; then
+    new_work
+    exit 0
+fi
+
 export UV_EXCLUDE_NEWER="7 days"
 export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=maintenance.auto GIT_CONFIG_VALUE_0=false
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -24,7 +35,7 @@ while [ $# -gt 0 ]; do
             [ $# -ge 2 ] || { echo "render: --into needs a directory" >&2; exit 2; }
             WORK="$2"; shift 2 ;;
         --) shift; break ;;
-        -*) echo "render: unknown option '$1'. Usage: render.sh [--spec] [VARIANT] [--into DIR] [-- COPIER_ARGS]. A --data after -- replaces the default answer for its key." >&2; exit 2 ;;
+        -*) echo "render: unknown option '$1'. Usage: render.sh [--spec] [--new-work] [VARIANT] [--into DIR] [-- COPIER_ARGS]. A --data after -- replaces the default answer for its key." >&2; exit 2 ;;
         *) VARIANT="$1"; shift ;;
     esac
 done
@@ -62,7 +73,7 @@ for tool in uvx tar git; do
     fi
 done
 
-[ -n "$WORK" ] || WORK="$(mktemp -d)"
+[ -n "$WORK" ] || WORK="$(new_work)"
 mkdir -p "$WORK"
 SRC="$WORK/src"
 OUT="$WORK/out"
