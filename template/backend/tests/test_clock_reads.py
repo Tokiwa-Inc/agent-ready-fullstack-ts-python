@@ -47,6 +47,7 @@ TEMPLATE_READS: Final = {
     "tests/loop_watch/slow/test_loop_watch.py::test_steps_that_each_use_little_cpu_are_named_nowhere": HOLDS_ON_PURPOSE,
     "tests/loops/test_loops.py::scripted": STAMPS_A_TIME,
     "tests/observe/test_observe.py::traced": STAMPS_A_TIME,
+    "tests/test_bounds.py::test_what_is_left_of_a_bound_is_known_by_the_bound": STAMPS_A_TIME,
     "tests/worker/test_worker.py::FakeClaims.renew": STAMPS_A_TIME,
     "tests/worker/test_worker.py::_claim": STAMPS_A_TIME,
     "tests/worker/test_worker.py::test_lease_renewal_continues_during_drain_and_cancel": STAMPS_A_TIME,
