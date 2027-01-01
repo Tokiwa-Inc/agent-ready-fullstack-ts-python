@@ -1785,6 +1785,13 @@ What to expect, because it is not all free:
     `devtools/install.sh`.
   [adr/template/0045](adr/template/0045-a-check-fetches-nothing.md) says why.
 
+- **From 0.178.0 `MemoryDatabase.drained` has no bound of its own.** It failed a test after 30 s
+  while its jobs still ran, on a machine with other work. The hang guard of
+  [adr/template/0048](adr/template/0048-a-test-gives-no-deadline-to-work-that-must-succeed.md)
+  now covers it. `JobsStillRunning` and `DRAINED_WITHIN_SECONDS` are gone. After the update:
+  - Delete each import of those two names.
+  - Do not call `drained` under `app/`.
+    `tests/waits/test_each_wait_for_every_task_has_a_bound.py` refuses it.
 - **From 0.177.0 anyio's pytest plugin is off.** It ran a test with `pytest.mark.anyio` on a
   different loop from its async fixtures. `asyncio_mode = "auto"` already runs each async test.
   This is a major change, and it is a minor while the version starts with `0.`. After the update,
