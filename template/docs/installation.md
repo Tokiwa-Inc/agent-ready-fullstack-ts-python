@@ -1785,6 +1785,13 @@ What to expect, because it is not all free:
     `devtools/install.sh`.
   [adr/template/0045](adr/template/0045-a-check-fetches-nothing.md) says why.
 
+- **From 0.179.0 `tests/test_deadlines.py` refuses a command that sleeps a length before its
+  next step,** such as `sleep 2; touch ran`. The sleep gives other work that long to happen. After
+  the update, make each such command wait for a file that the other work writes. Where the sleep
+  only gives a fault the time to show, so that load cannot fail the test, name the test in
+  `backend/devtools/deadlines.py`.
+  [adr/template/0048](adr/template/0048-a-test-gives-no-deadline-to-work-that-must-succeed.md)
+  says why.
 - **From 0.178.0 `MemoryDatabase.drained` has no bound of its own.** It failed a test after 30 s
   while its jobs still ran, on a machine with other work. The hang guard of
   [adr/template/0048](adr/template/0048-a-test-gives-no-deadline-to-work-that-must-succeed.md)

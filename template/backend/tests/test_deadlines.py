@@ -5,7 +5,8 @@ waits for: an event, a process that exits, a store that answers. A test that han
 `docs/adr/template/0048`.
 
 A `pytest.mark.timeout` is a deadline too. So is one in the source of a child process: the Python or
-the shell that a string of a test holds.
+the shell that a string of a test holds. A command that sleeps a length before its next step is one:
+it gives the other work that length to happen.
 
 A deadline that is meant to run out stands inside `pytest.raises(TimeoutError)`. Code that
 requires a length and gets no bound from a test takes `tests.hang_guard.PAST_THE_HANG_GUARD`. Every
@@ -43,6 +44,12 @@ SHELL_DEADLINE: Final = re.compile(
 )
 """A bound that a shell line gives: a flag of `curl`, a loop that counts its sleeps, or
 `timeout`."""
+
+SLEEPS_THEN_GOES_ON: Final = re.compile(
+    r"(?<!exec )\bsleep [\d.]+[ \t]*(?:;|&&|\|\||\n(?=\s*\S))(?!\s*done\b)"
+)
+"""A command that sleeps a length before its next step, so that something else happens first. A
+loop that sleeps between two looks is not one, and neither is a last step that hangs."""
 
 CONTEXTS: Final = frozenset(
     {"asyncio.timeout", "asyncio.timeout_at", "anyio.fail_after", "anyio.move_on_after"}
@@ -144,6 +151,10 @@ def test_the_run_fails_a_test_that_hangs(pytestconfig: pytest.Config) -> None:
         'def test_one():\n    run("curl --max-time 20 " + url)',
         'def test_one():\n    run("for i in $(seq 30); do curl -f x && break; sleep 1; done")',
         'def test_one():\n    run("true && timeout 30 make")',
+        'def test_one():\n    run("sleep 0.4; echo done")',
+        'def test_one():\n    run("echo held; sleep 1 && touch ran")',
+        'def test_one():\n    run("sleep 1\\ntouch ran")',
+        'def test_one():\n    run(f"echo {name}; sleep 2; touch {ran}")',
         "def test_one():\n    with pytest.raises(KeyError):\n        thread.join(10)",
     ],
 )
@@ -159,6 +170,8 @@ def test_a_deadline_is_found(tmp_path: Path, source: str) -> None:
     [
         "async def test_one():\n    await done.wait()",
         'def test_one():\n    run("until curl -f x; do sleep 1; done; sleep 30")',
+        'def test_one():\n    run("until [ -f go ]\\ndo\\n    sleep 1\\ndone")',
+        'def test_one():\n    run("touch entered; exec sleep 60; fi")',
         'def test_one():\n    run("SET lock_timeout = 1")',
         "async def run_command(self, cmd, timeout_s):\n"
         "    return await self.held.run_command(cmd, timeout_s=timeout_s)",
@@ -234,7 +247,8 @@ def _deadlines_in_a_script(text: str) -> Iterator[str]:
     try:
         script = ast.parse(textwrap.dedent(text))
     except (SyntaxError, ValueError):
-        yield from (found.group().strip() for found in SHELL_DEADLINE.finditer(text))
+        for refused in (SHELL_DEADLINE, SLEEPS_THEN_GOES_ON):
+            yield from (found.group().strip() for found in refused.finditer(text))
         return
     names = _imported(script)
     for _, node in _scoped(script, ""):
