@@ -124,6 +124,8 @@ package = false
 # a shorter cool-off. Each is a permanent hole opened to close a temporary one. A moment older
 # than the cool-off holds the package at that moment for good, so delete the exclusion once the
 # fix has aged past the cool-off. tests/test_supply_chain.py refuses each of these.
+# It reads no clock: it measures the cool-off back from the newest releases in uv.lock, so it
+# refuses an aged exclusion at the first lock that holds a release uploaded after that moment.
 # frontend/pnpm-workspace.yaml describes the frontend's counterpart, minimumReleaseAgeExclude.
 [tool.uv.exclude-newer-package]
 

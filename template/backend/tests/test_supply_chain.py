@@ -1,5 +1,6 @@
 """Every exclusion in `[tool.uv.exclude-newer-package]` names one timestamp inside the cool-off,
-and the package it names has a floor."""
+and the package it names has a floor. The cool-off is measured back from the moment `uv.lock`
+records that it was resolved at, never from today, so one tree has one result."""
 
 import json
 import re
@@ -20,6 +21,8 @@ NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 FLOOR = re.compile(r">=?|==|~=")
 NOW = datetime(2026, 10, 9, 12, tzinfo=UTC)
 WEEK = timedelta(days=7)
+LOCK = PYPROJECT.with_name("uv.lock")
+JUST_AFTER = timedelta(days=1)
 
 
 def pyproject() -> dict[str, Any]:
@@ -56,6 +59,25 @@ def floored(settings: dict[str, Any]) -> set[str]:
         for requirement in requirements
         if FLOOR.search(requirement.partition(";")[0])
     }
+
+
+def uploads(lock: dict[str, Any]) -> Iterator[tuple[str, datetime]]:
+    """The package and upload time of each file `lock` records one for. A package from git or a
+    path records none."""
+    for package in lock["package"]:
+        sdist = [package["sdist"]] if "sdist" in package else []
+        for file in [*sdist, *package.get("wheels", [])]:
+            if "upload-time" in file:
+                yield name_of(package["name"]), datetime.fromisoformat(file["upload-time"])
+
+
+def resolved_at(settings: dict[str, Any], lock: dict[str, Any]) -> datetime:
+    """The earliest moment at which uv can have resolved `lock`. A release it holds passed the
+    cool-off by then, and an excluded one was uploaded just before."""
+    excluded = {name_of(name) for name in settings["tool"]["uv"].get("exclude-newer-package", {})}
+    return max(
+        at + (JUST_AFTER if name in excluded else cool_off(settings)) for name, at in uploads(lock)
+    )
 
 
 def as_toml(value: object) -> str:
@@ -95,8 +117,8 @@ def moment_refusals(name: str, moment: object, now: datetime, since: datetime) -
 def age_refusals(name: str, at: datetime, now: datetime, since: datetime) -> Iterator[str]:
     if at > now:
         yield (
-            f"{name} is excluded until {at.isoformat()}, which is in the future. It admits "
-            f"releases of {name} that nobody has seen yet. Write the moment just after the fix "
+            f"{name} is excluded until {at.isoformat()}, which is in the future of "
+            f"`uv.lock`. It admits releases of {name} that the lock has not seen. Write the moment just after the fix "
             f"was uploaded."
         )
     if at <= since:
@@ -134,7 +156,10 @@ def refusals(settings: dict[str, Any], now: datetime) -> list[str]:
 
 
 def test_every_exclusion_is_one_timestamp_inside_the_cool_off_with_a_floor():
-    found = refusals(pyproject(), datetime.now(UTC))
+    settings = pyproject()
+    lock = tomllib.loads(LOCK.read_text(encoding="utf-8"))
+
+    found = refusals(settings, resolved_at(settings, lock))
 
     assert found == [], "\n".join(found)
 
@@ -212,3 +237,31 @@ def test_an_exclusion_with_no_floor_is_refused(requirements: list[str]):
 
     assert len(found) == 1, found
     assert "no floor" in found[0]
+
+
+def locked(**uploaded: datetime) -> dict[str, Any]:
+    return {
+        "package": [
+            {"name": name, "wheels": [{"upload-time": stamp(at)}]} for name, at in uploaded.items()
+        ]
+    }
+
+
+@pytest.mark.parametrize(
+    ("moment", "other", "reason"),
+    [
+        (NOW + timedelta(hours=1), NOW - WEEK, None),
+        (NOW + timedelta(hours=1), NOW + timedelta(days=1), "older than the cool-off"),
+        (NOW + timedelta(days=3), NOW - 2 * WEEK, "in the future"),
+    ],
+    ids=["just-after-the-fix", "a-later-release-is-locked", "long-after-the-fix"],
+)
+def test_an_exclusion_is_judged_at_the_moment_the_lock_was_resolved(
+    moment: datetime, other: datetime, reason: str | None
+):
+    settings = excluding(stamp(moment), "patched>=1.2.3")
+
+    found = refusals(settings, resolved_at(settings, locked(patched=NOW, other=other)))
+
+    assert len(found) == (0 if reason is None else 1), found
+    assert all(reason in one for one in found if reason is not None), found
