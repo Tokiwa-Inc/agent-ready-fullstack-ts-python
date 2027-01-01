@@ -8,6 +8,7 @@ import contextlib
 import math
 import time
 from collections.abc import AsyncGenerator, AsyncIterator, Callable
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from typing import Any, Final
 from uuid import uuid4
@@ -402,6 +403,73 @@ async def test_a_pooled_session_that_postgres_ended_is_refused_or_replaced(
                 _ = await conn.fetchval("SELECT 1")
 
     assert await one_connection.check() == Checked(known_version(), ())
+
+
+def _not_reset(lines: list[dict[str, Any]]) -> list[str]:
+    return [line["cause"] for line in lines if line["message"] == "connection not reset"]
+
+
+def _end_unread(admin_dsn: str, pid: int) -> None:
+    """End the session `pid` while this event loop reads nothing, so its driver learns of the end
+    only from what it sends next."""
+    with ThreadPoolExecutor(max_workers=1) as elsewhere:
+        elsewhere.submit(asyncio.run, end_session(admin_dsn, pid)).result()
+
+
+async def test_a_session_ended_just_before_its_return_loses_no_work(
+    provisioned: Provisioned, one_connection: PostgresDatabase, logged: Logged
+) -> None:
+    """Any error here stops each loop of a worker. `docs/adr/template/0027`."""
+    log.configure(None)
+
+    for _ in range(KILLS):
+        async with one_connection.lent() as conn:
+            pid = await conn.fetchval("SELECT pg_backend_pid()")
+            _end_unread(provisioned.admin_dsn, pid)
+
+    assert await one_connection.check() == Checked(known_version(), ())
+    assert len(_not_reset(logged())) == KILLS
+
+
+async def test_a_session_whose_end_the_driver_reads_during_its_return_loses_no_work(
+    provisioned: Provisioned, sized: Sized, monkeypatch: pytest.MonkeyPatch, logged: Logged
+) -> None:
+    log.configure(None)
+
+    async def ended_first(conn: Any) -> None:
+        await end_session(provisioned.admin_dsn, conn.get_server_pid())
+        while not conn.is_closed():
+            await elapse(0.01)
+        _ = await conn.fetchval("SELECT 1")
+
+    monkeypatch.setattr("app.store.pg._refuse_session_state", ended_first)
+    database = sized(1)
+
+    async with database.lent() as conn:
+        _ = await conn.fetchval("SELECT 1")
+
+    assert _not_reset(logged()) == ["InterfaceError"]
+
+
+def _held_in_the_step_after_the_next(seconds: float) -> None:
+    """Hold the event loop for `seconds` in the step after the next one: the step after the pool
+    starts to reset a connection that comes back."""
+    loop = asyncio.get_running_loop()
+    _ = loop.call_soon(loop.call_soon, hold_the_event_loop, seconds)
+
+
+async def test_a_connection_the_pool_cannot_reset_in_time_is_replaced_and_the_unit_stands(
+    one_connection: PostgresDatabase, asyncio_reports: Reported, logged: Logged
+) -> None:
+    log.configure(None)
+
+    async with one_connection.lent() as conn:
+        await conn.execute("SELECT 1")
+        _held_in_the_step_after_the_next(TIMEOUTS.answer + SHORT)
+
+    assert _not_reset(logged()) == ["TimeoutError"]
+    assert await one_connection.check() == Checked(known_version(), ())
+    assert asyncio_reports.held_on_purpose() != []
 
 
 async def test_a_transaction_whose_connection_ends_between_statements_writes_nothing(
