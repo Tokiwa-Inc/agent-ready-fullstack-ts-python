@@ -1785,6 +1785,11 @@ What to expect, because it is not all free:
     `devtools/install.sh`.
   [adr/template/0045](adr/template/0045-a-check-fetches-nothing.md) says why.
 
+- **From 0.177.0 anyio's pytest plugin is off.** It ran a test with `pytest.mark.anyio` on a
+  different loop from its async fixtures. `asyncio_mode = "auto"` already runs each async test.
+  This is a major change, and it is a minor while the version starts with `0.`. After the update,
+  delete each `pytest.mark.anyio` and each `anyio_backend` fixture. `--strict-markers` also refuses
+  a mark that nothing registers: register each one of yours under `markers`.
 - **From 0.176.0 an end-to-end spec makes its first `page.clock` call before `page.goto`.** A page
   could not clear a timer that it started before a later call, so the timer fired anyway and a spec
   failed on some runs. A later first call now fails each run, and the failure names the call. After
