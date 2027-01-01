@@ -42,7 +42,7 @@ from typing import Any, Final, Literal, Protocol
 
 from app import log
 from app.loop_watch import is_own, qualified
-from app.read_snapshots import Kept
+from app.read_snapshots import Answers, Kept, Snapshot
 
 HOLDS: Final = 1
 """The most connections of one database that a unit of work holds at a time."""
@@ -221,13 +221,14 @@ class Unit:
         self.done = True
         await self.give_back()
 
-    async def give_back(self) -> None:
+    async def give_back(self, *, keeps_answers: bool = False) -> None:
         """End the snapshot of each database, and give each connection back. Waits for the
         block in flight of another task. A block of the running task gives its connection back
-        when it ends. Tries each database, then raises what failed."""
+        when it ends. With `keeps_answers`, the next snapshot keeps each answer of this one.
+        Tries each database, then raises what failed."""
         async with AsyncExitStack() as each:
             for held in self._held.values():
-                each.push_async_callback(held.give_back)
+                each.push_async_callback(held.give_back, keeps_answers=keeps_answers)
 
 
 def current() -> Unit | None:
@@ -288,18 +289,21 @@ async def return_the_connection(on: str) -> None:
             raise refused
         _would_refuse(route, refused)
         return
-    await return_between_blocks()
+    if opened is not None and opened.reads_a_snapshot:
+        await opened.give_back()
 
 
 async def return_between_blocks() -> None:
     """Give back the connection that an HTTP request holds between two blocks, and end its
     snapshot, before the request uses a database that its unit does not hold, such as the pool of
-    a library. A read after it opens a new snapshot. Inside a block, the block keeps its
-    connection, so a lock that it holds lasts across the use. Any other unit of work holds no
-    connection between blocks, so it gives back nothing."""
+    a library. A read after it opens a new snapshot, which keeps each answer of the old one: the
+    use changed nothing that the request reads, so the request still sends each statement once. A
+    write and a wait drop the answers. Inside a block, the block keeps its connection, so a lock
+    that it holds lasts across the use. Any other unit of work holds no connection between blocks,
+    so it gives back nothing."""
     opened = _UNIT.get()
     if opened is not None and opened.reads_a_snapshot and not _INSIDE.get():
-        await opened.give_back()
+        await opened.give_back(keeps_answers=True)
 
 
 def refuse_inside_a_block(what: str) -> None:
@@ -346,16 +350,6 @@ class _Block:
     used: Any
 
 
-@dataclass
-class _Open:
-    """The snapshot open on the connection: its transaction, the tenant it reads now, and the
-    answers it kept for each tenant."""
-
-    stack: AsyncExitStack
-    whose: Hashable
-    kept: dict[Hashable, Kept] = field(default_factory=dict)
-
-
 class Held:
     """The connection that one unit of work holds of one database, and the snapshot open on it.
     `block` makes one for each block outside every unit. Unless it `holds_between_blocks`, the
@@ -380,7 +374,9 @@ class Held:
         self._turn: Final = asyncio.Lock()
         self._task: asyncio.Task[Any] | None = None
         self._blocks: Final[list[_Block]] = []
-        self._open: _Open | None = None
+        self._open: Snapshot | None = None
+        self._carried: dict[Hashable, Answers] = {}
+        """The answers that the next snapshot starts with."""
         self._given_back_when_done: bool = False
 
     def refusal(self, need: Need) -> BlockInsideABlock | None:
@@ -464,6 +460,7 @@ class Held:
                     yield kept
                 return
             await self._end_snapshot(None)
+            self._carried = {}
             if opened is None:
                 yield conn
                 return
@@ -493,11 +490,12 @@ class Held:
             if self._open is None:
                 stack = AsyncExitStack()
                 _ = await stack.enter_async_context(opened(conn))
-                self._open = _Open(stack, whose)
+                self._open = Snapshot(stack, whose, self._carried)
+                self._carried = {}
             elif self._open.whose != whose:
                 await switched(conn)
                 self._open.whose = whose
-            yield self._open.kept.setdefault(whose, Kept(conn))
+            yield Kept(conn, self._open.answers.setdefault(whose, {}))
         except BaseException as failed:
             if not isinstance(failed, Exception) or isinstance(failed, self._lender.ends):
                 await self._end_snapshot(failed)
@@ -523,15 +521,19 @@ class Held:
         else:
             _ = await stack.__aexit__(type(failed), failed, failed.__traceback__)
 
-    async def give_back(self) -> None:
+    async def give_back(self, *, keeps_answers: bool = False) -> None:
         """End the snapshot, and give the connection back. Waits for the block in flight of
         another task. Inside a block, or in a task that a block started, the block gives it back
-        when it ends."""
+        when it ends. With `keeps_answers`, the next snapshot keeps each answer of this one."""
         if self in _INSIDE.get():
             self._given_back_when_done = True
             return
         async with self._turn:
+            answers = self._carried if self._open is None else self._open.answers
+            self._carried = {}
             await self._ended_and_given_back()
+            if keeps_answers:
+                self._carried = answers
 
     async def _ended_and_given_back(self) -> None:
         conn = self._conn

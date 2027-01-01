@@ -5,11 +5,16 @@ A snapshot is one transaction, READ ONLY and REPEATABLE READ, on the connection 
 that reads through one: an HTTP request. `app/units.py` opens it at the first read of
 a tenant, points it at each tenant that a read names, and ends it before a block that does not
 read the snapshot, when a read in it fails in the database, and when the unit gives its
-connection back. The next read then opens a new one, which keeps nothing of the old one.
+connection back. The next read then opens a new one, which keeps nothing of the old one. The one
+exception is a connection that goes back for a use of a database that the unit does not hold: the
+next snapshot keeps each answer, so the request still sends each statement once.
+`units.return_between_blocks` says when.
 """
 
 import re
 from collections.abc import Hashable
+from contextlib import AsyncExitStack
+from dataclasses import dataclass
 from typing import Any, Final
 
 SENT_EACH_TIME: Final = re.compile(
@@ -21,15 +26,19 @@ SENT_EACH_TIME: Final = re.compile(
 sends it each time, and keeps nothing of its answer."""
 
 
+type Answers = dict[Hashable, Any]
+"""What one snapshot kept for one tenant: each read, and its answer."""
+
+
 class Kept:
     """A connection in a snapshot, for one tenant, that answers a read it already answered from
-    what it kept.
+    what it kept, in `answers`.
 
     A value that a read answers is the same object each time: change none of it."""
 
-    def __init__(self, conn: Any) -> None:
+    def __init__(self, conn: Any, answers: Answers) -> None:
         self._conn: Any = conn
-        self._kept: Final[dict[Hashable, Any]] = {}
+        self._kept: Final = answers
 
     async def fetch(self, query: str, *args: Any, **kwargs: Any) -> list[Any]:
         rows: list[Any] = await self._answered("fetch", query, args, kwargs)
@@ -61,6 +70,16 @@ class Kept:
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._conn, name)
+
+
+@dataclass
+class Snapshot:
+    """The snapshot open on a connection: its transaction, the tenant it reads now, and the
+    answers it keeps for each tenant."""
+
+    stack: AsyncExitStack
+    whose: Hashable
+    answers: dict[Hashable, Answers]
 
 
 def _frozen(value: Any) -> Any:

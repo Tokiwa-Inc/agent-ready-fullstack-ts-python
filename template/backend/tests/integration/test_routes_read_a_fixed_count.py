@@ -25,7 +25,7 @@ from app.main import create_app
 from app.models.shared import PAGE_MAX
 from app.models.tasks import TaskPage
 from app.store.pg import PostgresDatabase
-from app.units import HOLDS
+from app.units import HOLDS, return_between_blocks
 from app.waits import SharedWork, beside
 from tests.integration.conftest import Provisioned
 from tests.integration.filled import (
@@ -54,6 +54,7 @@ EACH_AT_ONCE: Final = "/each-task-at-once"
 EACH_LOADED: Final = "/each-task-loaded"
 READS_ONCE: Final = "/reads-the-first-page"
 READS_TWICE: Final = "/reads-the-first-page-twice"
+READS_AROUND: Final = "/reads-the-first-page-around-another-database"
 WRITES_WHILE_READING: Final = "/writes-while-reading"
 WRITES_INSIDE_A_READ: Final = "/writes-inside-a-read"
 CHECKS_A_SESSION: Final = "/checks-a-session-then-reads"
@@ -186,6 +187,15 @@ async def reads_the_first_page(request: Request, principal: PrincipalDep) -> int
 async def reads_the_first_page_twice(request: Request, principal: PrincipalDep) -> int:
     database, tenant_id = tenant_of(request, principal)
     first = await first_page(database, tenant_id)
+    again = await first_page(database, tenant_id)
+    assert again == first
+    return len(first.tasks)
+
+
+async def reads_around_another_database(request: Request, principal: PrincipalDep) -> int:
+    database, tenant_id = tenant_of(request, principal)
+    first = await first_page(database, tenant_id)
+    await return_between_blocks()
     again = await first_page(database, tenant_id)
     assert again == first
     return len(first.tasks)
@@ -419,6 +429,7 @@ def test_a_read_for_each_item_is_found_and_a_loader_reads_each_set_read_once(
         EACH_LOADED: each_task_loaded,
         READS_ONCE: reads_the_first_page,
         READS_TWICE: reads_the_first_page_twice,
+        READS_AROUND: reads_around_another_database,
         WRITES_WHILE_READING: writes_while_reading,
         WRITES_INSIDE_A_READ: writes_inside_a_read,
         CHECKS_A_SESSION: checks_a_session_then_reads,
