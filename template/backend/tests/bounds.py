@@ -20,10 +20,12 @@ shorten it. A test can also set a bound to zero or less: no work ends within it,
 import asyncio
 import re
 import sys
+import time
 from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager
 from datetime import timedelta
-from typing import Any, Final, final
+from types import ModuleType
+from typing import Any, Final, Self, final, override
 
 import httpx
 import pytest
@@ -36,18 +38,59 @@ from app.store.timeouts import SMALLEST_BOUND, TIMEOUTS, Timeouts
 from app.worker import SHUTDOWN, Shutdown
 from tests.clock import elapse
 
-ARMED_SHARE: Final = 0.9
-"""A timer armed for more than this share of a bound, and not for more than the bound, is the
-timer of that bound. The rest is the time from the read of the clock to `call_at`. So two bounds
-that a test tells apart differ by more than a tenth."""
-
 STOPS: Final = Shutdown(drain=300.0, cancel=400.0, return_within=500.0, close=600.0)
 """A stop whose bounds differ, and are each longer than any test takes. So a phase of the stop
 ends only when the test ends it."""
 
 
+@final
+class _Clocked(float):
+    """A value made from a read of the monotonic clock. `stopped` is what the same value is where
+    the clock stands still between the reads: 0 for a read, the delay for a deadline, and the
+    whole bound for what is left of one."""
+
+    stopped: float = 0.0
+
+    def __new__(cls, value: float, stopped: float = 0.0) -> Self:
+        made = super().__new__(cls, value)
+        made.stopped = stopped
+        return made
+
+    @override
+    def __add__(self, other: float) -> "_Clocked":
+        return _Clocked(float(self) + float(other), self.stopped + _stopped(other))
+
+    @override
+    def __radd__(self, other: float) -> "_Clocked":
+        return self + other
+
+    @override
+    def __sub__(self, other: float) -> "_Clocked":
+        return _Clocked(float(self) - float(other), self.stopped - _stopped(other))
+
+    @override
+    def __rsub__(self, other: float) -> "_Clocked":
+        return _Clocked(float(other) - float(self), _stopped(other) - self.stopped)
+
+
+def _stopped(value: float) -> float:
+    return value.stopped if isinstance(value, _Clocked) else value
+
+
 def _armed_for(bound: float, seconds: float) -> bool:
-    return bound * ARMED_SHARE < seconds <= bound + 1e-6
+    return abs(seconds - bound) <= 1e-9
+
+
+def _names_of(clock: Callable[[], float]) -> list[tuple[ModuleType, str]]:
+    """Each name that a loaded module of the product holds for `clock`, as an import of the
+    function from `time` binds one."""
+    return [
+        (module, name)
+        for loaded, module in list(sys.modules.items())
+        if loaded.split(".")[0] in ("app",)
+        for name, value in list(vars(module).items())
+        if value is clock
+    ]
 
 
 @final
@@ -64,7 +107,9 @@ class _Timer:
 
 @final
 class Bounds:
-    """The timers that an event loop armed while `watched_bounds` watched."""
+    """The timers that an event loop armed while `watched_bounds` watched. A timer is known by the
+    seconds that the code asked for, never by a measured time, so no stall of the machine hides
+    one."""
 
     def __init__(self) -> None:
         self.ran_out: list[float] = []
@@ -125,9 +170,14 @@ class Bounds:
 
 @contextmanager
 def watched_bounds() -> Generator[Bounds]:
-    """Watch each timer that any event loop of this process arms, until the block ends."""
+    """Watch each timer that any event loop of this process arms, until the block ends. A deadline
+    that is made and armed inside the block is known by its bound."""
     bounds = Bounds()
     armed_by = asyncio.BaseEventLoop.call_at
+    read = time.monotonic
+
+    def monotonic() -> float:
+        return _Clocked(read())
 
     def call_at(
         loop: asyncio.BaseEventLoop,
@@ -137,13 +187,16 @@ def watched_bounds() -> Generator[Bounds]:
         context: Any = None,
     ) -> asyncio.TimerHandle:
         timer = _Timer(lambda: callback(*args))
-        seconds = when - loop.time()
+        seconds = _stopped(when - loop.time())
         handle = armed_by(loop, when, timer.run, context=context)
         bounds.watch(loop, seconds, handle, timer)
         return handle
 
     with pytest.MonkeyPatch.context() as patched:
         patched.setattr(asyncio.BaseEventLoop, "call_at", call_at)
+        patched.setattr(time, "monotonic", monotonic)
+        for module, name in _names_of(read):
+            patched.setattr(module, name, monotonic)
         yield bounds
 
 
