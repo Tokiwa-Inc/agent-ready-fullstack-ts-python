@@ -1,7 +1,6 @@
 """A worker deletes each job that ended past `Retention.keep`, with its claim, and nothing else.
 `docs/adr/template/0027`."""
 
-import asyncio
 from collections.abc import AsyncIterator, Iterator
 from typing import Any, Final
 from uuid import UUID
@@ -18,6 +17,7 @@ from app.worker import work
 from tests.clock import elapse
 from tests.integration.conftest import ONE_PROCESS, Provisioned, connect
 from tests.jobs_contract import ASKER
+from tests.running import running
 
 A_KIND: Final = "a kind"
 ANOTHER_TENANT: Final = "another-tenant"
@@ -219,19 +219,15 @@ async def test_a_worker_deletes_a_job_once_it_ended_past_keep(
     database: PostgresDatabase, admin: Any
 ) -> None:
     asked = await database.jobs(SENTINEL_TENANT).ask(A_KIND, {})
-    working = asyncio.get_running_loop().create_task(
+    async with running(
         work(
             JobClaims(database, LONG),
             at_once=1,
             sweep=0.1,
             retention=Retention(keep=0.5, period=0.1, page=10, pages=1),
         )
-    )
-    try:
+    ):
         while await database.jobs(SENTINEL_TENANT).read(asked.id) is not None:
             await elapse(0.05)
-    finally:
-        _ = working.cancel()
-        _ = await asyncio.wait([working])
 
     assert await _claims_left(admin) == set()

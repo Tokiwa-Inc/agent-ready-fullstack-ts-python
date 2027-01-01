@@ -35,6 +35,7 @@ MEASURES_THE_CPU: Final = (
 )
 HOLDS_ON_PURPOSE: Final = "holds a thread for a time on purpose"
 MEASURES_A_TIMER: Final = "reads how long a timer was armed for; asserts no time"
+PASSES_EVERY_DEADLINE: Final = "moves the loop's clock past each deadline; asserts no time"
 
 TEMPLATE_READS: Final = {
     "tests/bounds.py::watched_bounds": MEASURES_A_TIMER,
@@ -47,6 +48,8 @@ TEMPLATE_READS: Final = {
     "tests/loop_watch/slow/test_loop_watch.py::test_steps_that_each_use_little_cpu_are_named_nowhere": HOLDS_ON_PURPOSE,
     "tests/loops/test_loops.py::scripted": STAMPS_A_TIME,
     "tests/observe/test_observe.py::traced": STAMPS_A_TIME,
+    "tests/store/test_jobs_contract.py::test_drained_waits_for_a_job_however_long_it_takes": PASSES_EVERY_DEADLINE,
+    "tests/test_bounds.py::test_what_is_left_of_a_bound_is_known_by_the_bound": STAMPS_A_TIME,
     "tests/worker/test_worker.py::FakeClaims.renew": STAMPS_A_TIME,
     "tests/worker/test_worker.py::_claim": STAMPS_A_TIME,
     "tests/worker/test_worker.py::test_lease_renewal_continues_during_drain_and_cancel": STAMPS_A_TIME,
