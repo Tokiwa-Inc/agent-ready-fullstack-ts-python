@@ -1792,6 +1792,16 @@ What to expect, because it is not all free:
   - Delete each import of those two names.
   - Do not call `drained` under `app/`.
     `tests/waits/test_each_wait_for_every_task_has_a_bound.py` refuses it.
+- **From 0.177.0 anyio's pytest plugin is off.** It ran a test with `pytest.mark.anyio` on a
+  different loop from its async fixtures. `asyncio_mode = "auto"` already runs each async test.
+  This is a major change, and it is a minor while the version starts with `0.`. After the update,
+  delete each `pytest.mark.anyio` and each `anyio_backend` fixture. `--strict-markers` also refuses
+  a mark that nothing registers: register each one of yours under `markers`.
+- **From 0.176.0 an end-to-end spec makes its first `page.clock` call before `page.goto`.** A page
+  could not clear a timer that it started before a later call, so the timer fired anyway and a spec
+  failed on some runs. A later first call now fails each run, and the failure names the call. After
+  the update, move `await page.clock.install()` above the first navigation in each spec that the
+  failure names. `make test-e2e` finds them.
 
 - **From 0.172.0 a test refuses an asyncio primitive used on a second event loop.** A lock binds to
   a loop only when a use contends, so a test that drove one store from two loops passed until the

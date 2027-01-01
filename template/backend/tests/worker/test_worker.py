@@ -30,6 +30,7 @@ from tests.bounds import STOPS, watched_bounds
 from tests.clock import elapse, hold_the_thread
 from tests.conftest import Logged
 from tests.hang_guard import PAST_THE_HANG_GUARD
+from tests.running import running
 
 ONE_PROCESS: Final = Draws(instances=1, in_process={}, outside={})
 ASKER: Final = Actor(issuer="a-test", subject="the-asker", name="The asker")
@@ -339,14 +340,12 @@ async def _one_retention_round(
     log.configure(None)
     claims = FakeClaims(_fake_database(noop), ended_pages=ended_pages)
     stop = asyncio.Event()
-    working = asyncio.get_running_loop().create_task(
-        work(claims, at_once=1, stop=stop, retention=retention)
-    )
-    try:
-        lines = await _until_logged(logged, "ended jobs deleted")
-    finally:
-        stop.set()
-        await working
+    async with running(work(claims, at_once=1, stop=stop, retention=retention)) as working:
+        try:
+            lines = await _until_logged(logged, "ended jobs deleted")
+        finally:
+            stop.set()
+            await working
     return claims, [line for line in lines if line["message"] == "ended jobs deleted"]
 
 
@@ -618,18 +617,17 @@ async def _cancel_during_settle(
     renew_started: asyncio.Event,
     first_cancel: asyncio.Event,
 ) -> None:
-    loop = asyncio.get_running_loop()
     stop = asyncio.Event()
     with watched_bounds() as bounds:
-        worker_task = loop.create_task(work(claims, at_once=1, stop=stop, shutdown=STOPS))
-        _ = await started.wait()
-        _ = await renew_started.wait()
-        bounds.at_once(STOPS.drain)
-        stop.set()
-        _ = await first_cancel.wait()
-        _ = worker_task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await worker_task
+        async with running(work(claims, at_once=1, stop=stop, shutdown=STOPS)) as worker_task:
+            _ = await started.wait()
+            _ = await renew_started.wait()
+            bounds.at_once(STOPS.drain)
+            stop.set()
+            _ = await first_cancel.wait()
+            _ = worker_task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await worker_task
 
 
 async def test_external_cancel_during_settle_aborts_renewer_cleanly() -> None:
@@ -689,19 +687,19 @@ async def test_an_outside_cancel_in_a_stalled_drain_ends_work_within_the_cancel_
     )
     with watched_bounds() as bounds:
         bounds.at_once(STOPS.cancel)
-        worker_task = asyncio.get_running_loop().create_task(
+        async with running(
             work(claims, at_once=1, stop=stop, shutdown=replace(STOPS, drain=SHUTDOWN.drain))
-        )
-        _ = await started.wait()
-        stop.set()
-        _ = await claims.drain_began.wait()
-        hold_the_thread(SHUTDOWN.drain)
-        _ = worker_task.cancel()
-        try:
-            done, _ = await asyncio.wait((worker_task,))
-        finally:
-            release.set()
-            _ = await finished.wait()
+        ) as worker_task:
+            _ = await started.wait()
+            stop.set()
+            _ = await claims.drain_began.wait()
+            hold_the_thread(SHUTDOWN.drain)
+            _ = worker_task.cancel()
+            try:
+                done, _ = await asyncio.wait((worker_task,))
+            finally:
+                release.set()
+                _ = await finished.wait()
 
     assert worker_task in done
     assert worker_task.cancelled()
@@ -750,18 +748,16 @@ async def test_an_outside_cancel_names_an_attempt_and_a_renewal_that_outlive_it(
         on_renew=_renew_until_released(renew_started, release),
     )
     with watched_bounds() as bounds:
-        worker_task = asyncio.get_running_loop().create_task(
-            work(claims, at_once=1, shutdown=STOPS)
-        )
-        _ = await started.wait()
-        _ = await renew_started.wait()
-        bounds.at_once(STOPS.cancel)
-        _ = worker_task.cancel()
-        try:
-            done, _ = await asyncio.wait((worker_task,))
-        finally:
-            release.set()
-            _ = await finished.wait()
+        async with running(work(claims, at_once=1, shutdown=STOPS)) as worker_task:
+            _ = await started.wait()
+            _ = await renew_started.wait()
+            bounds.at_once(STOPS.cancel)
+            _ = worker_task.cancel()
+            try:
+                done, _ = await asyncio.wait((worker_task,))
+            finally:
+                release.set()
+                _ = await finished.wait()
 
     assert worker_task in done
     assert worker_task.cancelled()
@@ -790,18 +786,16 @@ async def test_a_graceful_stop_names_an_attempt_and_a_renewal_that_outlive_it(
         on_renew=_renew_until_released(renew_started, release),
     )
     with watched_bounds() as bounds:
-        working = asyncio.get_running_loop().create_task(
-            work(claims, at_once=1, stop=stop, shutdown=STOPS)
-        )
-        _ = await started.wait()
-        _ = await renew_started.wait()
-        bounds.at_once(STOPS.drain, STOPS.cancel)
-        stop.set()
-        try:
-            await working
-        finally:
-            release.set()
-            _ = await finished.wait()
+        async with running(work(claims, at_once=1, stop=stop, shutdown=STOPS)) as working:
+            _ = await started.wait()
+            _ = await renew_started.wait()
+            bounds.at_once(STOPS.drain, STOPS.cancel)
+            stop.set()
+            try:
+                await working
+            finally:
+                release.set()
+                _ = await finished.wait()
 
     assert claims.returned_claims == []
     assert _outlived(logged()) == {
@@ -845,20 +839,20 @@ async def test_an_outside_cancel_after_a_stop_left_an_attempt_reports_it_once(
         on_renew=_renew_until_released(renew_started, release),
     )
     with watched_bounds() as bounds:
-        worker_task = asyncio.get_running_loop().create_task(
+        async with running(
             work(claims, at_once=1, stop=stop, shutdown=replace(STOPS, drain=0.0))
-        )
-        _ = await started.wait()
-        _ = await renew_started.wait()
-        bounds.at_once(STOPS.cancel)
-        stop.set()
-        try:
-            lines = await _until_logged(logged, "attempt outlived cancel")
-            _ = worker_task.cancel()
-            done, _ = await asyncio.wait((worker_task,))
-        finally:
-            release.set()
-            _ = await finished.wait()
+        ) as worker_task:
+            _ = await started.wait()
+            _ = await renew_started.wait()
+            bounds.at_once(STOPS.cancel)
+            stop.set()
+            try:
+                lines = await _until_logged(logged, "attempt outlived cancel")
+                _ = worker_task.cancel()
+                done, _ = await asyncio.wait((worker_task,))
+            finally:
+                release.set()
+                _ = await finished.wait()
     lines.extend(logged())
 
     assert worker_task in done
@@ -944,18 +938,16 @@ async def test_lease_renewal_continues_during_drain_and_cancel() -> None:
         on_renew=record_renew,
     )
     with watched_bounds() as bounds:
-        working = asyncio.get_running_loop().create_task(
-            work(claims, at_once=1, stop=stop, shutdown=STOPS)
-        )
-        _ = await started.wait()
-        stop.set()
-        await _twice_more(renewals)
-        assert not unwinding.is_set()
-        await bounds.run_out(STOPS.drain)
-        _ = await unwinding.wait()
-        await _twice_more(renewals)
-        finish_unwind.set()
-        await working
+        async with running(work(claims, at_once=1, stop=stop, shutdown=STOPS)) as working:
+            _ = await started.wait()
+            stop.set()
+            await _twice_more(renewals)
+            assert not unwinding.is_set()
+            await bounds.run_out(STOPS.drain)
+            _ = await unwinding.wait()
+            await _twice_more(renewals)
+            finish_unwind.set()
+            await working
 
     assert claims.returned_claims == [issued]
 

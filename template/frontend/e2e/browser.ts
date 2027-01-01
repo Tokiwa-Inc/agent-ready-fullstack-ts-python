@@ -2,6 +2,7 @@ import { test as base, type ConsoleMessage, type Page } from "@playwright/test";
 import type { ClientEvent } from "../src/api/types";
 import { type RequestAnswers, watchRequestAnswers } from "./answered-requests";
 import { keepBrowserFrames } from "./browser-frames";
+import { refuseALatePageClock } from "./page-clock";
 import { PAGE_STATE, pageState } from "./page-state";
 import { type AllowedClientErrors, RuntimeErrorGuard, type TextMatcher } from "./runtime-errors";
 
@@ -58,6 +59,7 @@ export async function attachRuntimeErrorGuard(page: Page): Promise<GuardFinish> 
     guard.recordClientEvent(event);
   });
   await keepBrowserFrames(page.context());
+  refuseALatePageClock(page.context());
   const answers = watchRequestAnswers(page);
   guards.set(page, { errors: guard, answers });
   page.on("pageerror", onPageError);

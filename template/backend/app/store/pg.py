@@ -263,6 +263,17 @@ def _driver() -> Any:
     return asyncpg
 
 
+async def _returned(pool: Any, conn: Any, within: float) -> None:
+    """Give `conn` back to `pool`. A connection the pool cannot reset is ended, its slot opens a
+    new one, and the line `connection not reset` names the driver's error. The unit of work it
+    served stands."""
+    try:
+        with CancelScope(shield=True):
+            await pool.release(conn, timeout=within)
+    except failed_on_a_connection() as failed:
+        log.connection_not_reset(type(failed).__name__)
+
+
 def _who_acts() -> tuple[str, ...]:
     return acting(current_actor(), log.current_request_id(), log.current_trace_id())
 
@@ -745,16 +756,16 @@ class Pool:
         return conn
 
     async def given_back(self, conn: Any, holder: Holder) -> None:
-        """Give `conn` back to the pool, or end it when Postgres ended it while it was lent. The
-        time from `taken` goes to the recorder that `time_uses` set, if any."""
+        """Give `conn` back to the pool, or end it when Postgres ended it while it was lent. A
+        connection the pool cannot reset is ended, as `_returned` says. The time from `taken`
+        goes to the recorder that `time_uses` set, if any."""
         lent_by, report = self._holders[holder]
         holder.releasing = True
         try:
             if _ended_but_still_lent(conn):
                 conn.terminate()
             else:
-                with CancelScope(shield=True):
-                    await lent_by.release(conn, timeout=self._timeouts.answer)
+                await _returned(lent_by, conn, self._timeouts.answer)
         finally:
             holder.releasing = False
             holder.released = time.monotonic()
