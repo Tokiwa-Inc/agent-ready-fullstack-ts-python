@@ -12,7 +12,8 @@ import math
 import os
 import signal
 import sys
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Coroutine, Iterator
+from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Final, Protocol
@@ -54,6 +55,7 @@ from tests.integration.conftest import (
 )
 from tests.jobs_contract import ASKER, contract_kinds
 from tests.pages import every_task
+from tests.running import running
 
 RENEWED: Final = Leases(renewal=0.2, retry=0.01)
 """The shipped lease, renewed often, so a test sees a renewal soon."""
@@ -224,19 +226,13 @@ async def test_a_job_whose_worker_died_is_ended_by_another_worker(
     key = "died"
     dies = opened(starts_and_waits)
     asked = await dies.jobs(SENTINEL_TENANT).ask(A_KIND, {"key": key})
-    dying = asyncio.get_running_loop().create_task(work(JobClaims(dies), at_once=1))
-    await until(lambda: _started(key))
-    _ = dying.cancel()
-    _ = await asyncio.wait([dying])
+    async with running(work(JobClaims(dies), at_once=1)):
+        await until(lambda: _started(key))
     await end_lease(provisioned, asked.id)
 
     lives = opened(ends_at_once)
-    living = asyncio.get_running_loop().create_task(work(JobClaims(lives), at_once=1, sweep=0.1))
-    try:
+    async with running(work(JobClaims(lives), at_once=1, sweep=0.1)):
         job = await ended(lives, asked.id)
-    finally:
-        _ = living.cancel()
-        _ = await asyncio.wait([living])
 
     assert (job.state, job.outcome) == ("done", {"ended": True})
 
@@ -249,16 +245,10 @@ async def test_a_job_wakes_a_worker_that_waits_for_one(
     opened: Callable[[Run], PostgresDatabase],
 ) -> None:
     database = opened(ends_at_once)
-    waiting = asyncio.get_running_loop().create_task(
-        work(JobClaims(database), at_once=1, sweep=3600.0)
-    )
-    try:
+    async with running(work(JobClaims(database), at_once=1, sweep=3600.0)):
         await elapse(0.5)
         asked = await database.jobs(SENTINEL_TENANT).ask(A_KIND, {})
         job = await ended(database, asked.id)
-    finally:
-        _ = waiting.cancel()
-        _ = await asyncio.wait([waiting])
 
     assert job.state == "done"
 
@@ -308,17 +298,13 @@ async def test_a_job_of_a_kind_that_a_later_build_retires_is_dead_and_does_not_r
     assert key not in STARTED
 
 
-async def _working(database: PostgresDatabase, leases: Leases = RENEWED) -> asyncio.Task[None]:
-    task = asyncio.get_running_loop().create_task(
-        work(JobClaims(database, leases), at_once=1, sweep=3600.0)
-    )
-    await elapse(0.3)
-    return task
-
-
-async def _stopped(task: asyncio.Task[None]) -> None:
-    _ = task.cancel()
-    _ = await asyncio.wait([task])
+@asynccontextmanager
+async def _working(
+    database: PostgresDatabase, leases: Leases = RENEWED
+) -> AsyncGenerator[asyncio.Task[None]]:
+    async with running(work(JobClaims(database, leases), at_once=1, sweep=3600.0)) as working:
+        await elapse(0.3)
+        yield working
 
 
 async def test_a_handler_that_runs_past_its_lease_keeps_its_claim(
@@ -326,8 +312,7 @@ async def test_a_handler_that_runs_past_its_lease_keeps_its_claim(
 ) -> None:
     key = "runs past its lease"
     database = opened(ends_once_released)
-    working = await _working(database)
-    try:
+    async with _working(database):
         asked = await database.jobs(SENTINEL_TENANT).ask(A_KIND, {"key": key})
         await until(lambda: _started(key))
         first_end = (await _claim_row(provisioned, asked.id))["lease_ends"]
@@ -335,8 +320,6 @@ async def test_a_handler_that_runs_past_its_lease_keeps_its_claim(
         taken = await JobClaims(database).claim([A_KIND])
         RELEASED.setdefault(key, asyncio.Event()).set()
         job = await ended(database, asked.id)
-    finally:
-        await _stopped(working)
 
     assert taken is None
     assert (job.state, job.outcome) == ("done", {"ended": True})
@@ -434,14 +417,11 @@ async def test_a_job_that_failed_is_tried_again_once_its_delay_has_passed(
 ) -> None:
     database = opened(fails_once)
     delayed = Leases(retry=0.5)
-    working = await _working(database, delayed)
-    try:
+    async with _working(database, delayed):
         asked = await database.jobs(SENTINEL_TENANT).ask(A_KIND, {"key": "tried again"})
         started = asyncio.get_running_loop().time()
         job = await ended(database, asked.id)
         waited = asyncio.get_running_loop().time() - started
-    finally:
-        await _stopped(working)
 
     assert job.state == "done"
     assert delayed.retry_in(1) <= waited
@@ -485,13 +465,10 @@ async def test_an_outcome_that_cannot_be_stored_fails_its_attempt_and_not_the_wo
     opened: Callable[[Run], PostgresDatabase],
 ) -> None:
     database = opened(answers_what_cannot_be_stored)
-    working = await _working(database)
-    try:
+    async with _working(database) as working:
         asked = await database.jobs(SENTINEL_TENANT).ask(A_KIND, {})
         job = await ended(database, asked.id)
         still_working = not working.done()
-    finally:
-        await _stopped(working)
 
     assert (job.state, job.failure) == ("dead", Failure(cause=Internal.cause))
     assert still_working
@@ -612,49 +589,54 @@ async def _admit(provisioned: Provisioned) -> None:
         await admin.close()
 
 
+async def _lost(listening: Coroutine[Any, Any, None]) -> ConnectionLost | None:
+    try:
+        await listening
+    except ConnectionLost as lost:
+        return lost
+    return None
+
+
 async def _heard_until_ended(
     database: PostgresDatabase, provisioned: Provisioned, *, heard_for: float
-) -> asyncio.Task[None]:
-    listening = asyncio.get_running_loop().create_task(JobClaims(database).listen(lambda: None))
-    await until(lambda: _listening_again(provisioned, set()))
-    await elapse(heard_for)
-    [pid] = await _listening(provisioned)
-    await end_session(provisioned.admin_dsn, pid)
-    _ = await asyncio.wait([listening])
-    return listening
+) -> ConnectionLost | None:
+    """The loss that the `LISTEN` connection raised, or `None` when its round ended."""
+    async with running(_lost(JobClaims(database).listen(lambda: None))) as listening:
+        await until(lambda: _listening_again(provisioned, set()))
+        await elapse(heard_for)
+        [pid] = await _listening(provisioned)
+        await end_session(provisioned.admin_dsn, pid)
+        return await listening
 
 
 async def test_a_listen_connection_that_heard_and_then_ended_ends_its_round(
     sleeping: PostgresDatabase, provisioned: Provisioned
 ) -> None:
-    listened = await _heard_until_ended(sleeping, provisioned, heard_for=TIMEOUTS.acquire * 1.5)
+    lost = await _heard_until_ended(sleeping, provisioned, heard_for=TIMEOUTS.acquire * 1.5)
 
-    assert listened.exception() is None
+    assert lost is None
 
 
 async def test_a_listen_connection_that_ends_at_once_is_lost(
     handled: Opening, provisioned: Provisioned
 ) -> None:
     database = handled(sleeps_until_ended, PATIENT)
-    listened = await _heard_until_ended(database, provisioned, heard_for=0)
+    lost = await _heard_until_ended(database, provisioned, heard_for=0)
 
-    assert isinstance(listened.exception(), ConnectionLost)
+    assert lost is not None
 
 
 async def test_a_worker_whose_sessions_all_end_hears_again_and_ends_the_next_job(
     opened: Callable[[Run], PostgresDatabase], provisioned: Provisioned
 ) -> None:
     database = opened(ends_at_once)
-    working = await _working(database)
-    try:
+    async with _working(database) as working:
         before = await _listening_now(provisioned)
         ended_sessions = await _end_every_session(provisioned)
         await until(lambda: _listening_again(provisioned, before))
         asked = await database.jobs(SENTINEL_TENANT).ask(A_KIND, {})
         job = await ended(database, asked.id)
         still_working = not working.done()
-    finally:
-        await _stopped(working)
 
     assert ended_sessions >= 2
     assert job.state == "done"
@@ -676,19 +658,18 @@ async def test_a_worker_waits_out_an_outage_and_then_ends_a_job(
 ) -> None:
     log.configure(None)
     lines: list[dict[str, Any]] = []
-    working = await _working(sleeping)
-    try:
-        before = await _listening_now(provisioned)
-        _ = await _end_every_session(provisioned, then_refuse=True)
-        await until(lambda: _logged_wait(logged, lines, "listen"))
-        await _admit(provisioned)
-        await until(lambda: _listening_again(provisioned, before))
-        asked = await sleeping.jobs(SENTINEL_TENANT).ask(A_KIND, {"key": "after an outage"})
-        job = await ended(sleeping, asked.id)
-        still_working = not working.done()
-    finally:
-        await _admit(provisioned)
-        await _stopped(working)
+    async with _working(sleeping) as working:
+        try:
+            before = await _listening_now(provisioned)
+            _ = await _end_every_session(provisioned, then_refuse=True)
+            await until(lambda: _logged_wait(logged, lines, "listen"))
+            await _admit(provisioned)
+            await until(lambda: _listening_again(provisioned, before))
+            asked = await sleeping.jobs(SENTINEL_TENANT).ask(A_KIND, {"key": "after an outage"})
+            job = await ended(sleeping, asked.id)
+            still_working = not working.done()
+        finally:
+            await _admit(provisioned)
 
     waits = [
         (line["loop"], line["refusal"], line["cause"])
@@ -713,14 +694,11 @@ async def test_an_attempt_whose_session_ends_is_deferred_and_does_not_count(
     sleeping: PostgresDatabase, provisioned: Provisioned
 ) -> None:
     key = "its session ends"
-    working = await _working(sleeping)
-    try:
+    async with _working(sleeping):
         asked = await sleeping.jobs(SENTINEL_TENANT).ask(A_KIND, {"key": key})
         await until(lambda: _started(key))
         await end_session(provisioned.admin_dsn, PIDS[key])
         job = await ended(sleeping, asked.id)
-    finally:
-        await _stopped(working)
 
     assert (job.state, job.outcome) == ("done", {"ended": True})
     assert await _attempts_of(provisioned, asked.id) == 1
@@ -744,19 +722,18 @@ async def test_the_end_of_an_attempt_runs_again_after_an_outage_within_its_lease
     key = "its end waits out an outage"
     database = handled(lambda _: ends_once_released)
     lines: list[dict[str, Any]] = []
-    working = await _working(database)
-    try:
-        asked = await database.jobs(SENTINEL_TENANT).ask(A_KIND, {"key": key})
-        await until(lambda: _started(key))
-        _ = await _end_every_session(provisioned, then_refuse=True)
-        RELEASED.setdefault(key, asyncio.Event()).set()
-        await until(lambda: _logged(logged, lines, "database unavailable"))
-        await _admit(provisioned)
-        job = await ended(database, asked.id)
-        still_working = not working.done()
-    finally:
-        await _admit(provisioned)
-        await _stopped(working)
+    async with _working(database) as working:
+        try:
+            asked = await database.jobs(SENTINEL_TENANT).ask(A_KIND, {"key": key})
+            await until(lambda: _started(key))
+            _ = await _end_every_session(provisioned, then_refuse=True)
+            RELEASED.setdefault(key, asyncio.Event()).set()
+            await until(lambda: _logged(logged, lines, "database unavailable"))
+            await _admit(provisioned)
+            job = await ended(database, asked.id)
+            still_working = not working.done()
+        finally:
+            await _admit(provisioned)
 
     assert (job.state, job.outcome) == ("done", {"ended": True})
     assert await _attempts_of(provisioned, asked.id) == 1
@@ -771,17 +748,16 @@ async def test_the_end_of_an_attempt_is_abandoned_when_its_lease_would_end_first
     key = "its end outlasts its lease"
     database = handled(lambda _: ends_once_released, PATIENT)
     lines: list[dict[str, Any]] = []
-    working = await _working(database)
-    try:
-        asked = await database.jobs(SENTINEL_TENANT).ask(A_KIND, {"key": key})
-        await until(lambda: _started(key))
-        _ = await _end_every_session(provisioned, then_refuse=True)
-        RELEASED.setdefault(key, asyncio.Event()).set()
-        await until(lambda: _logged(logged, lines, "attempt abandoned"))
-        still_working = not working.done()
-    finally:
-        await _admit(provisioned)
-        await _stopped(working)
+    async with _working(database) as working:
+        try:
+            asked = await database.jobs(SENTINEL_TENANT).ask(A_KIND, {"key": key})
+            await until(lambda: _started(key))
+            _ = await _end_every_session(provisioned, then_refuse=True)
+            RELEASED.setdefault(key, asyncio.Event()).set()
+            await until(lambda: _logged(logged, lines, "attempt abandoned"))
+            still_working = not working.done()
+        finally:
+            await _admit(provisioned)
     await end_lease(provisioned, asked.id)
     job = await _ended_by_a_new_worker(handled(lambda _: ends_once_released), asked.id)
 
@@ -791,16 +767,18 @@ async def test_the_end_of_an_attempt_is_abandoned_when_its_lease_would_end_first
 
 
 async def _ended_by_a_new_worker(database: PostgresDatabase, id: str) -> Job:
-    working = await _working(database)
-    try:
+    async with _working(database):
         return await ended(database, id)
-    finally:
-        await _stopped(working)
 
 
 async def _logged(logged: Logged, lines: list[dict[str, Any]], message: str) -> bool:
     lines.extend(logged())
     return any(line["message"] == message for line in lines)
+
+
+async def _exited(worker: asyncio.subprocess.Process) -> None:
+    """Raise when `worker` exits. Run it beside a wait for the work of `worker`."""
+    raise AssertionError(f"the worker exited {await worker.wait()}")
 
 
 async def test_a_worker_in_another_process_ends_a_job_that_this_process_asked_for(
@@ -832,10 +810,12 @@ async def test_a_worker_in_another_process_ends_a_job_that_this_process_asked_fo
         stdout=asyncio.subprocess.DEVNULL,
     )
     try:
-        await elapse(2.0)
-        asked = await database.jobs(SENTINEL_TENANT).ask("creates a task", {"title": "elsewhere"})
-        job = await ended(database, asked.id)
-        tasks = await every_task(database.store(SENTINEL_TENANT))
+        async with running(_exited(worker)):
+            await elapse(2.0)
+            jobs = database.jobs(SENTINEL_TENANT)
+            asked = await jobs.ask("creates a task", {"title": "elsewhere"})
+            job = await ended(database, asked.id)
+            tasks = await every_task(database.store(SENTINEL_TENANT))
     finally:
         worker.kill()
         _ = await worker.wait()
@@ -944,16 +924,9 @@ async def _run_and_stop(
 ) -> None:
     STARTED.pop(key, None)
     stop = asyncio.Event()
-    worker = asyncio.get_running_loop().create_task(
-        work(
-            JobClaims(database, LONG),
-            at_once=1,
-            sweep=3600.0,
-            stop=stop,
-            shutdown=STOPS,
-        )
-    )
-    try:
+    async with running(
+        work(JobClaims(database, LONG), at_once=1, sweep=3600.0, stop=stop, shutdown=STOPS)
+    ) as worker:
         await until(lambda: _started(key))
         if before_stop is not None:
             await before_stop()
@@ -961,10 +934,6 @@ async def _run_and_stop(
             bounds.at_once(STOPS.drain)
             stop.set()
             await worker
-    finally:
-        if not worker.done():
-            _ = worker.cancel()
-        await asyncio.wait([worker])
 
 
 async def test_a_returned_claim_wakes_another_worker_and_does_not_spend_attempts(
@@ -974,22 +943,19 @@ async def test_a_returned_claim_wakes_another_worker_and_does_not_spend_attempts
     first_db = opened(starts_and_waits)
     second_db = opened(ends_at_once)
     asked = await first_db.jobs(SENTINEL_TENANT).ask(A_KIND, {"key": key})
-    worker2: asyncio.Task[None] | None = None
+    async with asyncio.TaskGroup() as group:
+        second: list[asyncio.Task[None]] = []
 
-    async def start_second() -> None:
-        nonlocal worker2
-        before = await _listening_now(provisioned)
-        worker2 = asyncio.get_running_loop().create_task(
-            work(JobClaims(second_db, LONG), at_once=1, sweep=3600.0)
-        )
-        await until(lambda: _listening_again(provisioned, before))
+        async def start_second() -> None:
+            before = await _listening_now(provisioned)
+            second.append(
+                group.create_task(work(JobClaims(second_db, LONG), at_once=1, sweep=3600.0))
+            )
+            await until(lambda: _listening_again(provisioned, before))
 
-    try:
         await _run_and_stop(first_db, key, before_stop=start_second)
         job = await ended(second_db, asked.id)
-    finally:
-        if worker2 is not None:
-            await _stopped(worker2)
+        _ = second[0].cancel()
 
     assert (job.state, job.outcome) == ("done", {"ended": True})
     assert await _attempts_of(provisioned, asked.id) == 1
@@ -1006,11 +972,8 @@ async def test_repeated_graceful_stops_do_not_spend_attempts_past_max_attempts(
 
     assert await _attempts_of(provisioned, asked.id) == 0
     finisher_db = opened(ends_at_once)
-    finisher = await _working(finisher_db)
-    try:
+    async with _working(finisher_db):
         job = await ended(finisher_db, asked.id)
-    finally:
-        await _stopped(finisher)
 
     assert (job.state, job.outcome) == ("done", {"ended": True})
     assert await _attempts_of(provisioned, asked.id) == 1
