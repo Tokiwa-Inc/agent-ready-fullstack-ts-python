@@ -1821,6 +1821,16 @@ What to expect, because it is not all free:
     of the process. Make it where the work starts, or keep it in a `weakref.WeakValueDictionary`.
   - If you merged `backend/tests/conftest.py` by hand, call `bind_every_primitive()` beside
     `refuse_blocking_subprocess()`.
+- **From 0.183.0 a backstop read is the read that TanStack's interval timer starts.** Before,
+  `src/query-client.ts` compared `Date` with the spacing, and stopped a correct poll with
+  `CycleStopped` when the clock of its timer was behind. After the update:
+  - A `refetch()` with no outside cause fails with `CycleStopped`, also after a whole spacing. If
+    a part of yours polls with its own timer, use `refetchInterval`.
+  - A test of yours that moves `Date` and calls `refetch()` to act as a poll fails. Fake
+    `setInterval` and `clearInterval`, and advance the timers.
+  - `src/query-client.ts` calls `timeoutManager.setTimeoutProvider`. If you set your own provider,
+    join the two.
+
 - **From 0.170.1 the throwaway test server keeps autovacuum on.** With it off, the catalog rows
   of each dropped table stayed for the whole run, and tests that make tables got slower one after
   another. `devtools/db-test.sh` and `devtools/pool-test.sh` no longer set `autovacuum=off`. After

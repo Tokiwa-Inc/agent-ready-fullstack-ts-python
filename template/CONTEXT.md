@@ -252,8 +252,8 @@ _Avoid_: batch, coalescer, screen read, backend for frontend.
 What may start a read in the browser: a navigation, a focus, a reconnect, a person's input, a
 person's mutation, a server event or a backstop. A navigation, a focus, a reconnect and an input
 each permit one read of each query key. A person's mutation and a server event permit one read of
-the keys they name. A backstop permits a read at its spacing. `src/query-client.ts` checks each
-read against them.
+the keys they name. A backstop permits the poll that an interval starts for a `refetchInterval`.
+`src/query-client.ts` checks each read against them.
 _Avoid_: trigger, reason.
 
 **Cycle**:
