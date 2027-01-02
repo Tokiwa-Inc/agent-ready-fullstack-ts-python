@@ -7,6 +7,11 @@ shipped bound, or a longer one, and ends the one wait that it tests:
 - A wait that an event loop times: `watched_bounds` ends its timer on the test's signal.
 - A wait that Postgres times: set the setting on the one session, before the statement that must
   end, or end the lease with a write.
+- The bound of a part of `GET /reads`: `end_this_part_s_bound`, in the route of the part.
+
+The part bound is short, and a part that it ends is a normal answer of the product: it leaves its
+group. So no shipped length lets work that must succeed finish on a loaded machine.
+`hold_part_bounds` takes the clock out of it for the whole process of a test.
 
 `refuse_shortened_bounds` raises `ShortenedBound` where a bound under the shipped one is built.
 `changed_constants` names each constant bound that a test made shorter.
@@ -23,6 +28,7 @@ import sys
 import time
 from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import timedelta
 from types import ModuleType
 from typing import Any, Final, Self, cast, final, override
@@ -30,6 +36,7 @@ from typing import Any, Final, Self, cast, final, override
 import httpx
 import pytest
 
+from app import reads
 from app.read_limits import LIMITS
 from app.reads import Limits
 from app.store.jobs import LEASES, Leases
@@ -233,6 +240,34 @@ _BOUND_FIELDS: Final[tuple[tuple[type, object, tuple[str, ...]], ...]] = (
     (MigrationBounds, MIGRATION_BOUNDS, ("lock_wait", "statement")),
     (Limits, LIMITS, ("part_bound_seconds",)),
 )
+
+_THIS_PART: ContextVar[asyncio.Timeout] = ContextVar("the bound of this part")
+
+SHIPPED_PART_BOUND: Final = reads.part_bound
+"""The bound of a part as the product arms it, which `hold_part_bounds` replaces. A test of it puts
+it back for its own run."""
+
+_HELD: Final = pytest.MonkeyPatch()
+
+
+def _held_part_bound(seconds: float) -> asyncio.Timeout:
+    del seconds
+    bound = asyncio.timeout(None)
+    _ = _THIS_PART.set(bound)
+    return bound
+
+
+def hold_part_bounds() -> None:
+    """Make the bound of each part of `GET /reads` run out only when a test ends it, for the rest
+    of this process."""
+    _HELD.setattr(reads, "part_bound", _held_part_bound)
+
+
+def end_this_part_s_bound() -> None:
+    """End the bound of the part whose route calls this. The part leaves its group at its next
+    `await` that does not return at once. Raises `LookupError` outside a part."""
+    _THIS_PART.get().reschedule(0.0)
+
 
 _NOTHING_ENDS_WITHIN: Final[Mapping[tuple[type, str], float]] = {
     (MigrationBounds, "lock_wait"): SMALLEST_BOUND,

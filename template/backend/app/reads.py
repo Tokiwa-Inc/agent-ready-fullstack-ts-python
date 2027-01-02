@@ -108,6 +108,12 @@ class Limits:
         return math.ceil(self.max_parts / self.part_concurrency) * self.part_bound_seconds
 
 
+def part_bound(seconds: float) -> asyncio.Timeout:
+    """The bound of one part, from its turn: a part that it ends leaves its group. The test suites
+    replace it, so no clock ends a part of theirs. `docs/adr/template/0048`."""
+    return asyncio.timeout(seconds)
+
+
 def instrument(app: FastAPI, limits: Limits) -> None:
     """Keep `limits` on `app.state.read_limits`, for `answer` and for the lifespan."""
     app.state.read_limits = limits
@@ -172,7 +178,7 @@ async def _part(
         return _Outcome(_left("not a part"), None)
     held = _Held()
     async with at_once:
-        bound = asyncio.timeout(bound_seconds)
+        bound = part_bound(bound_seconds)
         try:
             async with bound:
                 with waits.in_a_part():

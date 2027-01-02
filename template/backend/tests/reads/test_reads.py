@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 from starlette.types import Receive, Scope, Send
 
-from app import serve
+from app import reads, serve
 from app.deployment import (
     ADMISSION_BURST_ENV,
     ADMISSION_PER_SECOND_ENV,
@@ -28,7 +28,7 @@ from app.reads import PART, PATHS_AT_MOST
 from app.refusal import ApiError, GroupTooLarge
 from app.store import Database
 from app.waits import PartWaitsOutside, waiting
-from tests.clock import elapse
+from tests.bounds import end_this_part_s_bound
 from tests.conftest import Logged
 from tests.pages import every_event
 from tests.routed import assembled, routed
@@ -104,16 +104,25 @@ def personal_router() -> APIRouter:
 PERSONAL = personal_router()
 
 
-def slow_router(seconds: float, *, wait_outside: bool = False) -> APIRouter:
+def outside_router() -> APIRouter:
     router = APIRouter()
 
-    @router.get("/slow", openapi_extra=PART)
-    async def slow() -> dict[str, str]:
-        if wait_outside:
-            async with waiting(seconds, on="test.outside"):
-                pass
-        await elapse(seconds)
-        return {"slow": "answered"}
+    @router.get("/outside", openapi_extra=PART)
+    async def outside() -> None:
+        async with waiting(0.01, on="test.outside"):
+            pass
+
+    return router
+
+
+def unanswering_router(*, ends_its_bound: bool = False) -> APIRouter:
+    router = APIRouter()
+
+    @router.get("/unanswered", openapi_extra=PART)
+    async def unanswered() -> None:
+        if ends_its_bound:
+            end_this_part_s_bound()
+        _ = await asyncio.Event().wait()
 
     return router
 
@@ -255,6 +264,53 @@ async def test_a_group_runs_its_concurrency_of_parts_at_once(
     assert most == 2
 
 
+async def test_a_part_past_its_bound_leaves_its_group_and_the_next_part_answers(
+    database: Database, logged: Logged
+) -> None:
+    app = await asyncio.to_thread(
+        assembled, *ROUTERS, WIDGETS, unanswering_router(ends_its_bound=True), database=database
+    )
+
+    parts = await asyncio.to_thread(parts_of, TestClient(app), "/unanswered", "/widgets")
+
+    assert parts[0] == {"kind": "left", "reason": "timed out"}
+    assert (parts[1]["kind"], parts[1]["status"]) == ("answered", 200)
+    lines = logged()
+    left = [line for line in lines if line["message"] == "part left its group"]
+    assert [(line["route"], line["reason"], line["parts"]) for line in left] == [
+        ("/unanswered", "timed out", 1)
+    ]
+    unanswered = [line for line in lines if line.get("http.route") == "/unanswered"]
+    assert [line["message"] for line in unanswered] == ["request cancelled"]
+
+
+async def test_each_part_s_bound_starts_at_its_turn(
+    database: Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(READS_PART_CONCURRENCY_ENV, "1")
+    seen: list[str] = []
+    armed = reads.part_bound
+
+    def recording(seconds: float) -> asyncio.Timeout:
+        seen.append("bound")
+        return armed(seconds)
+
+    monkeypatch.setattr(reads, "part_bound", recording)
+    router = APIRouter()
+
+    @router.get("/recorded", openapi_extra=PART)
+    async def recorded() -> None:
+        await yield_now()
+        seen.append("ran")
+
+    app = await asyncio.to_thread(assembled, *ROUTERS, WIDGETS, router, database=database)
+
+    parts = await asyncio.to_thread(parts_of, TestClient(app), *["/recorded"] * 3)
+
+    assert [part["status"] for part in parts] == [200] * 3
+    assert seen == ["bound", "ran"] * 3
+
+
 async def test_each_part_is_charged_to_the_rate_of_its_actor(
     database: Database, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -331,15 +387,13 @@ async def test_a_part_that_raises_after_its_answer_fails_its_group(database: Dat
 async def test_a_part_that_waits_outside_the_database_answers_500_and_names_the_wait(
     database: Database, logged: Logged
 ) -> None:
-    app = await asyncio.to_thread(
-        assembled, *ROUTERS, WIDGETS, slow_router(0.01, wait_outside=True), database=database
-    )
+    app = await asyncio.to_thread(assembled, *ROUTERS, WIDGETS, outside_router(), database=database)
 
-    parts = await asyncio.to_thread(parts_of, TestClient(app), "/widgets", "/slow")
+    parts = await asyncio.to_thread(parts_of, TestClient(app), "/widgets", "/outside")
 
     assert [part["status"] for part in parts] == [200, 500]
     [line] = [one for one in logged() if one["message"] == "part failed"]
-    assert line["route"] == "/slow"
+    assert line["route"] == "/outside"
     assert PartWaitsOutside.__name__ in line["exception"]
 
 
