@@ -3,7 +3,7 @@ request reads one snapshot on it, and sends each statement once. `docs/adr/templ
 `0034`."""
 
 import asyncio
-from collections.abc import AsyncGenerator, Mapping, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Annotated, Any
@@ -372,9 +372,37 @@ async def test_a_request_holds_no_connection_between_blocks_while_it_uses_anothe
         await units.return_between_blocks()
         async with another_database(another):
             assert pool.lent == 0
+        await units.return_between_blocks()
+        again = await fetched(pool, "a")
+        _ = await fetched(pool, "b")
+
+    assert again == ["a"]
+    assert pool.sent == [("a", ()), ("b", ())]
+    assert pool.said == ["begin snapshot t", "commit", "begin snapshot t", "commit"]
+
+
+async def writes(pool: Pool) -> None:
+    async with scoped(pool):
+        pass
+
+
+async def waits_outside(pool: Pool) -> None:
+    async with waiting(1, on="outside.call"):
+        assert pool.lent == 0
+
+
+@pytest.mark.parametrize("changes", [writes, waits_outside])
+async def test_what_a_request_keeps_across_another_database_ends_at_a_write_or_a_wait(
+    changes: Callable[[Pool], Awaitable[None]],
+) -> None:
+    pool = Pool()
+    async with a_get():
+        _ = await fetched(pool, "a")
+        await units.return_between_blocks()
+        await changes(pool)
         _ = await fetched(pool, "a")
 
-    assert pool.said == ["begin snapshot t", "commit", "begin snapshot t", "commit"]
+    assert pool.sent == [("a", ()), ("a", ())]
 
 
 async def test_a_block_keeps_its_connection_while_its_request_uses_another_database() -> None:

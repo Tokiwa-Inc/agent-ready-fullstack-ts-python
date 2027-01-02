@@ -31,7 +31,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import timedelta
 from types import ModuleType
-from typing import Any, Final, Self, final, override
+from typing import Any, Final, Self, cast, final, override
 
 import httpx
 import pytest
@@ -121,7 +121,7 @@ class Bounds:
     def __init__(self) -> None:
         self.ran_out: list[float] = []
         """The bound of each timer that the test ended, in the order it ended."""
-        self._armed: list[tuple[float, asyncio.TimerHandle, _Timer]] = []
+        self._armed: list[tuple[float, asyncio.Handle, _Timer]] = []
         self._at_once: tuple[float, ...] = ()
 
     def at_once(self, *bounds: float) -> None:
@@ -149,7 +149,7 @@ class Bounds:
             for armed, handle, timer in self._armed
         )
 
-    def _run_out(self, bound: float, handle: asyncio.TimerHandle, timer: _Timer) -> bool:
+    def _run_out(self, bound: float, handle: asyncio.Handle, timer: _Timer) -> bool:
         if handle.cancelled() or timer.ran:
             return False
         handle.cancel()
@@ -166,7 +166,7 @@ class Bounds:
         self,
         loop: asyncio.AbstractEventLoop,
         seconds: float,
-        handle: asyncio.TimerHandle,
+        handle: asyncio.Handle,
         timer: _Timer,
     ) -> None:
         self._armed.append((seconds, handle, timer))
@@ -175,10 +175,31 @@ class Bounds:
                 _ = loop.call_soon(self._run_out, bound, handle, timer)
 
 
+def _watching_passed_deadlines(bounds: Bounds) -> Callable[[asyncio.Timeout, float | None], None]:
+    """`asyncio.Timeout.reschedule`, which shows `bounds` a deadline that passed before it is armed.
+    asyncio arms no timer for one, and ends the wait on the next turn of the loop."""
+    rescheduled_by = asyncio.Timeout.reschedule
+
+    def reschedule(wait: asyncio.Timeout, when: float | None) -> None:
+        rescheduled_by(wait, when)
+        held = cast(Any, wait)
+        if when is None or isinstance(held._timeout_handler, asyncio.TimerHandle):
+            return
+        loop = asyncio.get_running_loop()
+        timer = _Timer(held._on_timeout)
+        held._timeout_handler.cancel()
+        held._timeout_handler = loop.call_soon(timer.run)
+        bounds.watch(loop, _stopped(when), held._timeout_handler, timer)
+
+    return reschedule
+
+
 @contextmanager
 def watched_bounds() -> Generator[Bounds]:
     """Watch each timer that any event loop of this process arms, until the block ends. A deadline
-    that is made and armed inside the block is known by its bound."""
+    that is made and armed inside the block is known by its bound. An `asyncio.timeout` is known
+    also where its deadline passed before it was armed. An `asyncio.wait_for` of a remainder at or
+    below zero, and an anyio scope past its deadline, are not."""
     bounds = Bounds()
     armed_by = asyncio.BaseEventLoop.call_at
     read = time.monotonic
@@ -201,6 +222,7 @@ def watched_bounds() -> Generator[Bounds]:
 
     with pytest.MonkeyPatch.context() as patched:
         patched.setattr(asyncio.BaseEventLoop, "call_at", call_at)
+        patched.setattr(asyncio.Timeout, "reschedule", _watching_passed_deadlines(bounds))
         patched.setattr(time, "monotonic", monotonic)
         for module, name in _names_of(read):
             patched.setattr(module, name, monotonic)
