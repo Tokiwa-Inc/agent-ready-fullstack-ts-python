@@ -17,13 +17,12 @@ from app.audit_events import acting_as
 from app.jobs import kinds
 from app.models.tasks import CreateTaskBody
 from app.pacing import yield_now
-from app.read_limits import LIMITS
 from app.reads import PART
 from app.routes import public
 from app.store import Database
 from app.store.acting import acting, local_tenant_and_acting_sql
 from app.store.pg import PostgresDatabase
-from tests.bounds import watched_bounds
+from tests.bounds import end_this_part_s_bound
 from tests.event_loop import Reported
 from tests.integration.conftest import ONE_PROCESS, THE_SUITE, Provisioned
 from tests.routed import assembled
@@ -156,17 +155,14 @@ async def test_a_part_past_its_bound_ends_its_snapshot_before_its_connection_goe
         async with database.reading(TENANT) as conn, asyncio.TaskGroup() as group:
             _ = group.create_task(conn.execute(OVERRUNS))
             await yield_now()
-            _ = bounds.end(LIMITS.part_bound_seconds)
+            end_this_part_s_bound()
         return {"overruns": "answered"}
 
     app = await asyncio.to_thread(assembled, public.router, router, database=database)
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://testserver"
     ) as client:
-        with watched_bounds() as bounds:
-            groups = [
-                await client.get("/reads", params={"part": "/overruns"}) for _ in range(GROUPS)
-            ]
+        groups = [await client.get("/reads", params={"part": "/overruns"}) for _ in range(GROUPS)]
 
     assert [group.json()["parts"][0]["reason"] for group in groups] == ["timed out"] * GROUPS
     assert asyncio_reports.failures() == []

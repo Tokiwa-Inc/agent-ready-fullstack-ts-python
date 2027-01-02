@@ -80,6 +80,7 @@ from tests.bounds import (
     ShortenedBound,
     bound_constants,
     changed_constants,
+    hold_part_bounds,
     refuse_shortened_bounds,
 )
 from tests.event_loop import (
@@ -104,6 +105,7 @@ measure_every_step(STEP_LIMIT)
 refuse_blocking_subprocess()
 bind_every_primitive()
 refuse_shortened_bounds()
+hold_part_bounds()
 
 SHIPPED_CONSTANTS: Final = bound_constants()
 

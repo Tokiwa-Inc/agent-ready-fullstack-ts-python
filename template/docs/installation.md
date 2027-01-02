@@ -1785,6 +1785,17 @@ What to expect, because it is not all free:
     `devtools/install.sh`.
   [adr/template/0045](adr/template/0045-a-check-fetches-nothing.md) says why.
 
+- **From 0.184.0 no clock ends a part of `GET /reads` in a test.** A loaded machine did not answer
+  a part within 0.5 s, and a test that expected the answer failed. After the update:
+  - A test of yours that waits for the bound of a part to run out now hangs. Call
+    `end_this_part_s_bound` from `tests/bounds.py` in the route of that part.
+  - Delete each longer part bound that your tests set so that every part answers.
+  - If a script of yours serves `app.main:app` to a test suite, serve `tests.served:app`.
+  - If you merged `backend/tests/conftest.py` by hand, call `hold_part_bounds()` beside
+    `refuse_shortened_bounds()`.
+  [adr/template/0048](adr/template/0048-a-test-gives-no-deadline-to-work-that-must-succeed.md)
+  says why.
+
 - **From 0.179.0 `tests/test_deadlines.py` refuses a command that sleeps a length before its
   next step,** such as `sleep 2; touch ran`. The sleep gives other work that long to happen. After
   the update, make each such command wait for a file that the other work writes. Where the sleep

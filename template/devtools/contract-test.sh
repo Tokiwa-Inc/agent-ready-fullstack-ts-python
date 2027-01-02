@@ -89,7 +89,7 @@ fail() {
     exit 1
 }
 
-(cd "$here/backend" && own_group uv run uvicorn app.main:app --port "$BACKEND_PORT" --log-level warning) \
+(cd "$here/backend" && own_group uv run uvicorn tests.served:app --port "$BACKEND_PORT" --log-level warning) \
     >>"$log" 2>&1 &
 backend_pid=$!
 
