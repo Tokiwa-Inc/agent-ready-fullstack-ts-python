@@ -1907,6 +1907,12 @@ What to expect, because it is not all free:
   - A recipe that must hold something until another process sees it waits for a signal from that
     process.
 
+- **From 0.182.0 an end-to-end spec reads a set of elements only after it draws.** `count()`,
+  `all()`, `allInnerTexts()`, `allTextContents()` and `evaluateAll()` wait for no element, so a
+  spec that read a menu before it opened read nothing. After the update, `pnpm run seams` names
+  each such read in your `e2e/`. Assert the set with `toHaveText` or `toHaveCount`, or read
+  `(await onceDrawn(set))` from `e2e/browser.ts`.
+
 **If you deleted an entry from `ddl.py`, read this before updating.** Deleting one used to be
 silent. It is not any more: every database that applied that entry reports a key your build no
 longer carries. The `serving` log line names the key, and `make schema` refuses to forget it.
