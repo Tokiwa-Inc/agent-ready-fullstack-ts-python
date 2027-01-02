@@ -95,6 +95,11 @@ start. No check sees such a wait.
   it gives back nothing: a block that reads the library under its lock is a decision of that
   code. `test_a_request_holds_no_connection_between_blocks_while_it_uses_another_database` holds
   this.
+- **The next snapshot keeps each answer of the one before.** The request wrote nothing and did not
+  wait for a change, so a route still sends each statement once
+  ([0033](0033-a-request-reads-one-snapshot-until-it-writes-and-sends-each-statement-once.md)).
+  A write and a wait drop the answers. A read that the request did not send before sees the data
+  as it is then. `test_routes_read_a_fixed_count.py` holds this for a planted route.
 - **In an HTTP request, the session check and the request event use the connection of the
   unit.** The identity seam runs before the tenant is known, so it reads in a bare block. The
   first read of the snapshot then sets the tenant and the actor on the same connection.
