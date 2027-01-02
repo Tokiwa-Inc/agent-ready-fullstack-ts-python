@@ -1785,6 +1785,20 @@ What to expect, because it is not all free:
     `devtools/install.sh`.
   [adr/template/0045](adr/template/0045-a-check-fetches-nothing.md) says why.
 
+- **From 0.179.0 `tests/test_deadlines.py` refuses a command that sleeps a length before its
+  next step,** such as `sleep 2; touch ran`. The sleep gives other work that long to happen. After
+  the update, make each such command wait for a file that the other work writes. Where the sleep
+  only gives a fault the time to show, so that load cannot fail the test, name the test in
+  `backend/devtools/deadlines.py`.
+  [adr/template/0048](adr/template/0048-a-test-gives-no-deadline-to-work-that-must-succeed.md)
+  says why.
+- **From 0.178.0 `MemoryDatabase.drained` has no bound of its own.** It failed a test after 30 s
+  while its jobs still ran, on a machine with other work. The hang guard of
+  [adr/template/0048](adr/template/0048-a-test-gives-no-deadline-to-work-that-must-succeed.md)
+  now covers it. `JobsStillRunning` and `DRAINED_WITHIN_SECONDS` are gone. After the update:
+  - Delete each import of those two names.
+  - Do not call `drained` under `app/`.
+    `tests/waits/test_each_wait_for_every_task_has_a_bound.py` refuses it.
 - **From 0.177.0 anyio's pytest plugin is off.** It ran a test with `pytest.mark.anyio` on a
   different loop from its async fixtures. `asyncio_mode = "auto"` already runs each async test.
   This is a major change, and it is a minor while the version starts with `0.`. After the update,
@@ -1807,6 +1821,16 @@ What to expect, because it is not all free:
     of the process. Make it where the work starts, or keep it in a `weakref.WeakValueDictionary`.
   - If you merged `backend/tests/conftest.py` by hand, call `bind_every_primitive()` beside
     `refuse_blocking_subprocess()`.
+- **From 0.183.0 a backstop read is the read that TanStack's interval timer starts.** Before,
+  `src/query-client.ts` compared `Date` with the spacing, and stopped a correct poll with
+  `CycleStopped` when the clock of its timer was behind. After the update:
+  - A `refetch()` with no outside cause fails with `CycleStopped`, also after a whole spacing. If
+    a part of yours polls with its own timer, use `refetchInterval`.
+  - A test of yours that moves `Date` and calls `refetch()` to act as a poll fails. Fake
+    `setInterval` and `clearInterval`, and advance the timers.
+  - `src/query-client.ts` calls `timeoutManager.setTimeoutProvider`. If you set your own provider,
+    join the two.
+
 - **From 0.170.1 the throwaway test server keeps autovacuum on.** With it off, the catalog rows
   of each dropped table stayed for the whole run, and tests that make tables got slower one after
   another. `devtools/db-test.sh` and `devtools/pool-test.sh` no longer set `autovacuum=off`. After
@@ -1892,6 +1916,12 @@ What to expect, because it is not all free:
     recipe moves no time. `a_clock_the_test_moves` is gone.
   - A recipe that must hold something until another process sees it waits for a signal from that
     process.
+
+- **From 0.182.0 an end-to-end spec reads a set of elements only after it draws.** `count()`,
+  `all()`, `allInnerTexts()`, `allTextContents()` and `evaluateAll()` wait for no element, so a
+  spec that read a menu before it opened read nothing. After the update, `pnpm run seams` names
+  each such read in your `e2e/`. Assert the set with `toHaveText` or `toHaveCount`, or read
+  `(await onceDrawn(set))` from `e2e/browser.ts`.
 
 **If you deleted an entry from `ddl.py`, read this before updating.** Deleting one used to be
 silent. It is not any more: every database that applied that entry reports a key your build no

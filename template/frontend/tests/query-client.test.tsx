@@ -97,6 +97,11 @@ async function settle(): Promise<void> {
   await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
 }
 
+async function aSpanPasses(milliseconds: number): Promise<void> {
+  await act(() => vi.advanceTimersByTimeAsync(milliseconds));
+  await settle();
+}
+
 function aPerson(input: string): () => Promise<void> {
   return async () => void window.dispatchEvent(new Event(input));
 }
@@ -330,24 +335,38 @@ it("reads a new key under the cause that read the last one", async () => {
 });
 
 it("reads again with no outside cause once a refetch interval has passed, and not before", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
   const backstop = 30_000;
   const screen = aQueryOfTasks({ refetchInterval: backstop });
   await settle();
-  vi.setSystemTime(Date.now() + backstop);
-  await readAgain(screen);
+  await aSpanPasses(backstop);
   expect(screen.getCurrentResult().error).toBeNull();
+  expect(reads).toBe(2);
   await readAgain(screen);
   expect(screen.getCurrentResult().error).toBeInstanceOf(CycleStopped);
 });
 
-it("spaces its backstop from a read with a cause, as TanStack spaces its polls", async () => {
+it("reads on its backstop when the clock steps back between two polls", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
   const backstop = 30_000;
   const screen = aQueryOfTasks({ refetchInterval: backstop });
   await settle();
-  vi.setSystemTime(Date.now() + backstop / 2);
+  vi.setSystemTime(Date.now() - 2 * backstop);
+  await aSpanPasses(backstop);
+  expect(screen.getCurrentResult().error).toBeNull();
+  expect(reads).toBe(2);
+});
+
+it("spaces its backstop from a read with a cause, as TanStack spaces its polls", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+  const backstop = 30_000;
+  const screen = aQueryOfTasks({ refetchInterval: backstop });
+  await settle();
+  await aSpanPasses(backstop / 2);
   await act(() => invalidateForServerEvent(client, [TASKS]));
   await settle();
-  vi.setSystemTime(Date.now() + backstop / 2);
+  await aSpanPasses(backstop / 2);
+  expect(reads).toBe(2);
   await readAgain(screen);
   expect(screen.getCurrentResult().error).toBeInstanceOf(CycleStopped);
   expect(reads).toBe(2);

@@ -61,6 +61,14 @@ and `mockChanges` waits for it. A spec that needs the drawn app calls `appHasBoo
 needs the answers to its reads calls `requestsAreAnswered`, both from `e2e/browser.ts`.
 `pnpm run seams` refuses `networkidle` in `e2e/`.
 
+**A spec reads a set of elements only after it draws.** `count()`, `all()`, `allInnerTexts()`,
+`allTextContents()` and `evaluateAll()` wait for no element. A part that is not drawn yet answers
+as an empty set. A menu can open one frame after its click. Assert the set with `toHaveText` or
+`toHaveCount`, or read `(await onceDrawn(set))` from `e2e/browser.ts`. Where the set can be
+empty, pass the element that draws with it: `onceDrawn(set, card)`. `onceDrawn` waits for one
+element, so a set that arrives in parts needs `toHaveCount`. `pnpm run seams` refuses every other
+such read in `e2e/`, except inside `expect.poll`.
+
 **One hang guard bounds each test and each wait.** `HANG_GUARD_MS` in `hang-guard.ts` is the
 value of `testTimeout`, `hookTimeout` and `expect.poll` in Vitest, of the patience of Testing
 Library, and of `timeout` and `expect.timeout` in Playwright. A test outside the page waits with

@@ -9,6 +9,7 @@ import {
   QueryClient,
   type QueryKey,
   type QueryPersister,
+  timeoutManager,
 } from "@tanstack/react-query";
 import type { AnyRouter } from "@tanstack/react-router";
 import { secondsToWait, Unreached } from "@/api/client";
@@ -31,7 +32,6 @@ declare module "@tanstack/react-query" {
 
 type Read = {
   granted: number;
-  at: number;
   failure: unknown;
   refused: boolean;
   continuation: "none" | "available" | "used";
@@ -49,7 +49,6 @@ const UNFOLLOWED = "this query client follows no router: call followNavigations(
 const RETRIES_OF_A_READ = 3;
 const FIRST_BACKOFF_MS = 1000;
 const LONGEST_BACKOFF_MS = 30_000;
-const CLOCK_RESOLUTION_MS = 1;
 const PERSON_INPUTS = [
   "pointerdown",
   "pointerup",
@@ -66,6 +65,23 @@ const eventRefreshes = new WeakMap<QueryClient, EventRefresh>();
 const periods = new WeakMap<QueryClient, WeakSet<Query>>();
 const followed = new WeakMap<QueryClient, Causes>();
 const mutationsWithACause = new WeakSet<Mutation<unknown, unknown, unknown, unknown>>();
+
+let aPollRuns = false;
+
+timeoutManager.setTimeoutProvider<ReturnType<typeof setTimeout>>({
+  setTimeout: (callback, delay) => setTimeout(callback, delay),
+  clearTimeout: (timer) => clearTimeout(timer),
+  setInterval: (poll, spacing) =>
+    setInterval(() => {
+      aPollRuns = true;
+      try {
+        poll();
+      } finally {
+        aPollRuns = false;
+      }
+    }, spacing),
+  clearInterval: (timer) => clearInterval(timer),
+});
 
 export class CycleStopped extends Error {
   override readonly name = "CycleStopped";
@@ -130,21 +146,11 @@ function grant(queryClient: QueryClient, predicate: (query: Query) => boolean): 
 function grantRead(reads: Map<string, Read>, hash: string): void {
   const last = reads.get(hash);
   if (last === undefined) {
-    reads.set(hash, { ...grantedRead(undefined, Date.now(), false), granted: 1 });
+    reads.set(hash, { ...grantedRead(undefined, false), granted: 1 });
     return;
   }
   last.granted += 1;
   last.continuation = "none";
-}
-
-function shortestInterval(query: Query): number | undefined {
-  const intervals = query.observers
-    .map((observer) => {
-      const interval = observer.options.refetchInterval;
-      return typeof interval === "function" ? interval(query) : interval;
-    })
-    .filter((interval): interval is number => typeof interval === "number" && interval > 0);
-  return intervals.length === 0 ? undefined : Math.min(...intervals);
 }
 
 function aRetryOfThisRead(query: Query, last: Read): boolean {
@@ -162,9 +168,8 @@ function aPageNotYetRead(query: Query): boolean {
   return meta?.fetchMore !== undefined;
 }
 
-function admit(queryClient: QueryClient, query: Query, eventRead: boolean): Read {
+function admit(queryClient: QueryClient, query: Query, eventRead: boolean, poll: boolean): Read {
   const { reads } = causesOf(queryClient);
-  const now = Date.now();
   const last = reads.get(query.queryHash);
   if (last !== undefined && aRetryOfThisRead(query, last)) {
     return last;
@@ -174,33 +179,31 @@ function admit(queryClient: QueryClient, query: Query, eventRead: boolean): Read
     return last;
   }
   if (eventRead || last === undefined || last.granted > 0 || last.continuation === "available") {
-    const read = grantedRead(last, now, eventRead);
+    const read = grantedRead(last, eventRead);
     reads.set(query.queryHash, read);
     return read;
   }
-  return admitBackstop(query, last, now);
+  return poll ? admitPoll(last) : refuse(query, last);
 }
 
-function grantedRead(last: Read | undefined, now: number, eventRead: boolean): Read {
+function grantedRead(last: Read | undefined, eventRead: boolean): Read {
   const granted = last === undefined ? 0 : Math.max(0, last.granted - 1);
   const resumed = !eventRead && last?.granted === 0 && last.continuation === "available";
   return {
     granted,
-    at: now,
     failure: NO_FAILURE,
     refused: false,
     continuation: resumed ? "used" : "none",
   };
 }
 
-function admitBackstop(query: Query, last: Read, now: number): Read {
-  const interval = shortestInterval(query);
-  if (interval !== undefined && now - last.at >= interval - CLOCK_RESOLUTION_MS) {
-    last.at = now;
-    last.refused = false;
-    last.continuation = "none";
-    return last;
-  }
+function admitPoll(last: Read): Read {
+  last.refused = false;
+  last.continuation = "none";
+  return last;
+}
+
+function refuse(query: Query, last: Read): never {
   last.refused = true;
   if (last.failure !== NO_FAILURE) {
     throw last.failure;
@@ -227,7 +230,6 @@ function permitFor(query: Query, refresh: EventRefresh) {
 
 function resumedForCause(client: QueryClient, query: Query, read: Read): void {
   read.granted = 0;
-  read.at = Date.now();
   causesOf(client).reads.set(query.queryHash, read);
 }
 
@@ -252,6 +254,7 @@ function watchUnanswered(
 }
 
 const readsOnlyWithACause: QueryPersister<unknown, QueryKey> = async (queryFn, context, query) => {
+  const poll = aPollRuns;
   const mutationRead = causesOf(context.client).invalidating?.(query) === true;
   await everyListenerOfTheEventRan();
   readingFor(context.signal, query);
@@ -259,7 +262,7 @@ const readsOnlyWithACause: QueryPersister<unknown, QueryKey> = async (queryFn, c
   const pending = permitFor(query, refresh);
   const permit = mutationRead ? undefined : pending;
   const eventRead = permit !== undefined;
-  const read = admit(context.client, query, eventRead);
+  const read = admit(context.client, query, eventRead, poll);
   if (eventRead) {
     budgetEventRead(context.signal, refresh.budget, () =>
       resumedForCause(context.client, query, read),
