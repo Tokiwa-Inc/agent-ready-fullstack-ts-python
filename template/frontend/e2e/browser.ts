@@ -1,4 +1,10 @@
-import { test as base, type ConsoleMessage, type Page } from "@playwright/test";
+import {
+  test as base,
+  type ConsoleMessage,
+  expect,
+  type Locator,
+  type Page,
+} from "@playwright/test";
 import type { ClientEvent } from "../src/api/types";
 import { type RequestAnswers, watchRequestAnswers } from "./answered-requests";
 import { keepBrowserFrames } from "./browser-frames";
@@ -41,6 +47,11 @@ export function leaveUnanswered(page: Page, ...matchers: TextMatcher[]): void {
 
 export async function appHasBooted(page: Page): Promise<void> {
   await page.locator("#root > *").first().waitFor();
+}
+
+export async function onceDrawn(set: Locator, drawnWith: Locator = set): Promise<Locator> {
+  await expect(drawnWith.first()).toBeAttached();
+  return set;
 }
 
 export async function requestsAreAnswered(page: Page): Promise<void> {

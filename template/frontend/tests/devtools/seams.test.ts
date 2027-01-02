@@ -103,7 +103,43 @@ describe("the seam for a decision at one instant", () => {
         "await expect.poll(() => view.boundingBox()).toEqual(box);",
         "const sizes = await view.boundingBox();",
         "expect(await page.evaluate(() => window.innerWidth)).toBe(375);",
-        "if (browserName === 'webkit') await rows.count();",
+        "if (browserName === 'webkit') await (await onceDrawn(rows)).count();",
+      ].join("\n"),
+    );
+    expect(run()).toMatchObject({ status: 0, reported: [] });
+  });
+});
+
+describe("the seam for a set that is not drawn yet", () => {
+  it("refuses a read of a set of elements that waits for none of them", () => {
+    write(
+      "e2e/menu.spec.ts",
+      [
+        'const names = await page.getByRole("menuitem").allInnerTexts();',
+        "const words = await headings.allTextContents();",
+        "for (const card of await cards.all()) await card.click();",
+        "const before = await rows",
+        "  .count();",
+        "const sizes = await rows.evaluateAll(widths);",
+        "const shut = await panel.isHidden();",
+        "const open = await panel.isVisible();",
+      ].join("\n"),
+    );
+    expect(run()).toMatchObject({
+      status: 1,
+      reported: [1, 2, 3, 5, 6, 7, 8].map((line) => `e2e/menu.spec.ts:${line}`),
+    });
+  });
+
+  it("keeps a set that is drawn or polled, and a call that only shares a name", () => {
+    write(
+      "e2e/drawn.spec.ts",
+      [
+        "const names = await (await onceDrawn(items)).allInnerTexts();",
+        "for (const card of await (await onceDrawn(cards, lane)).all()) await card.click();",
+        "await expect.poll(async () => (await rows.allTextContents()).join()).toBe(names);",
+        "await Promise.all([one, two]);",
+        "const total = stats.count(names);",
       ].join("\n"),
     );
     expect(run()).toMatchObject({ status: 0, reported: [] });

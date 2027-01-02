@@ -201,6 +201,12 @@ def unknown_read(location: str, kind: str, path: str) -> None:
     _LOG.info("unknown value read", location=location, kind=kind, path=path)
 
 
+def connection_not_reset(cause: str) -> None:
+    """The pool did not reset a returned connection within its bounds, and ended it. The unit of
+    work it served stands. `cause` names the class of the driver's error."""
+    _LOG.warning("connection not reset", cause=cause)
+
+
 def database_unavailable(refusal: str, cause: str | None) -> None:
     """A unit of work met `DatabaseUnavailable`: a request is refused with a `503`, an attempt of a
     job is deferred, or a step of an attempt or a renewal of its lease waits to run again.

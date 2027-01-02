@@ -37,7 +37,7 @@ ordinary invalidation in an ordinary callback. Only the running cycle shows it.
     the causes above. It permits a read of the keys in its `meta.invalidates`, when it settles;
   - a server event: `invalidateForServerEvent(queryClient, queryKeys)` in `src/query-client.ts`,
     in a stream under `src/streams/`. It permits a read of the keys it names;
-  - a backstop: a query's `refetchInterval`, at its spacing.
+  - a backstop: the poll that TanStack's interval timer starts for a query's `refetchInterval`.
 - **A navigation, a focus, a reconnect and a person's input each permit one read of every key.** A
   person's mutation and a server event permit one read of the keys they name, and of no other key.
   Each mutation counts. Server events merge while a read waits or runs. A later event requires a
@@ -67,13 +67,16 @@ ordinary invalidation in an ordinary callback. Only the running cycle shows it.
   its settle starts fails with `CycleStopped`. A write awaited after another write is not a cause
   either, because the first one's settle waits for the reads it starts: send both in one
   `mutationFn`, or start both with no `await` between them.
-- **A backstop permits a read at its spacing, and no sooner.** A key with no new cause reads again
-  only when its shortest `refetchInterval` has passed since its last read. TanStack restarts the
-  interval timer of each observer with listeners at each update of its query, so after a read with a
-  cause the next poll also comes a whole spacing later. `tests/query-client-backstop.test.tsx` holds
-  this on TanStack's own timer. A test of a poll runs TanStack's timer, with the real clock, or with
-  `Date` and the timers faked and advanced together. A test that fakes `Date` alone, or sends a poll
-  with `refetch()`, sends a read the app never sends.
+- **A backstop permits the poll that its timer starts.** `src/query-client.ts` gives TanStack its
+  timer functions through `timeoutManager`, so it sees each poll that an interval starts. That read
+  needs no other cause. Every other read of a key with no new cause stops, also a `refetch()` after
+  a whole spacing. The client compares no times. TanStack holds the spacing: it restarts the interval
+  of each observer with listeners at each update of its query. A clock of the client's own cannot
+  hold it. A timer counts on a clock that is not the clock of `Date`, so `Date` can say that a poll
+  is early. A person or the system can also set the clock of `Date` back.
+  `tests/query-client-backstop.test.tsx` holds the poll on TanStack's own timer. A test of a poll
+  runs TanStack's timer, with the real clock or with faked intervals. A test that sends a poll with
+  `refetch()` sends a read the app never sends.
 - **A cycle is stopped, drawn and reported.** The read does not start. The query fails with
   `CycleStopped`, which names the key. The screen draws the error. The query cache reports it as
   a client event of kind `query` and error `CycleStopped`. Nothing retries it, also not a
@@ -120,6 +123,10 @@ ordinary invalidation in an ordinary callback. Only the running cycle shows it.
 
 ## Considered options
 
+- **Measure the spacing of a backstop with `Date`.** The client did this, and allowed 1 ms for the
+  difference of the two clocks. The clock of a Linux timer can be several milliseconds behind, so a
+  correct poll failed with `CycleStopped`. A larger allowance is a guess, and no allowance covers a
+  clock that a person sets back.
 - **A limit of reads per key per second.** Any number is a guess. A low one stops a busy screen,
   and a high one lets the incident through at that rate.
 - **A backoff on a key that reads too often.** It lowers the rate, and the cycle goes on. The
@@ -168,6 +175,9 @@ ordinary invalidation in an ordinary callback. Only the running cycle shows it.
 - A person who types or clicks permits one read of each key for each input. A cycle while the
   person types runs at the rate of their input.
 - A client that follows no router refuses each read, as it refuses to mount a query over data.
+- The backstop rides `timeoutManager` of TanStack Query. A project that sets its own timer provider
+  replaces this one, and each of its polls then fails with `CycleStopped`.
+  `tests/query-client-backstop.test.tsx` fails on it.
 - The stop rides TanStack Query's `persister` option. A query that sets its own `persister`
   replaces the default, and nothing checks its reads. A version of TanStack Query that changes
   the option changes the stop, and `tests/query-client.test.tsx` fails on it.

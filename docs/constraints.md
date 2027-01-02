@@ -146,6 +146,20 @@ it holds is the server's.
 archive step then extracts a partial tree, and the gate passes on a template that is not the one
 on disk. `set -o pipefail` is not POSIX: dash, which is `/bin/sh` on CI, refuses that line.
 
+## A work directory that holds an install is not a temporary directory
+
+`render.sh --new-work` makes each work directory under `${XDG_CACHE_HOME:-$HOME/.cache}`. Do not
+change that to `mktemp -d`. The gate installs both halves into its work directory and runs them for
+many minutes.
+
+The OS sweeps a temporary directory by age. macOS runs `dirhelper` on `$TMPDIR` at 03:35, and it
+removes a file that nothing read for 3 days. uv and pnpm clone an installed file from their store,
+and the clone keeps the times of the store. An install is then old when it is new. A check that runs
+at that time loses files from `.venv`, and a test fails on an import: `No module named
+'typing_extensions'`. The next run passes.
+
+A render that a run leaves behind stays until you remove it.
+
 ## A script that git runs as a hook inherits `GIT_DIR`
 
 Git exports `GIT_DIR`, `GIT_INDEX_FILE`, `GIT_WORK_TREE` and related variables to each hook it
@@ -268,7 +282,7 @@ only version that satisfies it. When bumping in either half, pick the highest ve
 outside the window rather than the newest. A security fix that cannot wait gets an exclusion.
 `pnpm-workspace.yaml` and `pyproject.toml.jinja` each say how. `check_template.sh` holds a pnpm
 exclusion to one exact version. A generated project's `backend/tests/test_supply_chain.py` holds
-a uv exclusion to one timestamp inside the cool-off, with a floor.
+a uv exclusion to one timestamp inside the cool-off of the lock, with a floor.
 
 ## `apps/web` + `apps/api` was rejected, and stays rejected
 

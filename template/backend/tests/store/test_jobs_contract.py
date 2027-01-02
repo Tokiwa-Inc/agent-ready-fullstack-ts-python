@@ -12,17 +12,17 @@ from app.audit_events import acting_as
 from app.identity.shared import SENTINEL_TENANT
 from app.models.jobs import JsonObject
 from app.pacing import yield_now
-from app.store import Jobs, memory as memory_substrate
+from app.store import Jobs
 from app.store.jobs import AskedAgainWithAnotherInput, Handler, Kinds
 from app.store.memory import (
     LONGEST_CHAIN,
     JobsStillAsking,
-    JobsStillRunning,
     MemoryDatabase,
     UsedFromAnotherEventLoop,
 )
 from app.waits import CANCELLED_WITHIN_SECONDS, OutlivedItsCancel
 from tests.bounds import watched_bounds
+from tests.hang_guard import PAST_THE_HANG_GUARD
 from tests.jobs_contract import ASKER, Finish, JobsContract, contract_kinds
 
 
@@ -211,16 +211,26 @@ async def _holding(release: asyncio.Event) -> MemoryDatabase:
     return memory
 
 
-async def test_drained_names_a_job_that_does_not_end_within_its_bound() -> None:
-    release = asyncio.Event()
-    memory = await _holding(release)
+async def test_drained_waits_for_a_job_however_long_it_takes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    started, release = asyncio.Event(), asyncio.Event()
+    memory = MemoryDatabase(seed_tenant=SENTINEL_TENANT, kinds=_waiting_kinds(started, release, []))
+    jobs = memory.jobs(SENTINEL_TENANT)
     try:
-        with (
-            watched_bounds() as bounds,
-            pytest.raises(JobsStillRunning, match="^job holds did not end"),
-        ):
-            bounds.at_once(memory_substrate.DRAINED_WITHIN_SECONDS)
-            await memory.drained()
+        with acting_as(ASKER):
+            job = await jobs.ask("waits", {})
+        async with asyncio.TaskGroup() as group:
+            _ = group.create_task(memory.drained())
+            _ = await started.wait()
+            clock = asyncio.get_running_loop().time
+            monkeypatch.setattr(
+                asyncio.get_running_loop(), "time", lambda: clock() + PAST_THE_HANG_GUARD
+            )
+            for _ in range(10):
+                await yield_now()
+            release.set()
+        assert await _state_of(jobs, job.id) == "done"
     finally:
         release.set()
         await memory.close()

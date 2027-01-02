@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { existsSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { CLOCK_READS } from "./clock-reads.mjs";
 import { count, fail, ordering, sourceFiles } from "./gate.mjs";
 import { lineOf, regions, withoutStringsAndComments } from "./scan.mjs";
@@ -21,6 +22,24 @@ const TEMPLATE_CLOCK_READS = [
   "tests/first-draw.tsx",
   "tests/first-draws.test.tsx",
 ];
+const WAITED = "onceDrawn";
+const UNWAITED = new Set([
+  "count",
+  "all",
+  "allInnerTexts",
+  "allTextContents",
+  "evaluateAll",
+  "isVisible",
+  "isHidden",
+  "elementHandles",
+  "$",
+  "$$",
+  "$eval",
+  "$$eval",
+]);
+const UNWAITED_NAMED =
+  /\.(?:count|all|allInnerTexts|allTextContents|evaluateAll|isVisible|isHidden|elementHandles|\$\$?|\$\$?eval)\s*\(/;
+const BARE = new Set(["count", "all"]);
 const ELAPSED = /\b(?:performance\.now|process\.(?:hrtime|cpuUsage))\b/g;
 const HANG_GUARD = "HANG_GUARD_MS";
 const EVENTUALLY = "tests/eventually.ts";
@@ -273,6 +292,49 @@ function inCode(text, rule, match) {
   return rule.names === undefined || rule.names(text.slice(match.index + match[0].length));
 }
 
+function isPoll(node) {
+  return (
+    node.type === "CallExpression" &&
+    node.callee.object?.name === "expect" &&
+    node.callee.property?.name === "poll"
+  );
+}
+
+function hasWaited(node) {
+  let read = node;
+  while (read.type === "ParenthesizedExpression") read = read.expression;
+  return read.type === "AwaitExpression" && read.argument.callee?.name === WAITED;
+}
+
+function readsAtOnce(node) {
+  if (node.type !== "CallExpression" || node.callee.type !== "MemberExpression") return false;
+  const name = node.callee.property.name;
+  if (!UNWAITED.has(name) || (BARE.has(name) && node.arguments.length > 0)) return false;
+  return !hasWaited(node.callee.object);
+}
+
+function unwaitedReads(file, text) {
+  if (!(file.startsWith(`${SPECS}/`) && UNWAITED_NAMED.test(text))) return [];
+  const { parseSync } = createRequire(import.meta.url)("vite");
+  const { program, errors } = parseSync(file, text);
+  if (errors.length > 0) fail(`${file}: ${errors[0].message}`);
+  const found = [];
+  function visit(node, polled) {
+    if (node === null || typeof node !== "object") return;
+    const within = polled || isPoll(node);
+    if (!within && readsAtOnce(node)) {
+      found.push({
+        file,
+        line: lineOf(text, node.callee.property.start),
+        said: `reads a set of elements without waiting for it, so a part not drawn yet answers as none. Assert it with toHaveText or toHaveCount, or read (await ${WAITED}(set))`,
+      });
+    }
+    for (const child of Object.values(node)) visit(child, within);
+  }
+  visit(program, false);
+  return found;
+}
+
 function staleDebt(allowed, scannedSpecs, directSpecFiles) {
   return [...allowed].sort().flatMap((entry) => {
     if (!scannedSpecs.has(entry)) {
@@ -294,7 +356,8 @@ function reportFindings(found) {
     `\nFAIL: ${count(found.length, "line")} pass by the seams. A spec imports test and\n` +
       "expect from e2e/browser.ts or e2e/signed-in.ts, waits for what it decides on\n" +
       "with an assertion such as toHaveText or with expect.poll, waits for the app with\n" +
-      "appHasBooted and requestsAreAnswered from e2e/browser.ts, changes a mock answer with\n" +
+      "appHasBooted and requestsAreAnswered from e2e/browser.ts, reads a set of elements\n" +
+      `through ${WAITED} from e2e/browser.ts, changes a mock answer with\n` +
       "mockChanges or mockChangesFromTheStart from e2e/mock.ts, and moves mock time\n" +
       `with mockTimePasses. The mock layer reads time with mockNow and waits with\n` +
       `mockAfter from ${CLOCK}, which every test holds. A spec or a test asserts\n` +
@@ -349,7 +412,12 @@ const found = files.flatMap((file) => {
       .filter((match) => rule.quoted || inCode(text, rule, match))
       .map((match) => ({ file, line: lineOf(text, match.index), said: rule.said })),
   );
-  ruleHits.push(...clockReadHits(file, code, clockReadFiles), ...testBoundHits(file, code));
+  const ruled = new Set(ruleHits.map((hit) => hit.line));
+  ruleHits.push(
+    ...unwaitedReads(file, text).filter((hit) => !ruled.has(hit.line)),
+    ...clockReadHits(file, code, clockReadFiles),
+    ...testBoundHits(file, code),
+  );
   if (!scannedSpecs.has(file)) return ruleHits;
   const directHits = directPlaywrightTestImports(file, text, code);
   if (directHits.length === 0) return ruleHits;
