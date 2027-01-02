@@ -282,7 +282,7 @@ only version that satisfies it. When bumping in either half, pick the highest ve
 outside the window rather than the newest. A security fix that cannot wait gets an exclusion.
 `pnpm-workspace.yaml` and `pyproject.toml.jinja` each say how. `check_template.sh` holds a pnpm
 exclusion to one exact version. A generated project's `backend/tests/test_supply_chain.py` holds
-a uv exclusion to one timestamp inside the cool-off, with a floor.
+a uv exclusion to one timestamp inside the cool-off of the lock, with a floor.
 
 ## `apps/web` + `apps/api` was rejected, and stays rejected
 

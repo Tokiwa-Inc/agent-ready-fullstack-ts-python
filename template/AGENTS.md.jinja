@@ -96,8 +96,9 @@ fans out to both. Each half works without the other's toolchain.
   longer under `slow/` beside its subject. A test that walks `app/` stays: read the tree through
   `tests/source.py`. The start of both halves in `make test-contract` is outside this limit.
   `BUDGET` holds it.
-- A test that passes on one run of a tree and fails on another is a bug. Find the race or the
-  random input, and fix it. Do not add a retry, a sleep or a longer timeout to get green.
+- A test that passes on one run of a tree and fails on another is a bug. Find the race, the
+  random input, the date or the public service behind it, and fix it. Do not add a retry, a sleep
+  or a longer timeout to get green.
   Wait on concurrent work or a child process through a signal it writes — an `asyncio.Event`, a
   pipe or a file — never a sleep or a short timeout.
 - When a complexity gate fails, split the function. Do not raise a threshold to get green.
