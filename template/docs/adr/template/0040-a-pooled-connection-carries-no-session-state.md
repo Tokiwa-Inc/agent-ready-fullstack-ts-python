@@ -43,6 +43,9 @@ cannot tell which loop or route runs the blocks.
   `test_a_unit_that_leaves_session_state_on_its_connection_fails` and
   `test_a_unit_that_leaves_another_role_on_its_connection_fails` hold the check to each state. A
   deployment never sets it.
+- **A connection the pool cannot reset is ended, and the work done on it stands.** The check,
+  and a statement of asyncpg, can fail on a session that Postgres ended or run past the bound of
+  an answer. That failure is not state kept. The line `connection not reset` names it.
 - **On a direct connection, one statement sets the tenant and who acts.** `local_settings_sql`
   in `app/store/conn.py` builds one `SELECT set_config(name, value, true), ...` with literal
   quoting. A block on a direct connection then sends `BEGIN`, that statement, its query and
